@@ -13,6 +13,7 @@ import com.lankapos.app.core.CsvCodec
 import com.lankapos.app.core.MediaStoreHelper
 import com.lankapos.app.core.Money
 import com.lankapos.app.data.local.*
+import kotlinx.coroutines.flow.firstOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -196,16 +197,47 @@ object ReceiptAndReportExporter {
     suspend fun exportJsonBackup(context: Context, db: LankaPosDatabase, shopId: String): Result<Unit> = runCatching {
         val shop = db.shopDao().getShop(shopId)
         val products = db.productDao().getAllNow(shopId)
+        val allCustomers = db.partyDao().observeCustomers(shopId).firstOrNull() ?: emptyList()
+        val allSuppliers = db.partyDao().observeSuppliers(shopId).firstOrNull() ?: emptyList()
         val root = JSONObject().apply {
-            put("app", "LankaPOS"); put("version", 2); put("exportedAt", System.currentTimeMillis())
+            put("app", "LankaPOS"); put("version", 3); put("exportedAt", System.currentTimeMillis())
             put("shopName", shop?.name ?: "")
+            if (shop != null) {
+                put("shop", JSONObject().apply {
+                    put("name", shop.name); put("businessType", shop.businessType)
+                    put("address", shop.address); put("phone", shop.phone)
+                    put("brn", shop.brn); put("tin", shop.tin)
+                    put("invoicePrefix", shop.invoicePrefix); put("receiptFooter", shop.receiptFooter)
+                    put("headerNote", shop.headerNote)
+                })
+            }
             put("products", JSONArray().apply {
                 products.forEach { p ->
                     put(JSONObject().apply {
                         put("id", p.id); put("name", p.name); put("barcode", p.barcode); put("sku", p.sku)
-                        put("category", p.category); put("brand", p.brand); put("unit", p.unit)
+                        put("extraBarcodes", p.extraBarcodes); put("category", p.category); put("brand", p.brand); put("unit", p.unit)
                         put("purchasePriceCents", p.purchasePriceCents); put("sellingPriceCents", p.sellingPriceCents)
-                        put("wholesalePriceCents", p.wholesalePriceCents); put("stockQty", p.stockQty); put("minStock", p.minStock)
+                        put("wholesalePriceCents", p.wholesalePriceCents); put("wholesaleMinQty", p.wholesaleMinQty)
+                        put("stockQty", p.stockQty); put("minStock", p.minStock); put("supplierName", p.supplierName)
+                    })
+                }
+            })
+            put("customers", JSONArray().apply {
+                allCustomers.forEach { c ->
+                    put(JSONObject().apply {
+                        put("id", c.id); put("name", c.name); put("phone", c.phone); put("address", c.address)
+                        put("creditLimitCents", c.creditLimitCents); put("discountPercent", c.discountPercent)
+                        put("totalPurchasesCents", c.totalPurchasesCents); put("totalPaidCents", c.totalPaidCents)
+                        put("outstandingCents", c.outstandingCents)
+                    })
+                }
+            })
+            put("suppliers", JSONArray().apply {
+                allSuppliers.forEach { s ->
+                    put(JSONObject().apply {
+                        put("id", s.id); put("name", s.name); put("phone", s.phone); put("address", s.address)
+                        put("totalPurchasedCents", s.totalPurchasedCents); put("totalPaidCents", s.totalPaidCents)
+                        put("outstandingCents", s.outstandingCents)
                     })
                 }
             })
@@ -213,5 +245,109 @@ object ReceiptAndReportExporter {
         val file = File(cacheDir(context), "lankapos_backup_${System.currentTimeMillis()}.json")
         file.writeText(root.toString(2), Charsets.UTF_8)
         shareFile(context, file, "application/json", "Save LankaPOS Backup").getOrThrow()
+    }
+
+    suspend fun importJsonBackup(rawJson: String, db: LankaPosDatabase, shopId: String): Result<String> = runCatching {
+        val root = JSONObject(rawJson)
+        require(root.optString("app") == "LankaPOS" || root.has("products")) { "Not a valid LankaPOS backup JSON file." }
+        val now = System.currentTimeMillis()
+        var prodCount = 0; var custCount = 0; var supCount = 0
+
+        root.optJSONObject("shop")?.let { so ->
+            val cur = db.shopDao().getShop(shopId)
+            if (cur != null) {
+                db.shopDao().upsert(
+                    cur.copy(
+                        name = so.optString("name", cur.name).ifBlank { cur.name },
+                        businessType = so.optString("businessType", cur.businessType),
+                        address = so.optString("address", cur.address),
+                        phone = so.optString("phone", cur.phone),
+                        brn = so.optString("brn", cur.brn),
+                        tin = so.optString("tin", cur.tin),
+                        invoicePrefix = so.optString("invoicePrefix", cur.invoicePrefix).ifBlank { cur.invoicePrefix },
+                        receiptFooter = so.optString("receiptFooter", cur.receiptFooter),
+                        headerNote = so.optString("headerNote", cur.headerNote),
+                        updatedAt = now,
+                        syncStatus = SyncStatus.PENDING
+                    )
+                )
+            }
+        }
+
+        root.optJSONArray("products")?.let { arr ->
+            val list = mutableListOf<ProductEntity>()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val name = o.optString("name").trim()
+                if (name.isBlank()) continue
+                list.add(
+                    ProductEntity(
+                        id = o.optString("id").ifBlank { "prd_imp_${now}_$i" },
+                        shopId = shopId,
+                        name = name,
+                        barcode = o.optString("barcode"),
+                        sku = o.optString("sku"),
+                        extraBarcodes = o.optString("extraBarcodes"),
+                        category = o.optString("category", "General").ifBlank { "General" },
+                        brand = o.optString("brand"),
+                        unit = o.optString("unit", "pcs").ifBlank { "pcs" },
+                        purchasePriceCents = o.optLong("purchasePriceCents", 0L).coerceAtLeast(0L),
+                        sellingPriceCents = o.optLong("sellingPriceCents", 0L).coerceAtLeast(0L),
+                        wholesalePriceCents = o.optLong("wholesalePriceCents", 0L).coerceAtLeast(0L),
+                        wholesaleMinQty = o.optDouble("wholesaleMinQty", 0.0).coerceAtLeast(0.0),
+                        stockQty = o.optDouble("stockQty", 0.0),
+                        minStock = o.optDouble("minStock", 5.0).coerceAtLeast(0.0),
+                        supplierName = o.optString("supplierName"),
+                        updatedAt = now,
+                        syncStatus = SyncStatus.PENDING
+                    )
+                )
+            }
+            if (list.isNotEmpty()) {
+                db.productDao().upsertAll(list)
+                prodCount = list.size
+            }
+        }
+
+        root.optJSONArray("customers")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val name = o.optString("name").trim()
+                if (name.isBlank()) continue
+                db.partyDao().upsertCustomer(
+                    CustomerEntity(
+                        id = o.optString("id").ifBlank { "cus_imp_${now}_$i" },
+                        shopId = shopId, name = name, phone = o.optString("phone"), address = o.optString("address"),
+                        creditLimitCents = o.optLong("creditLimitCents", 0L).coerceAtLeast(0L),
+                        discountPercent = o.optDouble("discountPercent", 0.0).coerceIn(0.0, 100.0),
+                        totalPurchasesCents = o.optLong("totalPurchasesCents", 0L).coerceAtLeast(0L),
+                        totalPaidCents = o.optLong("totalPaidCents", 0L).coerceAtLeast(0L),
+                        outstandingCents = o.optLong("outstandingCents", 0L).coerceAtLeast(0L),
+                        updatedAt = now, syncStatus = SyncStatus.PENDING
+                    )
+                )
+                custCount++
+            }
+        }
+
+        root.optJSONArray("suppliers")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val name = o.optString("name").trim()
+                if (name.isBlank()) continue
+                db.partyDao().upsertSupplier(
+                    SupplierEntity(
+                        id = o.optString("id").ifBlank { "sup_imp_${now}_$i" },
+                        shopId = shopId, name = name, phone = o.optString("phone"), address = o.optString("address"),
+                        totalPurchasedCents = o.optLong("totalPurchasedCents", 0L).coerceAtLeast(0L),
+                        totalPaidCents = o.optLong("totalPaidCents", 0L).coerceAtLeast(0L),
+                        outstandingCents = o.optLong("outstandingCents", 0L).coerceAtLeast(0L),
+                        updatedAt = now, syncStatus = SyncStatus.PENDING
+                    )
+                )
+                supCount++
+            }
+        }
+        "Restored $prodCount products, $custCount customers, $supCount suppliers"
     }
 }

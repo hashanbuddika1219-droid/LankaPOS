@@ -85,7 +85,7 @@ fun PrinterSetupScreen(
                     is PrinterConnState.Connected -> Triple("Connected & Verified: ${st.label} (${st.type})", EmeraldPay, EmeraldBg)
                     is PrinterConnState.Connecting -> Triple("Connecting to ${st.label}...", AmberWarn, AmberBg)
                     is PrinterConnState.Error -> Triple("Not connected: ${st.message}", RoseDanger, RoseBg)
-                    PrinterConnState.Disconnected -> Triple("Not connected — tap Test Connect to verify", InkMuted, InputBgLight)
+                    PrinterConnState.Disconnected -> Triple("Not connected — tap Test Connect to verify", MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.surfaceVariant)
                 }
                 PosCard {
                     Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -225,6 +225,7 @@ fun AppSettingsScreen(
     onLockEnabled: (Boolean) -> Unit,
     onSetOwnerPin: (String) -> Boolean,
     onSaveShop: (ShopEntity) -> Unit,
+    onRestoreJsonBackup: (String) -> Unit,
     onOpenReceiptDesigner: () -> Unit,
     onBack: () -> Unit,
     onNotify: (String) -> Unit
@@ -242,6 +243,17 @@ fun AppSettingsScreen(
     var autoSync by remember(shop.autoSyncEnabled) { mutableStateOf(shop.autoSyncEnabled) }
     var footer by remember(shop.receiptFooter) { mutableStateOf(shop.receiptFooter) }
     var pinInput by remember { mutableStateOf("") }
+
+    val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            }.onSuccess { raw ->
+                if (raw.isNotBlank()) onRestoreJsonBackup(raw)
+                else onNotify("Backup file is empty")
+            }.onFailure { onNotify("Could not read backup JSON file") }
+        }
+    }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         TopBarHeader("Business & App Settings", onBack)
@@ -295,7 +307,20 @@ fun AppSettingsScreen(
                             Text("Customize Receipt & Shop Logo")
                         }
                         Button(onClick = {
-                            onSaveShop(shop.copy(name = shopName.trim(), address = addr.trim(), phone = phone.trim(), brn = brn.trim(), tin = tin.trim(), invoicePrefix = prefix.trim().ifBlank { "INV" }, taxEnabled = taxEnabled, taxRate = (taxRate.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0), receiptFooter = footer.trim(), autoSyncEnabled = autoSync))
+                            onSaveShop(
+                                shop.copy(
+                                    name = shopName.trim().ifBlank { shop.name },
+                                    address = addr.trim(),
+                                    phone = phone.trim(),
+                                    brn = brn.trim(),
+                                    tin = tin.trim(),
+                                    invoicePrefix = prefix.trim().ifBlank { "INV" },
+                                    taxEnabled = taxEnabled,
+                                    taxRate = (taxRate.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0),
+                                    receiptFooter = footer.trim(),
+                                    autoSyncEnabled = autoSync
+                                )
+                            )
                         }, modifier = Modifier.fillMaxWidth()) { Text("Save Business Settings") }
                     }
                 }
@@ -316,13 +341,25 @@ fun AppSettingsScreen(
                 }
             }
             item {
-                OutlinedButton(onClick = {
-                    scope.launch {
-                        ReceiptAndReportExporter.exportJsonBackup(context, db, shop.id)
-                            .onFailure { onNotify("Backup failed") }
+                PosCard {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Offline Backup & Restore (JSON)", fontWeight = FontWeight.Bold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick = {
+                                scope.launch {
+                                    ReceiptAndReportExporter.exportJsonBackup(context, db, shop.id)
+                                        .onFailure { onNotify("Backup failed") }
+                                }
+                            }, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Default.Backup, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(5.dp)); Text("Export JSON")
+                            }
+                            OutlinedButton(onClick = {
+                                restoreLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
+                            }, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Default.Restore, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(5.dp)); Text("Restore JSON")
+                            }
+                        }
                     }
-                }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.Backup, null); Spacer(Modifier.width(8.dp)); Text("Export Manual JSON Backup")
                 }
             }
         }

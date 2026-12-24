@@ -1,25 +1,32 @@
 package com.lankapos.app.ui.screens
 
-import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Login
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.lankapos.app.BuildConfig
 import com.lankapos.app.i18n.LocalAppStrings
 import com.lankapos.app.ui.components.PosCard
+import com.lankapos.app.ui.components.StatusBadge
 import com.lankapos.app.ui.theme.*
+import com.lankapos.app.ui.viewmodel.CloudUserInfo
 
 enum class MoreRoute {
     HUB, BILLS, SUPPLIERS, DRAWER, REPORTS, BRANCHES, BATCHES,
@@ -30,12 +37,18 @@ enum class MoreRoute {
 fun MoreHubScreen(
     shopName: String,
     activeCashier: String,
+    currentUser: CloudUserInfo?,
     openShiftActive: Boolean,
     pendingSyncCount: Int,
     onNavigate: (MoreRoute) -> Unit,
+    onOpenSignIn: () -> Unit,
+    onSyncNow: () -> Unit,
+    onSignOut: () -> Unit,
     onLockNow: () -> Unit
 ) {
     val s = LocalAppStrings.current
+    var askSignOut by remember { mutableStateOf(false) }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(14.dp),
@@ -44,9 +57,79 @@ fun MoreHubScreen(
         item {
             Column(Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
                 Text(s.navMore, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold))
-                Text("$shopName • $activeCashier", style = MaterialTheme.typography.labelMedium, color = InkSubtle)
+                Text("$shopName • $activeCashier", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+
+        // Prominent Account Card (Sign In with Google OR Signed-In Profile + Sign Out)
+        item {
+            PosCard {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (currentUser != null) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(Modifier.size(44.dp).background(BrandBlue, CircleShape), contentAlignment = Alignment.Center) {
+                                Text(currentUser.initial, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(currentUser.label, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(currentUser.email, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            StatusBadge(
+                                if (pendingSyncCount > 0) "$pendingSyncCount pending" else s.synced,
+                                if (pendingSyncCount > 0) AmberWarn else EmeraldPay,
+                                if (pendingSyncCount > 0) AmberBg else EmeraldBg
+                            )
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = onSyncNow,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.CloudSync, null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(s.syncNow, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = { askSignOut = true },
+                                border = BorderStroke(1.dp, RoseDanger.copy(alpha = 0.65f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = RoseDanger),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Logout, null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(s.signOut, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    } else {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(Modifier.size(44.dp).background(BrandBlueSoft, CircleShape), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.AccountCircle, null, tint = BrandBlue, modifier = Modifier.size(26.dp))
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(s.cloudSync, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "${s.notSignedIn} • Sign in with Google or Email to back up your shop.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = onOpenSignIn,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().height(46.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Login, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("${s.signIn} / Google", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             PosCard {
                 Column {
@@ -62,7 +145,7 @@ fun MoreHubScreen(
                 Column {
                     HubRow(Icons.Default.Store, s.branches, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.BRANCHES) }
                     HubRow(Icons.Default.EventAvailable, s.batches, AmberWarn, AmberBg) { onNavigate(MoreRoute.BATCHES) }
-                    HubRow(Icons.Default.Palette, "Receipt & Logo Design", BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.RECEIPT_DESIGN) }
+                    HubRow(Icons.Default.Palette, s.receiptDesign, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.RECEIPT_DESIGN) }
                     HubRow(Icons.Default.Print, s.printerSetup, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.PRINTER) }
                     HubRow(Icons.Default.Group, s.staffRoles, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.STAFF) }
                     HubRow(Icons.Default.Business, s.businessProfiles, BrandBlue, BrandBlueSoft, showDivider = false) { onNavigate(MoreRoute.BUSINESSES) }
@@ -82,6 +165,14 @@ fun MoreHubScreen(
         item {
             Text("LankaPOS v${BuildConfig.VERSION_NAME} • Offline-First Room SQLite", style = MaterialTheme.typography.labelSmall, color = InkSubtle, modifier = Modifier.padding(4.dp))
         }
+    }
+
+    if (askSignOut && currentUser != null) {
+        SignOutConfirmDialog(
+            email = currentUser.email,
+            onConfirm = { askSignOut = false; onSignOut() },
+            onDismiss = { askSignOut = false }
+        )
     }
 }
 

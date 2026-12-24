@@ -15,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -51,6 +52,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun LankaPosRoot(vm: MainViewModel) {
+    val context = LocalContext.current
     val language by vm.language.collectAsStateWithLifecycle()
     val darkMode by vm.darkMode.collectAsStateWithLifecycle()
     val shop by vm.activeShop.collectAsStateWithLifecycle()
@@ -82,6 +84,9 @@ private fun LankaPosRoot(vm: MainViewModel) {
     val lockEnabled by vm.lockEnabled.collectAsStateWithLifecycle()
     val ownerPinHash by vm.ownerPinHash.collectAsStateWithLifecycle()
     val activeCashier by vm.activeCashierName.collectAsStateWithLifecycle()
+    val currentUser by vm.currentUser.collectAsStateWithLifecycle()
+    val authSkippedOffline by vm.authSkippedOffline.collectAsStateWithLifecycle()
+    val showLoginGate by vm.showLoginGate.collectAsStateWithLifecycle()
     val syncState by vm.syncState.collectAsStateWithLifecycle()
     val pendingSync by vm.pendingSyncCount.collectAsStateWithLifecycle()
     val lastSyncMs by vm.lastSyncMs.collectAsStateWithLifecycle()
@@ -110,7 +115,7 @@ private fun LankaPosRoot(vm: MainViewModel) {
     }
 
     val curShop = shop
-    if (curShop == null) {
+    if (curShop == null || authSkippedOffline == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = BrandBlue) }
         return
     }
@@ -123,8 +128,43 @@ private fun LankaPosRoot(vm: MainViewModel) {
             return@CompositionLocalProvider
         }
 
+        val shouldShowWelcome = showLoginGate || (vm.isFirebaseConfigured && currentUser == null && authSkippedOffline == false)
+        if (shouldShowWelcome) {
+            if (showLoginGate && authSkippedOffline == true) {
+                BackHandler { vm.closeLoginGate() }
+            }
+            WelcomeLoginScreen(
+                isFirebaseConfigured = vm.isFirebaseConfigured,
+                language = language,
+                canClose = (authSkippedOffline == true),
+                onLanguage = vm::setLanguage,
+                onSignedIn = vm::onAuthSignedIn,
+                onContinueOffline = {
+                    if (authSkippedOffline == true) vm.closeLoginGate() else vm.skipAuthOffline()
+                },
+                onNotify = vm::notify
+            )
+            return@CompositionLocalProvider
+        }
+
         if (tab == 4 && moreRoute != MoreRoute.HUB) {
             BackHandler { moreRoute = MoreRoute.HUB }
+        } else if (tab != 0) {
+            BackHandler { tab = 0 }
+        }
+
+        fun navigateMore(route: MoreRoute) {
+            if (route == MoreRoute.REPORTS && !vm.canViewReports) {
+                vm.notify("Your staff role cannot access Financial Reports")
+                return
+            }
+            if ((route == MoreRoute.SETTINGS || route == MoreRoute.STAFF || route == MoreRoute.BUSINESSES) && !vm.canManageSettings) {
+                vm.notify("Your staff role cannot change Business/App Settings")
+                return
+            }
+            if (route == MoreRoute.DRAWER) drawerInitialTab = 0
+            tab = 4
+            moreRoute = route
         }
 
         val navItems = listOf(
@@ -167,15 +207,22 @@ private fun LankaPosRoot(vm: MainViewModel) {
                 when (tab) {
                     0 -> DashboardScreen(
                         shop = curShop, summary = summary, openSession = openSession,
-                        activeCashier = activeCashier, pendingSyncCount = pendingSync,
+                        activeCashier = activeCashier, currentUser = currentUser,
+                        syncState = syncState, pendingSyncCount = pendingSync, lastSyncMs = lastSyncMs,
                         onStartBilling = { tab = 1 },
                         onOpenScanner = { tab = 1; scanTarget = vm::handleBarcodeScan; showScanner = true },
                         onOpenInventory = { tab = 2 },
+                        onOpenCustomers = { tab = 3 },
+                        onOpenSuppliers = { navigateMore(MoreRoute.SUPPLIERS) },
+                        onOpenBills = { navigateMore(MoreRoute.BILLS) },
                         onOpenDrawer = { drawerInitialTab = 0; tab = 4; moreRoute = MoreRoute.DRAWER },
                         onOpenExpenses = { drawerInitialTab = 1; tab = 4; moreRoute = MoreRoute.DRAWER },
-                        onOpenReports = { tab = 4; moreRoute = MoreRoute.REPORTS },
+                        onOpenReports = { navigateMore(MoreRoute.REPORTS) },
                         onOpenLock = vm::lockNow,
-                        onOpenSync = { tab = 4; moreRoute = MoreRoute.CLOUD }
+                        onOpenSignIn = vm::openLoginGate,
+                        onOpenSync = { navigateMore(MoreRoute.CLOUD) },
+                        onSyncNow = { vm.syncCloudNow(silent = false) },
+                        onSignOut = { vm.signOut(context, openWelcomeAfter = true) }
                     )
                     1 -> PosScreen(
                         shop = curShop, products = products, categories = categories, customers = customers,
@@ -211,10 +258,18 @@ private fun LankaPosRoot(vm: MainViewModel) {
                         onNotify = vm::notify
                     )
                     4 -> when (moreRoute) {
-                        MoreRoute.HUB -> MoreHubScreen(curShop.name, activeCashier, openSession != null, pendingSync, {
-                            if (it == MoreRoute.DRAWER) drawerInitialTab = 0
-                            moreRoute = it
-                        }, vm::lockNow)
+                        MoreRoute.HUB -> MoreHubScreen(
+                            shopName = curShop.name,
+                            activeCashier = activeCashier,
+                            currentUser = currentUser,
+                            openShiftActive = openSession != null,
+                            pendingSyncCount = pendingSync,
+                            onNavigate = { navigateMore(it) },
+                            onOpenSignIn = vm::openLoginGate,
+                            onSyncNow = { vm.syncCloudNow(silent = false) },
+                            onSignOut = { vm.signOut(context, openWelcomeAfter = true) },
+                            onLockNow = vm::lockNow
+                        )
                         MoreRoute.BILLS -> BillsAndReturnsScreen(
                             shop = curShop, sales = sales, allItems = saleItems, canRefund = vm.canRefundCancel,
                             onBack = { moreRoute = MoreRoute.HUB },
@@ -242,7 +297,7 @@ private fun LankaPosRoot(vm: MainViewModel) {
                             onCloseSession = vm::closeDrawerSession
                         )
                         MoreRoute.REPORTS -> ReportsScreen(curShop, products, sales, expenses, customers, suppliers, { moreRoute = MoreRoute.HUB }, vm::notify)
-                        MoreRoute.BRANCHES -> BranchesScreen(curShop, branches, products, transfers, { moreRoute = MoreRoute.HUB }, vm::selectBranch, vm::saveBranch, vm::transferStock)
+                        MoreRoute.BRANCHES -> BranchesScreen(curShop, branches, products, transfers, { moreRoute = MoreRoute.HUB }, vm::selectBranch, vm::saveBranch, vm::deleteBranch, vm::transferStock)
                         MoreRoute.BATCHES -> BatchesScreen(curShop, products, batches, { moreRoute = MoreRoute.HUB }, vm::saveBatch, vm::deleteBatch)
                         MoreRoute.RECEIPT_DESIGN -> ReceiptCustomizerScreen(curShop, vm::updateShop, { moreRoute = MoreRoute.HUB }, vm::notify)
                         MoreRoute.PRINTER -> PrinterSetupScreen(
@@ -252,18 +307,32 @@ private fun LankaPosRoot(vm: MainViewModel) {
                             onSaveShop = vm::updateShop,
                             onNotify = vm::notify
                         )
-                        MoreRoute.STAFF -> StaffAndRolesScreen(curShop, staff, auditLogs, { moreRoute = MoreRoute.HUB }, vm::saveStaff)
+                        MoreRoute.STAFF -> StaffAndRolesScreen(curShop, staff, auditLogs, { moreRoute = MoreRoute.HUB }, vm::saveStaff, vm::deleteStaff)
                         MoreRoute.BUSINESSES -> BusinessProfilesScreen(allShops, curShop.id, vm::switchShop, vm::createNewShop) { moreRoute = MoreRoute.HUB }
-                        MoreRoute.CLOUD -> CloudSyncScreen(vm.isFirebaseConfigured, syncState, pendingSync, lastSyncMs, vm::syncCloudNow, { moreRoute = MoreRoute.HUB }, vm::notify)
+                        MoreRoute.CLOUD -> CloudSyncScreen(
+                            isFirebaseConfigured = vm.isFirebaseConfigured,
+                            currentUser = currentUser,
+                            autoSyncEnabled = curShop.autoSyncEnabled,
+                            syncState = syncState,
+                            pendingCount = pendingSync,
+                            lastSyncMs = lastSyncMs,
+                            onToggleAutoSync = { vm.updateShop(curShop.copy(autoSyncEnabled = it)) },
+                            onSyncNow = { vm.syncCloudNow(silent = false) },
+                            onSignedIn = vm::onAuthSignedIn,
+                            onSignOut = { vm.signOut(context, openWelcomeAfter = true) },
+                            onBack = { moreRoute = MoreRoute.HUB },
+                            onNotify = vm::notify
+                        )
                         MoreRoute.SETTINGS -> {
-                            val appDb = (androidx.compose.ui.platform.LocalContext.current.applicationContext as LankaPosApp).database
+                            val appDb = (context.applicationContext as LankaPosApp).database
                             AppSettingsScreen(
                                 curShop, appDb, language, darkMode, lockEnabled, ownerPinHash.isNotBlank(),
                                 vm::setLanguage, vm::setDarkMode, vm::setLockEnabled, vm::setOwnerPin,
-                                vm::updateShop, { moreRoute = MoreRoute.RECEIPT_DESIGN }, { moreRoute = MoreRoute.HUB }, vm::notify
+                                vm::updateShop, vm::importJsonBackup,
+                                { moreRoute = MoreRoute.RECEIPT_DESIGN }, { moreRoute = MoreRoute.HUB }, vm::notify
                             )
                         }
-                        MoreRoute.STATUS -> SystemStatusScreen(curShop, vm.isFirebaseConfigured, lastSyncMs, pendingSync, products.size, sales.size, customers.size) { moreRoute = MoreRoute.HUB }
+                        MoreRoute.STATUS -> SystemStatusScreen(curShop, vm.isFirebaseConfigured, currentUser?.email.orEmpty(), lastSyncMs, pendingSync, products.size, sales.size, customers.size) { moreRoute = MoreRoute.HUB }
                     }
                 }
             }

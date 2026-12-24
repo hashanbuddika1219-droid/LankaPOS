@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.*
@@ -45,10 +47,13 @@ fun StaffAndRolesScreen(
     staff: List<StaffEntity>,
     auditLogs: List<AuditLogEntity>,
     onBack: () -> Unit,
-    onSaveStaff: (StaffEntity, String) -> Unit
+    onSaveStaff: (StaffEntity, String) -> Unit,
+    onDeleteStaff: (String) -> Unit
 ) {
     var tab by remember { mutableIntStateOf(0) }
-    var showAdd by remember { mutableStateOf(false) }
+    var editingStaff by remember { mutableStateOf<StaffEntity?>(null) }
+    var showEditor by remember { mutableStateOf(false) }
+    var deleteStaffTarget by remember { mutableStateOf<StaffEntity?>(null) }
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(Modifier.fillMaxSize()) {
@@ -59,21 +64,26 @@ fun StaffAndRolesScreen(
             }
             if (tab == 0) {
                 if (staff.isEmpty()) EmptyBox(Icons.Default.Group, "Owner only mode", "Add Manager, Cashier, Inventory or Custom roles with PIN login.")
-                else LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                else LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 84.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(staff, key = { it.id }) { m ->
-                        PosCard {
+                        PosCard(onClick = { editingStaff = m; showEditor = true }) {
                             Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column {
+                                Column(Modifier.weight(1f)) {
                                     Text(m.name, fontWeight = FontWeight.Bold)
                                     Text("${m.role} • Disc ≤${m.maxDiscountPercent.toInt()}% • ${if (m.pinHash.isNotBlank()) "PIN ✓" else "No PIN"}", style = MaterialTheme.typography.labelSmall, color = InkMuted)
                                 }
-                                StatusBadge(if (m.active) "Active" else "Off", if (m.active) EmeraldPay else RoseDanger, if (m.active) EmeraldBg else RoseBg)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    StatusBadge(if (m.active) "Active" else "Off", if (m.active) EmeraldPay else RoseDanger, if (m.active) EmeraldBg else RoseBg)
+                                    IconButton(onClick = { editingStaff = m; showEditor = true }) { Icon(Icons.Default.Edit, "Edit") }
+                                    IconButton(onClick = { deleteStaffTarget = m }) { Icon(Icons.Default.DeleteOutline, "Delete", tint = RoseDanger) }
+                                }
                             }
                         }
                     }
                 }
             } else {
-                LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (auditLogs.isEmpty()) EmptyBox(Icons.Default.History, "No audit entries yet", "Sales, returns, stock adjustments, and purchases appear here.")
+                else LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(auditLogs.take(80), key = { it.id }) { a ->
                         PosCard {
                             Column(Modifier.padding(12.dp)) {
@@ -87,40 +97,80 @@ fun StaffAndRolesScreen(
             }
         }
         if (tab == 0) {
-            FloatingActionButton(onClick = { showAdd = true }, containerColor = BrandBlue, contentColor = Color.White, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+            FloatingActionButton(onClick = { editingStaff = null; showEditor = true }, containerColor = BrandBlue, contentColor = Color.White, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
                 Icon(Icons.Default.PersonAdd, "Add Staff")
             }
         }
     }
 
-    if (showAdd) {
-        var name by remember { mutableStateOf("") }
-        var role by remember { mutableStateOf("CASHIER") }
-        var pin by remember { mutableStateOf("") }
-        var maxDisc by remember { mutableStateOf("10") }
-        var canRefund by remember { mutableStateOf(false) }
-        var canReports by remember { mutableStateOf(false) }
+    if (showEditor) {
+        val ex = editingStaff
+        var name by remember(ex?.id) { mutableStateOf(ex?.name.orEmpty()) }
+        var role by remember(ex?.id) { mutableStateOf(ex?.role ?: "CASHIER") }
+        var pin by remember(ex?.id) { mutableStateOf("") }
+        var maxDisc by remember(ex?.id) { mutableStateOf((ex?.maxDiscountPercent ?: 10.0).toInt().toString()) }
+        var canRefund by remember(ex?.id) { mutableStateOf(ex?.canRefundCancel ?: false) }
+        var canReports by remember(ex?.id) { mutableStateOf(ex?.canViewReports ?: false) }
+        var canSettings by remember(ex?.id) { mutableStateOf(ex?.canManageSettings ?: false) }
+        var active by remember(ex?.id) { mutableStateOf(ex?.active ?: true) }
         AlertDialog(
-            onDismissRequest = { showAdd = false }, title = { Text("Add Staff Member") },
-            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            onDismissRequest = { showEditor = false }, title = { Text(if (ex == null) "Add Staff Member" else "Edit Staff Member") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name*") }, singleLine = true)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("MANAGER", "CASHIER", "INVENTORY", "CUSTOM").forEach { r ->
                         item { PosChip(r, role == r, { role = r }) }
                     }
                 }
-                OutlinedTextField(value = pin, onValueChange = { pin = it.filter { c -> c.isDigit() }.take(8) }, label = { Text("4–8 Digit PIN (hashed)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), singleLine = true)
+                OutlinedTextField(
+                    value = pin,
+                    onValueChange = { pin = it.filter { c -> c.isDigit() }.take(8) },
+                    label = { Text(if (ex != null && ex.pinHash.isNotBlank()) "New PIN (leave blank to keep)" else "4–8 Digit PIN (hashed)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true
+                )
                 OutlinedTextField(value = maxDisc, onValueChange = { maxDisc = it }, label = { Text("Max Discount (%)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
                 Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(checked = canRefund, onCheckedChange = { canRefund = it }); Text("Allow refunds & cancels") }
                 Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(checked = canReports, onCheckedChange = { canReports = it }); Text("Allow financial reports") }
+                Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(checked = canSettings, onCheckedChange = { canSettings = it }); Text("Allow app & business settings") }
+                if (ex != null) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Active")
+                        Switch(checked = active, onCheckedChange = { active = it })
+                    }
+                }
             } },
             confirmButton = {
                 Button(enabled = name.isNotBlank(), onClick = {
-                    onSaveStaff(StaffEntity("", shop.id, name.trim(), "", role, maxDiscountPercent = (maxDisc.toDoubleOrNull() ?: 10.0).coerceIn(0.0, 100.0), canRefundCancel = canRefund, canViewReports = canReports), pin)
-                    showAdd = false
+                    val base = ex ?: StaffEntity("", shop.id, name.trim(), "", role)
+                    onSaveStaff(
+                        base.copy(
+                            name = name.trim(),
+                            role = role,
+                            maxDiscountPercent = (maxDisc.toDoubleOrNull() ?: 10.0).coerceIn(0.0, 100.0),
+                            canRefundCancel = canRefund,
+                            canViewReports = canReports,
+                            canManageSettings = canSettings,
+                            active = active
+                        ),
+                        pin
+                    )
+                    showEditor = false
                 }) { Text("Save") }
             },
-            dismissButton = { TextButton(onClick = { showAdd = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { showEditor = false }) { Text("Cancel") } }
+        )
+    }
+
+    deleteStaffTarget?.let { m ->
+        AlertDialog(
+            onDismissRequest = { deleteStaffTarget = null },
+            title = { Text("Delete ${m.name}?") },
+            text = { Text("Remove this staff member and revoke their PIN login?") },
+            confirmButton = {
+                Button(colors = ButtonDefaults.buttonColors(containerColor = RoseDanger, contentColor = Color.White), onClick = { onDeleteStaff(m.id); deleteStaffTarget = null }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { deleteStaffTarget = null }) { Text("Cancel") } }
         )
     }
 }
@@ -153,11 +203,11 @@ fun LockScreenOverlay(
                     Icon(Icons.Default.Lock, null, tint = BrandBlue, modifier = Modifier.size(30.dp))
                 }
                 Text(shopName, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold))
-                Text("Active: $activeCashier", color = InkMuted)
+                Text("Active: $activeCashier", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (hasAnyPin) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         repeat(maxOf(4, entered.length).coerceAtMost(8)) { i ->
-                            Box(Modifier.size(15.dp).background(if (i < entered.length) BrandBlue else HairlineLight, CircleShape))
+                            Box(Modifier.size(15.dp).background(if (i < entered.length) BrandBlue else MaterialTheme.colorScheme.outline, CircleShape))
                         }
                     }
                     err?.let { Text(it, color = RoseDanger, style = MaterialTheme.typography.labelLarge) }
@@ -177,8 +227,8 @@ fun LockScreenOverlay(
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Surface(onClick = { if (entered.isNotEmpty()) entered = entered.dropLast(1) }, shape = CircleShape, color = InputBgLight, modifier = Modifier.size(72.dp)) {
-                            Box(contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Filled.Backspace, "Back") }
+                        Surface(onClick = { if (entered.isNotEmpty()) entered = entered.dropLast(1) }, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.size(72.dp)) {
+                            Box(contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Filled.Backspace, "Back", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
                         Surface(onClick = { if (cooldown == 0 && entered.length < 8) { entered += "0"; err = null } }, shape = CircleShape, color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp, modifier = Modifier.size(72.dp)) {
                             Box(contentAlignment = Alignment.Center) { Text("0", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)) }
@@ -194,15 +244,19 @@ fun LockScreenOverlay(
                                     }
                                 }
                             },
-                            shape = CircleShape, color = if (entered.length >= 4) BrandBlue else InputBgLight, modifier = Modifier.size(72.dp)
+                            shape = CircleShape,
+                            color = if (entered.length >= 4) BrandBlue else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.size(72.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) { Text("OK", color = if (entered.length >= 4) Color.White else InkMuted, fontWeight = FontWeight.Bold) }
+                            Box(contentAlignment = Alignment.Center) {
+                                Text("OK", color = if (entered.length >= 4) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    Text("No PIN configured yet. Set a 4–8 digit Owner PIN in App Settings.", color = InkMuted)
+                    Text("No PIN configured yet. Set a 4–8 digit Owner PIN in App Settings.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Button(onClick = onContinueUnconfigured, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Open App") }
                 }
             }
@@ -214,6 +268,7 @@ fun LockScreenOverlay(
 fun SystemStatusScreen(
     shop: ShopEntity,
     isFirebaseConfigured: Boolean,
+    signedInEmail: String,
     lastSyncMs: Long,
     pendingSyncCount: Int,
     productCount: Int,
@@ -234,7 +289,17 @@ fun SystemStatusScreen(
             item { StatusRow("App Version", "LankaPOS v${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.RELEASE})") }
             item { StatusRow("Database Engine", "Room SQLite (WAL mode) — Offline First ✓") }
             item { StatusRow("Network", if (isOnline) "Online" else "Offline (Billing still works!)") }
-            item { StatusRow("Firebase Cloud Sync", if (isFirebaseConfigured) "Configured ($pendingSyncCount pending)" else "Local-only mode (add google-services.json)") }
+            item {
+                StatusRow(
+                    "Cloud Account",
+                    when {
+                        !isFirebaseConfigured -> "Local-only build"
+                        signedInEmail.isNotBlank() -> signedInEmail
+                        else -> "Not signed in"
+                    }
+                )
+            }
+            item { StatusRow("Firebase Cloud Sync", if (isFirebaseConfigured) "Configured ($pendingSyncCount pending)" else "Local-only mode") }
             item { StatusRow("Last Cloud Sync", Money.formatDateTime(lastSyncMs.takeIf { it > 0 })) }
             item { StatusRow("Thermal Printer", when (val st = printerState) { is PrinterConnState.Connected -> "Verified: ${st.label}"; is PrinterConnState.Error -> "Error: ${st.message}"; else -> "Not connected (${shop.printerType})" }) }
             item { StatusRow("Camera Permission", if (hasCam) "Granted ✓" else "Not granted") }

@@ -235,6 +235,7 @@ fun ExpensesAndDrawerScreen(
     val cur = shop.currency
     var tab by remember(initialTab) { mutableIntStateOf(initialTab) }
     var showExpDialog by remember { mutableStateOf(false) }
+    var deleteExpTarget by remember { mutableStateOf<ExpenseEntity?>(null) }
     var moveType by remember { mutableStateOf<String?>(null) }
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -304,17 +305,21 @@ fun ExpensesAndDrawerScreen(
                     }
                 }
             } else {
-                LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 84.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(expenses, key = { it.id }) { exp ->
-                        PosCard {
-                            Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(exp.description.ifBlank { exp.category }, fontWeight = FontWeight.Bold)
-                                    Text("${exp.category} • ${Money.formatDateTime(exp.createdAt)}", style = MaterialTheme.typography.labelSmall, color = InkSubtle)
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(Money.format(exp.amountCents, cur), color = RoseDanger, fontWeight = FontWeight.Bold)
-                                    IconButton(onClick = { onDeleteExpense(exp.id) }) { Icon(Icons.Default.DeleteOutline, "Delete", tint = InkSubtle) }
+                if (expenses.isEmpty()) {
+                    EmptyBox(Icons.Default.MoneyOff, "No expenses recorded", "Tap + to log rent, utilities, salaries, or petty cash.")
+                } else {
+                    LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 84.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(expenses, key = { it.id }) { exp ->
+                            PosCard {
+                                Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(exp.description.ifBlank { exp.category }, fontWeight = FontWeight.Bold)
+                                        Text("${exp.category} • ${Money.formatDateTime(exp.createdAt)}", style = MaterialTheme.typography.labelSmall, color = InkSubtle)
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(Money.format(exp.amountCents, cur), color = RoseDanger, fontWeight = FontWeight.Bold)
+                                        IconButton(onClick = { deleteExpTarget = exp }) { Icon(Icons.Default.DeleteOutline, "Delete", tint = RoseDanger) }
+                                    }
                                 }
                             }
                         }
@@ -350,6 +355,18 @@ fun ExpensesAndDrawerScreen(
             },
             confirmButton = { Button(enabled = Money.parseToCents(amt) > 0L, onClick = { onAddExpense(cat, desc, Money.parseToCents(amt), deduct); showExpDialog = false }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { showExpDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    deleteExpTarget?.let { exp ->
+        AlertDialog(
+            onDismissRequest = { deleteExpTarget = null },
+            title = { Text("Delete Expense?") },
+            text = { Text("Remove '${exp.description.ifBlank { exp.category }}' (${Money.format(exp.amountCents, cur)})?") },
+            confirmButton = {
+                Button(colors = ButtonDefaults.buttonColors(containerColor = RoseDanger, contentColor = Color.White), onClick = { onDeleteExpense(exp.id); deleteExpTarget = null }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { deleteExpTarget = null }) { Text("Cancel") } }
         )
     }
 

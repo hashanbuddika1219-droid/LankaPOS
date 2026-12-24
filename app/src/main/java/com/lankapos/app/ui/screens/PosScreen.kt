@@ -13,10 +13,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,6 +33,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,14 +50,13 @@ import com.lankapos.app.ui.viewmodel.CartState
 import kotlinx.coroutines.launch
 
 /**
- * Refined v1.1 Ultra-Fast POS screen:
+ * Refined v1.2 Ultra-Fast POS screen:
  * - Single clean camera scan button (no duplicate icon inside search bar)
- * - Short unclipped search placeholder
+ * - Short unclipped search placeholder + keyboard Search/Enter barcode match
  * - Unified clean blue PosChip filters (no random green Material3 defaults)
  * - Compact 3-column-friendly product tiles (zero wasted blank whitespace!)
- *   with small crisp typography, optional product thumbnail, subtle stock pill,
- *   blue selection ring, and live cart quantity badge
- * - Single-step QuickCheckoutSheet with non-resetting cash field, presets, Change & Pay/Print/Share
+ *   showing wholesale prices cleanly when Wholesale mode is active
+ * - Single-step QuickCheckoutSheet honoring autoPrint, with customer search & live receipt preview
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -99,9 +101,14 @@ fun PosScreen(
     var showHeldDialog by remember { mutableStateOf(false) }
     var editLineIndex by remember { mutableIntStateOf(-1) }
     var completedPair by remember { mutableStateOf<Pair<SaleEntity, List<SaleItemEntity>>?>(null) }
+    var showCompletedPreview by remember { mutableStateOf(false) }
 
     var hidBuffer by remember { mutableStateOf("") }
     var hidLastMs by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(cart.lines.isEmpty()) {
+        if (cart.lines.isEmpty()) showCheckout = false
+    }
 
     val qtyInCart = remember(cart.lines) {
         cart.lines.filter { it.productId.isNotBlank() }.groupBy { it.productId }.mapValues { it.value.sumOf { l -> l.qty } }
@@ -148,12 +155,29 @@ fun PosScreen(
                         OutlinedTextField(
                             value = search,
                             onValueChange = { search = it },
-                            placeholder = { Text("Search item / barcode", fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            placeholder = { Text(s.searchPosHint, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             leadingIcon = { Icon(Icons.Default.Search, null, tint = BrandBlue, modifier = Modifier.size(20.dp)) },
                             trailingIcon = if (search.isNotEmpty()) {
                                 { IconButton(onClick = { search = "" }) { Icon(Icons.Default.Close, "Clear", modifier = Modifier.size(18.dp)) } }
                             } else null,
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = {
+                                val q = search.trim()
+                                if (q.isNotEmpty()) {
+                                    val exact = products.firstOrNull { it.barcode.equals(q, true) || it.sku.equals(q, true) }
+                                    if (exact != null) {
+                                        onAddProduct(exact)
+                                        search = ""
+                                    } else if (filtered.size == 1) {
+                                        onAddProduct(filtered.first())
+                                        search = ""
+                                    } else if (q.length >= 4 && q.all { it.isDigit() }) {
+                                        onBarcodeEntered(q)
+                                        search = ""
+                                    }
+                                }
+                            }),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                         )
@@ -205,7 +229,7 @@ fun PosScreen(
                 ) {
                     items(visible, key = { it.id }) { p ->
                         val inCart = qtyInCart[p.id] ?: 0.0
-                        CompactProductTile(p, cur, inCart) {
+                        CompactProductTile(p, cur, inCart, cart.wholesaleMode) {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onAddProduct(p)
                         }
@@ -226,6 +250,7 @@ fun PosScreen(
                 ) {
                     items(visible, key = { it.id }) { p ->
                         val inCart = qtyInCart[p.id] ?: 0.0
+                        val displayPrice = if (cart.wholesaleMode && p.wholesalePriceCents > 0L) p.wholesalePriceCents else p.sellingPriceCents
                         PosCard(
                             borderColor = if (inCart > 0) BrandBlue else null,
                             onClick = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onAddProduct(p) }
@@ -246,7 +271,7 @@ fun PosScreen(
                                     Spacer(Modifier.width(6.dp))
                                 }
                                 Text(
-                                    Money.formatPlain(p.sellingPriceCents),
+                                    Money.formatPlain(displayPrice),
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = BrandBlue,
@@ -366,19 +391,31 @@ fun PosScreen(
         )
     }
 
-    // Completed Sale Dialog with Print, PDF, and WhatsApp Share!
+    // Completed Sale Dialog with Preview, Print, PDF, and WhatsApp Share!
     completedPair?.let { (sale, items) ->
         AlertDialog(
-            onDismissRequest = { completedPair = null },
+            onDismissRequest = { completedPair = null; showCompletedPreview = false },
             icon = { Icon(Icons.Default.CheckCircle, null, tint = EmeraldPay, modifier = Modifier.size(40.dp)) },
             title = { Text(s.saleCompleted, fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                ) {
                     Text(sale.invoiceNumber, color = BrandBlue, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                     Text(Money.format(sale.grandTotalCents, cur), style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold, fontFeatureSettings = "tnum"))
                     if (sale.changeAmountCents > 0L) StatusBadge("Change: ${Money.format(sale.changeAmountCents, cur)}", EmeraldPay, EmeraldBg)
                     if (sale.creditAmountCents > 0L) StatusBadge("Balance Due: ${Money.format(sale.creditAmountCents, cur)}", RoseDanger, RoseBg)
-                    Spacer(Modifier.height(6.dp))
+                    TextButton(onClick = { showCompletedPreview = !showCompletedPreview }) {
+                        Icon(Icons.AutoMirrored.Filled.ReceiptLong, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (showCompletedPreview) "Hide Receipt Preview" else "View Receipt Preview", fontSize = 12.sp)
+                    }
+                    if (showCompletedPreview) {
+                        ReceiptPreviewCard(shop = shop, sale = sale, items = items)
+                    }
+                    Spacer(Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(onClick = {
                             scope.launch {
@@ -402,7 +439,7 @@ fun PosScreen(
                     }
                 }
             },
-            confirmButton = { Button(onClick = { completedPair = null }, modifier = Modifier.fillMaxWidth()) { Text("Next Sale") } }
+            confirmButton = { Button(onClick = { completedPair = null; showCompletedPreview = false }, modifier = Modifier.fillMaxWidth()) { Text("Next Sale") } }
         )
     }
 }
@@ -412,8 +449,10 @@ fun PosScreen(
  * sees 3x more items clearly per screen during rush hour.
  */
 @Composable
-private fun CompactProductTile(p: ProductEntity, cur: String, inCartQty: Double, onClick: () -> Unit) {
+private fun CompactProductTile(p: ProductEntity, cur: String, inCartQty: Double, wholesaleMode: Boolean, onClick: () -> Unit) {
     val stockColor = when { p.stockQty <= 0.0 -> RoseDanger; p.stockQty <= p.minStock -> AmberWarn; else -> InkSubtle }
+    val useWs = wholesaleMode && p.wholesalePriceCents > 0L
+    val displayPrice = if (useWs) p.wholesalePriceCents else p.sellingPriceCents
     PosCard(
         borderColor = if (inCartQty > 0.0) BrandBlue else null,
         onClick = onClick,
@@ -452,15 +491,20 @@ private fun CompactProductTile(p: ProductEntity, cur: String, inCartQty: Double,
                     overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Text(
-                    text = if (p.sellingPriceCents % 100L == 0L) "$cur ${p.sellingPriceCents / 100L}" else Money.formatPlain(p.sellingPriceCents),
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = BrandBlue,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = if (displayPrice % 100L == 0L) "$cur ${displayPrice / 100L}" else Money.formatPlain(displayPrice),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = BrandBlue,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
+                    )
+                    if (useWs) {
+                        Text("WS", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = EmeraldPay)
+                    }
+                }
             }
         }
     }
@@ -517,6 +561,7 @@ private fun QuickCheckoutSheet(
     var cardStr by remember { mutableStateOf(if (method == "CARD") Money.formatInput(total) else "") }
     var bankStr by remember { mutableStateOf(if (method == "BANK") Money.formatInput(total) else "") }
     var notes by remember { mutableStateOf("") }
+    var customerQuery by remember { mutableStateOf("") }
     var discStr by remember { mutableStateOf(if (cart.billDiscountRaw > 0.0) cart.billDiscountRaw.toString() else "") }
     var discPct by remember { mutableStateOf(cart.billDiscountIsPercent) }
     var showItems by remember { mutableStateOf(cart.lines.size <= 3) }
@@ -539,6 +584,13 @@ private fun QuickCheckoutSheet(
     val change = Money.changeCents(tendered, total)
     val due = Money.creditDueCents(tendered, total)
     val needsCustomer = due > 0L && cart.selectedCustomer == null
+    val hasPrinter = shop.printerType != "NONE" && shop.printerAddress.isNotBlank()
+
+    val filteredCustomers = remember(customers, customerQuery) {
+        val q = customerQuery.trim()
+        if (q.isEmpty()) customers.take(25)
+        else customers.filter { it.name.contains(q, true) || it.phone.contains(q, true) }.take(25)
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 14.dp)) {
@@ -551,14 +603,14 @@ private fun QuickCheckoutSheet(
             }
 
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Surface(color = BrandBlueSoft, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column {
-                            Text(s.total, fontSize = 12.sp, color = InkMuted)
+                            Text(s.total, fontSize = 12.sp, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f))
                             if (cart.exchangeCreditCents > 0L) Text("Exchange -${Money.format(cart.exchangeCreditCents, cur)}", fontSize = 11.sp, color = EmeraldPay, fontWeight = FontWeight.Bold)
-                            Text("Profit: ${Money.format(cart.profitCents(), cur)}", fontSize = 10.sp, color = InkSubtle)
+                            Text("Profit: ${Money.format(cart.profitCents(), cur)}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f))
                         }
-                        Text(Money.format(total, cur), style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold, fontFeatureSettings = "tnum"), color = BrandBlue)
+                        Text(Money.format(total, cur), style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold, fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                 }
 
@@ -608,9 +660,19 @@ private fun QuickCheckoutSheet(
 
                 if (customers.isNotEmpty() || needsCustomer) {
                     Text(if (needsCustomer) "Select Customer (Required for Credit)*" else "Customer", fontSize = 12.sp, color = if (needsCustomer) RoseDanger else InkMuted, fontWeight = FontWeight.SemiBold)
+                    if (customers.size > 6) {
+                        OutlinedTextField(
+                            value = customerQuery,
+                            onValueChange = { customerQuery = it },
+                            placeholder = { Text("Filter customer by name/phone", fontSize = 13.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         item { PosChip(s.walkIn, cart.selectedCustomer == null, { onSetCustomer(null) }) }
-                        items(customers.take(20), key = { it.id }) { c -> PosChip(c.name, cart.selectedCustomer?.id == c.id, { onSetCustomer(c) }) }
+                        items(filteredCustomers, key = { it.id }) { c -> PosChip(c.name, cart.selectedCustomer?.id == c.id, { onSetCustomer(c) }) }
                     }
                 }
 
@@ -649,13 +711,22 @@ private fun QuickCheckoutSheet(
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
-                    onClick = { onPay(method, cashC, cardC, bankC, notes, false) },
+                    onClick = { onPay(method, cashC, cardC, bankC, notes, shop.autoPrint && hasPrinter) },
                     enabled = !needsCustomer && !isCheckingOut,
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldPay, contentColor = Color.White),
                     modifier = Modifier.weight(1.3f).height(52.dp)
-                ) { Text(if (isCheckingOut) "Saving..." else s.completeSale, fontWeight = FontWeight.ExtraBold) }
-                if (shop.printerType != "NONE" && shop.printerAddress.isNotBlank()) {
+                ) {
+                    Text(
+                        when {
+                            isCheckingOut -> "Saving..."
+                            shop.autoPrint && hasPrinter -> s.completeAndPrint
+                            else -> s.completeSale
+                        },
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+                if (hasPrinter && !shop.autoPrint) {
                     Button(
                         onClick = { onPay(method, cashC, cardC, bankC, notes, true) },
                         enabled = !needsCustomer && !isCheckingOut,

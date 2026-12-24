@@ -22,6 +22,7 @@ class AppPreferences(private val context: Context) {
         val OWNER_PIN_HASH = stringPreferencesKey("owner_pin_hash")
         val OWNER_PIN_SALT = stringPreferencesKey("owner_pin_salt")
         val LAST_SYNC_MS = longPreferencesKey("last_sync_ms")
+        val AUTH_SKIPPED_OFFLINE = booleanPreferencesKey("auth_skipped_offline")
     }
 
     val languageFlow: Flow<AppLanguage> = context.lankaDataStore.data.map {
@@ -34,6 +35,7 @@ class AppPreferences(private val context: Context) {
     val ownerPinHashFlow: Flow<String> = context.lankaDataStore.data.map { it[Keys.OWNER_PIN_HASH] ?: "" }
     val ownerPinSaltFlow: Flow<String> = context.lankaDataStore.data.map { it[Keys.OWNER_PIN_SALT] ?: "" }
     val lastSyncMsFlow: Flow<Long> = context.lankaDataStore.data.map { it[Keys.LAST_SYNC_MS] ?: 0L }
+    val authSkippedOfflineFlow: Flow<Boolean> = context.lankaDataStore.data.map { it[Keys.AUTH_SKIPPED_OFFLINE] ?: false }
 
     suspend fun setLanguage(lang: AppLanguage) {
         context.lankaDataStore.edit { it[Keys.LANG] = lang.code }
@@ -65,5 +67,9 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setLastSyncMs(ms: Long) {
         context.lankaDataStore.edit { it[Keys.LAST_SYNC_MS] = ms }
+    }
+
+    suspend fun setAuthSkippedOffline(skipped: Boolean) {
+        context.lankaDataStore.edit { it[Keys.AUTH_SKIPPED_OFFLINE] = skipped }
     }
 }

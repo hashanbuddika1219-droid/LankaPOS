@@ -1,5 +1,6 @@
 package com.lankapos.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -8,6 +9,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Login
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,12 +30,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lankapos.app.core.MediaStoreHelper
 import com.lankapos.app.core.Money
+import com.lankapos.app.data.cloud.CloudSyncState
 import com.lankapos.app.data.local.CashDrawerSessionEntity
 import com.lankapos.app.data.local.ShopEntity
 import com.lankapos.app.i18n.LocalAppStrings
 import com.lankapos.app.ui.components.PosCard
 import com.lankapos.app.ui.components.StatusBadge
 import com.lankapos.app.ui.theme.*
+import com.lankapos.app.ui.viewmodel.CloudUserInfo
 import com.lankapos.app.ui.viewmodel.DashboardSummary
 
 @Composable
@@ -41,25 +46,38 @@ fun DashboardScreen(
     summary: DashboardSummary,
     openSession: CashDrawerSessionEntity?,
     activeCashier: String,
+    currentUser: CloudUserInfo?,
+    syncState: CloudSyncState,
     pendingSyncCount: Int,
+    lastSyncMs: Long,
     onStartBilling: () -> Unit,
     onOpenScanner: () -> Unit,
     onOpenInventory: () -> Unit,
+    onOpenCustomers: () -> Unit,
+    onOpenSuppliers: () -> Unit,
+    onOpenBills: () -> Unit,
     onOpenDrawer: () -> Unit,
     onOpenExpenses: () -> Unit,
     onOpenReports: () -> Unit,
     onOpenLock: () -> Unit,
-    onOpenSync: () -> Unit
+    onOpenSignIn: () -> Unit,
+    onOpenSync: () -> Unit,
+    onSyncNow: () -> Unit,
+    onSignOut: () -> Unit
 ) {
     val s = LocalAppStrings.current
     val cur = shop.currency
     var showProfit by remember { mutableStateOf(false) }
+    var showAccountSheet by remember { mutableStateOf(false) }
 
-    val drawerCash = remember(openSession, summary.cashSalesCents, summary.todayExpensesCents) {
-        val base = openSession?.openingCashCents ?: 0L
-        val cashIn = openSession?.cashInCents ?: 0L
-        val cashOut = openSession?.cashOutCents ?: 0L
-        (base + summary.cashSalesCents + cashIn - cashOut - (openSession?.refundCents ?: 0L)).coerceAtLeast(0L)
+    // Matches Cash Drawer screen formula exactly when shift is open
+    val drawerCash = remember(openSession, summary.cashSalesCents) {
+        if (openSession != null) {
+            (openSession.openingCashCents + openSession.cashSalesCents + openSession.cashInCents - openSession.cashOutCents - openSession.refundCents)
+                .coerceAtLeast(0L)
+        } else {
+            summary.cashSalesCents.coerceAtLeast(0L)
+        }
     }
 
     LazyColumn(
@@ -67,7 +85,7 @@ fun DashboardScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header
+        // Header with unmistakable Sign In button / Signed-in Account Avatar
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -87,18 +105,64 @@ fun DashboardScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(shop.name, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(activeCashier, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(activeCashier, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            val badgeText = when {
+                                syncState is CloudSyncState.Syncing -> "Syncing..."
+                                currentUser != null && pendingSyncCount > 0 -> "$pendingSyncCount ${s.pendingSync}"
+                                currentUser != null -> s.synced
+                                else -> s.offlineMode
+                            }
                             StatusBadge(
-                                text = if (pendingSyncCount > 0) "$pendingSyncCount ${s.pendingSync}" else s.offlineMode,
-                                fg = if (pendingSyncCount > 0) AmberWarn else EmeraldPay,
-                                bg = if (pendingSyncCount > 0) AmberBg else EmeraldBg
+                                text = badgeText,
+                                fg = if (pendingSyncCount > 0 && currentUser != null) AmberWarn else EmeraldPay,
+                                bg = if (pendingSyncCount > 0 && currentUser != null) AmberBg else EmeraldBg
                             )
                         }
                     }
                 }
-                Row {
-                    IconButton(onClick = onOpenSync) { Icon(Icons.Default.CloudSync, "Sync", tint = MaterialTheme.colorScheme.primary) }
-                    IconButton(onClick = onOpenLock) { Icon(Icons.Default.Lock, "Lock", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (currentUser != null) {
+                        Surface(
+                            onClick = { showAccountSheet = true },
+                            shape = RoundedCornerShape(999.dp),
+                            color = BrandBlueSoft,
+                            border = BorderStroke(1.dp, BrandBlueTint)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(Modifier.size(26.dp).background(BrandBlue, CircleShape), contentAlignment = Alignment.Center) {
+                                    Text(currentUser.initial, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                                }
+                                Text(
+                                    currentUser.label.take(10),
+                                    color = BrandBlueDark,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    } else {
+                        Surface(
+                            onClick = onOpenSignIn,
+                            shape = RoundedCornerShape(999.dp),
+                            color = BrandBlue
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Login, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                Text(s.signIn, color = Color.White, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+                            }
+                        }
+                    }
+                    IconButton(onClick = onOpenLock, modifier = Modifier.size(38.dp)) {
+                        Icon(Icons.Default.Lock, "Lock", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                    }
                 }
             }
         }
@@ -164,9 +228,10 @@ fun DashboardScreen(
                         )
 
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            HeroMiniStat("Cash", Money.formatPlain(summary.cashSalesCents))
-                            HeroMiniStat("Card", Money.formatPlain(summary.cardSalesCents))
-                            HeroMiniStat("Credit", Money.formatPlain(summary.creditSalesCents))
+                            HeroMiniStat(s.cash, Money.formatPlain(summary.cashSalesCents))
+                            HeroMiniStat(s.card, Money.formatPlain(summary.cardSalesCents))
+                            HeroMiniStat(s.bank, Money.formatPlain(summary.bankSalesCents))
+                            HeroMiniStat(s.credit, Money.formatPlain(summary.creditSalesCents))
                         }
                     }
                 }
@@ -199,10 +264,10 @@ fun DashboardScreen(
             }
         }
 
-        // Quick 4-tile shortcuts
+        // Quick 4-tile shortcuts (unique high-frequency routes not on bottom nav)
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                QuickShortcut(Icons.Default.Inventory2, s.navInventory, Modifier.weight(1f), onOpenInventory)
+                QuickShortcut(Icons.AutoMirrored.Filled.ReceiptLong, s.billsCount, Modifier.weight(1f), onOpenBills)
                 QuickShortcut(Icons.Default.AccountBalanceWallet, "Drawer", Modifier.weight(1f), onOpenDrawer)
                 QuickShortcut(Icons.Default.MoneyOff, s.expenses, Modifier.weight(1f), onOpenExpenses)
                 QuickShortcut(Icons.Default.Assessment, "Reports", Modifier.weight(1f), onOpenReports)
@@ -218,16 +283,20 @@ fun DashboardScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text(s.cashInHand, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            if (openSession != null) s.cashInHand else "${s.cashInHand} (Today Cash)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Text(
                             Money.format(drawerCash, cur),
                             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold, fontFeatureSettings = "tnum")
                         )
                     }
                     StatusBadge(
-                        text = if (openSession != null) "Shift Open" else "Closed",
-                        fg = if (openSession != null) EmeraldPay else InkMuted,
-                        bg = if (openSession != null) EmeraldBg else InputBgLight
+                        text = if (openSession != null) s.shiftOpen else s.shiftClosed,
+                        fg = if (openSession != null) EmeraldPay else MaterialTheme.colorScheme.onSurfaceVariant,
+                        bg = if (openSession != null) EmeraldBg else MaterialTheme.colorScheme.surfaceVariant
                     )
                 }
             }
@@ -293,23 +362,44 @@ fun DashboardScreen(
             }
         }
 
-        // Receivables & Payables
+        // Clickable Receivables & Payables (dark-mode safe colors)
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PosCard(modifier = Modifier.weight(1f)) {
+                PosCard(onClick = onOpenCustomers, modifier = Modifier.weight(1f)) {
                     Column(Modifier.padding(14.dp)) {
                         Text(s.creditDue, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(Money.format(summary.customerDueCents, cur), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"), color = if (summary.customerDueCents > 0) RoseDanger else InkDark)
+                        Text(
+                            Money.format(summary.customerDueCents, cur),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+                            color = if (summary.customerDueCents > 0) RoseDanger else MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
-                PosCard(modifier = Modifier.weight(1f)) {
+                PosCard(onClick = onOpenSuppliers, modifier = Modifier.weight(1f)) {
                     Column(Modifier.padding(14.dp)) {
                         Text(s.supplierDue, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(Money.format(summary.supplierDueCents, cur), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"), color = if (summary.supplierDueCents > 0) AmberWarn else InkDark)
+                        Text(
+                            Money.format(summary.supplierDueCents, cur),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+                            color = if (summary.supplierDueCents > 0) AmberWarn else MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
             }
         }
+    }
+
+    if (showAccountSheet && currentUser != null) {
+        AccountQuickSheet(
+            user = currentUser,
+            syncState = syncState,
+            pendingCount = pendingSyncCount,
+            lastSyncMs = lastSyncMs,
+            onSyncNow = onSyncNow,
+            onOpenCloudScreen = onOpenSync,
+            onSignOut = onSignOut,
+            onDismiss = { showAccountSheet = false }
+        )
     }
 }
 
@@ -317,7 +407,7 @@ fun DashboardScreen(
 private fun HeroMiniStat(label: String, value: String) {
     Column {
         Text(label, color = Color.White.copy(alpha = 0.72f), style = MaterialTheme.typography.labelSmall)
-        Text(value, color = Color.White, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"))
+        Text(value, color = Color.White, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"), maxLines = 1)
     }
 }
 

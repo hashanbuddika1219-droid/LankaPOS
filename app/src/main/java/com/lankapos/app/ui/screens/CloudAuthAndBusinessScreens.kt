@@ -3,30 +3,47 @@ package com.lankapos.app.ui.screens
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
@@ -35,10 +52,14 @@ import com.lankapos.app.core.Money
 import com.lankapos.app.data.cloud.CloudSyncState
 import com.lankapos.app.data.cloud.FirebaseBootstrap
 import com.lankapos.app.data.local.ShopEntity
+import com.lankapos.app.i18n.AppLanguage
+import com.lankapos.app.i18n.LocalAppStrings
 import com.lankapos.app.ui.components.PosCard
+import com.lankapos.app.ui.components.PosChip
 import com.lankapos.app.ui.components.StatusBadge
 import com.lankapos.app.ui.components.TopBarHeader
 import com.lankapos.app.ui.theme.*
+import com.lankapos.app.ui.viewmodel.CloudUserInfo
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
@@ -60,7 +81,7 @@ private fun friendlyAuthError(e: Throwable): String {
         "ERROR_USER_NOT_FOUND" ->
             "මේ email එකට account එකක් නැහැ. මුලින් 'Create Account' හෝ 'Continue with Google' tap කරන්න. [$code]"
         "ERROR_EMAIL_ALREADY_IN_USE" ->
-            "මේ email එකට දැනටමත් account එකක් තියෙනවා. 'Sign In' tap කරන්න. [$code]"
+            "මේ email එකට දැනටමත් account එකක් තියෙනවා. 'Sign In' tab එකට ගිහින් Sign In වෙන්න. [$code]"
         "ERROR_INVALID_EMAIL" ->
             "Email address එක නිවැරදි නැහැ (check spaces/spelling). [$code]"
         "ERROR_WEAK_PASSWORD" ->
@@ -75,16 +96,41 @@ private fun friendlyAuthError(e: Throwable): String {
     }
 }
 
+/** Crisp multicolor Google 'G' emblem drawn via Compose Canvas (zero external drawable deps). */
 @Composable
-fun CloudSyncScreen(
+fun GoogleGIcon(modifier: Modifier = Modifier.size(20.dp)) {
+    Canvas(modifier = modifier) {
+        val stroke = size.minDimension * 0.21f
+        val inset = stroke / 2f
+        val arcSize = Size(size.width - stroke, size.height - stroke)
+        val topLeft = Offset(inset, inset)
+        // Red top-left arc
+        drawArc(Color(0xFFEA4335), startAngle = 215f, sweepAngle = 100f, useCenter = false, topLeft = topLeft, size = arcSize, style = Stroke(stroke, cap = StrokeCap.Butt))
+        // Yellow left arc
+        drawArc(Color(0xFFFBBC05), startAngle = 140f, sweepAngle = 78f, useCenter = false, topLeft = topLeft, size = arcSize, style = Stroke(stroke, cap = StrokeCap.Butt))
+        // Green bottom arc
+        drawArc(Color(0xFF34A853), startAngle = 42f, sweepAngle = 102f, useCenter = false, topLeft = topLeft, size = arcSize, style = Stroke(stroke, cap = StrokeCap.Butt))
+        // Blue right arc
+        drawArc(Color(0xFF4285F4), startAngle = -8f, sweepAngle = 55f, useCenter = false, topLeft = topLeft, size = arcSize, style = Stroke(stroke, cap = StrokeCap.Butt))
+        // Blue horizontal bar
+        drawLine(
+            color = Color(0xFF4285F4),
+            start = Offset(size.width * 0.52f, size.height * 0.50f),
+            end = Offset(size.width - inset * 0.5f, size.height * 0.50f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Butt
+        )
+    }
+}
+
+/** Reusable Sign-In / Create Account + 1-Tap Google Sign-In panel used in WelcomeLoginScreen & CloudSyncScreen. */
+@Composable
+fun AuthSignInPanel(
     isFirebaseConfigured: Boolean,
-    syncState: CloudSyncState,
-    pendingCount: Int,
-    lastSyncMs: Long,
-    onSyncNow: () -> Unit,
-    onBack: () -> Unit,
+    onSignedIn: () -> Unit,
     onNotify: (String) -> Unit
 ) {
+    val s = LocalAppStrings.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val auth = remember { FirebaseBootstrap.authOrNull(context) }
@@ -92,19 +138,498 @@ fun CloudSyncScreen(
         val id = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
         if (id != 0) context.getString(id) else ""
     }
-    var currentEmail by remember { mutableStateOf(auth?.currentUser?.email.orEmpty()) }
+
+    var isSignUpMode by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
+    var confirmPass by remember { mutableStateOf("") }
     var showPass by remember { mutableStateOf(false) }
     var isBusy by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var infoMsg by remember { mutableStateOf<String?>(null) }
 
     val cleanEmail = email.trim()
-    val credsValid = cleanEmail.contains("@") && cleanEmail.contains(".") && pass.length >= 6
+    val emailValid = cleanEmail.contains("@") && cleanEmail.contains(".")
+    val passValid = pass.length >= 6
+    val confirmOk = !isSignUpMode || confirmPass == pass
+
+    if (!isFirebaseConfigured || auth == null) {
+        Surface(color = AmberBg, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+            Text(
+                "Firebase is not bundled in this build (v${BuildConfig.VERSION_NAME}). Install the latest LankaPOS APK to use Google & Email Cloud Sign-In.",
+                style = MaterialTheme.typography.bodySmall,
+                color = AmberWarn,
+                modifier = Modifier.padding(12.dp)
+            )
+        }
+        return
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Persistent inline error & success banners
+        errorMsg?.let { err ->
+            Surface(color = RoseBg, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(10.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.ErrorOutline, null, tint = RoseDanger, modifier = Modifier.size(18.dp))
+                    Text(err, style = MaterialTheme.typography.bodySmall, color = RoseDanger, modifier = Modifier.weight(1f))
+                }
+            }
+        }
+        infoMsg?.let { msg ->
+            Surface(color = EmeraldBg, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Text(msg, style = MaterialTheme.typography.bodySmall, color = EmeraldPay, modifier = Modifier.padding(10.dp))
+            }
+        }
+
+        // Prominent Google Sign-In Button (uses official GetSignInWithGoogleOption + fallback)
+        Surface(
+            onClick = {
+                if (isBusy) return@Surface
+                if (webClientId.isBlank()) {
+                    errorMsg = "Google Sign-In client ID missing in build. Use Email/Password below."
+                    return@Surface
+                }
+                val act = context.findActivityOrNull()
+                if (act == null) {
+                    errorMsg = "Could not open Google Sign-In dialog (no Activity)."
+                    return@Surface
+                }
+                scope.launch {
+                    isBusy = true
+                    errorMsg = null
+                    infoMsg = null
+                    try {
+                        val cm = CredentialManager.create(act)
+                        val res = try {
+                            // Explicit "Continue with Google" button flow — always opens full Google account picker
+                            val btnOpt = GetSignInWithGoogleOption.Builder(webClientId).build()
+                            cm.getCredential(act, GetCredentialRequest.Builder().addCredentialOption(btnOpt).build())
+                        } catch (_: NoCredentialException) {
+                            // Fallback to standard Google ID option
+                            val fallbackOpt = GetGoogleIdOption.Builder()
+                                .setFilterByAuthorizedAccounts(false)
+                                .setServerClientId(webClientId)
+                                .setAutoSelectEnabled(false)
+                                .build()
+                            cm.getCredential(act, GetCredentialRequest.Builder().addCredentialOption(fallbackOpt).build())
+                        }
+                        val cred = res.credential
+                        if (cred is CustomCredential && cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                            val tokenCred = GoogleIdTokenCredential.createFrom(cred.data)
+                            val fbCred = GoogleAuthProvider.getCredential(tokenCred.idToken, null)
+                            auth.signInWithCredential(fbCred).await()
+                            onNotify("Signed in with Google!")
+                            onSignedIn()
+                        } else {
+                            errorMsg = "Unexpected Google credential type. Try Email/Password below."
+                        }
+                    } catch (_: GetCredentialCancellationException) {
+                        // User cancelled picker — stay silent
+                    } catch (e: GetCredentialException) {
+                        errorMsg = "Google Sign-In failed: ${e.localizedMessage ?: e.type}. Check Google Play Services or use Email/Password below."
+                    } catch (e: Exception) {
+                        errorMsg = friendlyAuthError(e)
+                    } finally {
+                        isBusy = false
+                    }
+                }
+            },
+            shape = RoundedCornerShape(14.dp),
+            color = Color.White,
+            border = BorderStroke(1.2.dp, Color(0xFFCBD5E1)),
+            shadowElevation = 1.dp,
+            modifier = Modifier.fillMaxWidth().height(52.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                if (isBusy) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = BrandBlue)
+                } else {
+                    GoogleGIcon(Modifier.size(21.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    s.continueWithGoogle,
+                    color = Color(0xFF1E293B),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp
+                )
+            }
+        }
+
+        // Clean "OR" Divider
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
+            Text("OR", style = MaterialTheme.typography.labelSmall, color = InkSubtle, fontWeight = FontWeight.SemiBold)
+            HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
+        }
+
+        // Mode Toggle: Sign In vs Create Account
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PosChip(s.signIn, !isSignUpMode, { isSignUpMode = false; errorMsg = null; infoMsg = null }, modifier = Modifier.weight(1f))
+            PosChip(s.createAccount, isSignUpMode, { isSignUpMode = true; errorMsg = null; infoMsg = null }, modifier = Modifier.weight(1f))
+        }
+
+        OutlinedTextField(
+            value = email,
+            onValueChange = { email = it; errorMsg = null },
+            label = { Text("Email") },
+            leadingIcon = { Icon(Icons.Default.Email, null, tint = BrandBlue, modifier = Modifier.size(19.dp)) },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = pass,
+            onValueChange = { pass = it; errorMsg = null },
+            label = { Text("Password (min 6 chars)") },
+            leadingIcon = { Icon(Icons.Default.Lock, null, tint = BrandBlue, modifier = Modifier.size(19.dp)) },
+            visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                IconButton(onClick = { showPass = !showPass }) {
+                    Icon(if (showPass) Icons.Default.VisibilityOff else Icons.Default.Visibility, "Toggle password")
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (isSignUpMode) {
+            OutlinedTextField(
+                value = confirmPass,
+                onValueChange = { confirmPass = it; errorMsg = null },
+                label = { Text("Confirm Password") },
+                leadingIcon = { Icon(Icons.Default.LockReset, null, tint = BrandBlue, modifier = Modifier.size(19.dp)) },
+                visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
+                isError = confirmPass.isNotEmpty() && confirmPass != pass,
+                supportingText = if (confirmPass.isNotEmpty() && confirmPass != pass) {
+                    { Text("Passwords do not match", color = RoseDanger) }
+                } else null,
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        Button(
+            enabled = !isBusy && emailValid && passValid && confirmOk,
+            shape = RoundedCornerShape(14.dp),
+            onClick = {
+                scope.launch {
+                    isBusy = true; errorMsg = null; infoMsg = null
+                    val task = if (isSignUpMode) {
+                        runCatching { auth.createUserWithEmailAndPassword(cleanEmail, pass).await() }
+                    } else {
+                        runCatching { auth.signInWithEmailAndPassword(cleanEmail, pass).await() }
+                    }
+                    task.onSuccess {
+                        onNotify(if (isSignUpMode) "Account created!" else "Signed in!")
+                        onSignedIn()
+                    }.onFailure {
+                        errorMsg = friendlyAuthError(it)
+                    }
+                    isBusy = false
+                }
+            },
+            modifier = Modifier.fillMaxWidth().height(50.dp)
+        ) {
+            if (isBusy) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(if (isSignUpMode) s.createAccount else s.signIn, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        }
+
+        if (!isSignUpMode) {
+            TextButton(
+                enabled = !isBusy && emailValid,
+                onClick = {
+                    scope.launch {
+                        isBusy = true; errorMsg = null; infoMsg = null
+                        runCatching { auth.sendPasswordResetEmail(cleanEmail).await() }
+                            .onSuccess { infoMsg = "Password reset link sent to $cleanEmail (check Spam too)." }
+                            .onFailure { errorMsg = friendlyAuthError(it) }
+                        isBusy = false
+                    }
+                },
+                contentPadding = PaddingValues(horizontal = 4.dp)
+            ) { Text(s.forgotPassword) }
+        }
+    }
+}
+
+/** Full-screen Welcome & Login screen shown on first launch, after Sign Out, or when tapping Sign In. */
+@Composable
+fun WelcomeLoginScreen(
+    isFirebaseConfigured: Boolean,
+    language: AppLanguage,
+    canClose: Boolean,
+    onLanguage: (AppLanguage) -> Unit,
+    onSignedIn: () -> Unit,
+    onContinueOffline: () -> Unit,
+    onNotify: (String) -> Unit
+) {
+    val s = LocalAppStrings.current
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Top bar: Language picker + optional Back/Close
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AppLanguage.entries.forEach { lang ->
+                        PosChip(lang.label, language == lang, { onLanguage(lang) })
+                    }
+                }
+                if (canClose) {
+                    IconButton(onClick = onContinueOffline) {
+                        Icon(Icons.Default.Close, s.close)
+                    }
+                }
+            }
+
+            // Brand Hero Banner
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Brush.linearGradient(listOf(BrandBlueDark, BrandBlue)))
+                        .padding(20.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Box(
+                            modifier = Modifier.size(54.dp).background(Color.White.copy(alpha = 0.18f), RoundedCornerShape(16.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.PointOfSale, null, tint = Color.White, modifier = Modifier.size(30.dp))
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("LankaPOS", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                                Surface(color = Color.White.copy(alpha = 0.2f), shape = RoundedCornerShape(999.dp)) {
+                                    Text("v${BuildConfig.VERSION_NAME}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                                }
+                            }
+                            Text(s.welcomeTagline, color = Color.White.copy(alpha = 0.88f), fontSize = 12.5.sp, lineHeight = 16.sp)
+                        }
+                    }
+                }
+            }
+
+            // Auth Card (Google + Email Sign In / Create Account)
+            PosCard(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "${s.signIn} / ${s.createAccount}",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
+                    )
+                    Text(
+                        "Cloud backup & multi-device sync සඳහා Google හෝ Email ගිණුමෙන් පිවිසෙන්න.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    AuthSignInPanel(
+                        isFirebaseConfigured = isFirebaseConfigured,
+                        onSignedIn = onSignedIn,
+                        onNotify = onNotify
+                    )
+                }
+            }
+
+            // Continue Offline option
+            OutlinedButton(
+                onClick = onContinueOffline,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp)
+            ) {
+                Icon(Icons.Default.WifiOff, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(s.continueOffline, fontWeight = FontWeight.SemiBold)
+            }
+            Text(
+                "Offline මාදිලියෙන් වුණත් බිල් දැමීම 100% වැඩ කරයි. ඕනෑම වෙලාවක Dashboard හෝ More වලින් Sign In විය හැක.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+            )
+        }
+    }
+}
+
+/** Confirmation dialog for Sign Out used across Dashboard, More Hub, and Cloud Sync screens. */
+@Composable
+fun SignOutConfirmDialog(
+    email: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val s = LocalAppStrings.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.AutoMirrored.Filled.Logout, null, tint = RoseDanger) },
+        title = { Text("${s.signOut}?") },
+        text = {
+            Text(
+                "Sign out of ${email.ifBlank { "your cloud account" }}?\n\nYour shop data stays safely stored offline on this phone."
+            )
+        },
+        confirmButton = {
+            Button(
+                colors = ButtonDefaults.buttonColors(containerColor = RoseDanger, contentColor = Color.White),
+                onClick = onConfirm
+            ) { Text(s.signOut) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(s.cancel) }
+        }
+    )
+}
+
+/** Quick Account & Sync bottom sheet opened from Dashboard header avatar/chip. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AccountQuickSheet(
+    user: CloudUserInfo,
+    syncState: CloudSyncState,
+    pendingCount: Int,
+    lastSyncMs: Long,
+    onSyncNow: () -> Unit,
+    onOpenCloudScreen: () -> Unit,
+    onSignOut: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val s = LocalAppStrings.current
+    var askSignOut by remember { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(
+                    modifier = Modifier.size(48.dp).background(BrandBlue, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(user.initial, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(user.label, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(user.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                StatusBadge(
+                    if (pendingCount > 0) "$pendingCount pending" else s.synced,
+                    if (pendingCount > 0) AmberWarn else EmeraldPay,
+                    if (pendingCount > 0) AmberBg else EmeraldBg
+                )
+            }
+
+            Text(
+                "Last sync: ${Money.formatDateTime(lastSyncMs.takeIf { it > 0 })} • DB: ${FirebaseBootstrap.FIRESTORE_DATABASE_ID}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Button(
+                onClick = { onSyncNow(); onDismiss() },
+                enabled = syncState !is CloudSyncState.Syncing,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp)
+            ) {
+                Icon(Icons.Default.CloudSync, null)
+                Spacer(Modifier.width(8.dp))
+                Text(if (syncState is CloudSyncState.Syncing) syncState.message else s.syncNow, fontWeight = FontWeight.Bold)
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    onClick = { onDismiss(); onOpenCloudScreen() },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f).height(46.dp)
+                ) {
+                    Icon(Icons.Default.CloudDone, null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Cloud Details")
+                }
+                OutlinedButton(
+                    onClick = { askSignOut = true },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, RoseDanger.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = RoseDanger),
+                    modifier = Modifier.weight(1f).height(46.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Logout, null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(s.signOut, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+
+    if (askSignOut) {
+        SignOutConfirmDialog(
+            email = user.email,
+            onConfirm = { askSignOut = false; onDismiss(); onSignOut() },
+            onDismiss = { askSignOut = false }
+        )
+    }
+}
+
+@Composable
+fun CloudSyncScreen(
+    isFirebaseConfigured: Boolean,
+    currentUser: CloudUserInfo?,
+    autoSyncEnabled: Boolean,
+    syncState: CloudSyncState,
+    pendingCount: Int,
+    lastSyncMs: Long,
+    onToggleAutoSync: (Boolean) -> Unit,
+    onSyncNow: () -> Unit,
+    onSignedIn: () -> Unit,
+    onSignOut: () -> Unit,
+    onBack: () -> Unit,
+    onNotify: (String) -> Unit
+) {
+    val s = LocalAppStrings.current
+    var askSignOut by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        TopBarHeader("Cloud Account & Sync", onBack)
+        TopBarHeader(s.cloudSync, onBack)
         LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 PosCard {
@@ -114,8 +639,8 @@ fun CloudSyncScreen(
                             Text("v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelSmall, color = InkSubtle)
                         }
                         val label = when (syncState) {
-                            CloudSyncState.LocalOnly -> "Local-only Mode (Add google-services.json)"
-                            CloudSyncState.Idle -> if (currentEmail.isNotBlank()) "Connected • $pendingCount pending" else "Sign in below • $pendingCount pending"
+                            CloudSyncState.LocalOnly -> "Local-only Mode"
+                            CloudSyncState.Idle -> if (currentUser != null) "Connected • $pendingCount pending" else "${s.notSignedIn} • $pendingCount pending"
                             is CloudSyncState.Syncing -> syncState.message
                             is CloudSyncState.Error -> "Error: ${syncState.message}"
                         }
@@ -124,8 +649,21 @@ fun CloudSyncScreen(
                             "DB: ${FirebaseBootstrap.FIRESTORE_DATABASE_ID} • Last sync: ${Money.formatDateTime(lastSyncMs.takeIf { it > 0 })}",
                             style = MaterialTheme.typography.labelSmall, color = InkSubtle
                         )
-                        Button(onClick = onSyncNow, enabled = isFirebaseConfigured && currentEmail.isNotBlank() && syncState !is CloudSyncState.Syncing, modifier = Modifier.fillMaxWidth()) {
-                            Icon(Icons.Default.CloudSync, null); Spacer(Modifier.width(8.dp)); Text("Sync Now")
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Auto-Sync when online", style = MaterialTheme.typography.bodyMedium)
+                            Switch(checked = autoSyncEnabled, onCheckedChange = onToggleAutoSync)
+                        }
+                        Button(
+                            onClick = onSyncNow,
+                            enabled = isFirebaseConfigured && currentUser != null && syncState !is CloudSyncState.Syncing,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.CloudSync, null); Spacer(Modifier.width(8.dp)); Text(s.syncNow, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -135,178 +673,51 @@ fun CloudSyncScreen(
                 PosCard {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Firebase Account", fontWeight = FontWeight.Bold)
-                        if (!isFirebaseConfigured || auth == null) {
-                            Text(
-                                "Firebase is not bundled in this APK (v${BuildConfig.VERSION_NAME}). Install the latest v1.1.2+ Firebase-enabled LankaPOS APK.\n\nUntil then, LankaPOS runs 100% fast & offline using Room SQLite!",
-                                style = MaterialTheme.typography.bodySmall, color = InkMuted
-                            )
-                        } else if (currentEmail.isNotBlank()) {
-                            Surface(color = EmeraldBg, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Icon(Icons.Default.VerifiedUser, null, tint = EmeraldPay)
-                                    Column {
-                                        Text("Signed in", style = MaterialTheme.typography.labelSmall, color = EmeraldPay)
-                                        Text(currentEmail, color = EmeraldPay, fontWeight = FontWeight.Bold)
+                        if (currentUser != null) {
+                            Surface(color = EmeraldBg, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Box(Modifier.size(40.dp).background(EmeraldPay, CircleShape), contentAlignment = Alignment.Center) {
+                                        Text(currentUser.initial, color = Color.White, fontWeight = FontWeight.ExtraBold)
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Text(s.signedInAs, style = MaterialTheme.typography.labelSmall, color = EmeraldPay)
+                                        if (currentUser.displayName.isNotBlank()) {
+                                            Text(currentUser.displayName, color = EmeraldPay, fontWeight = FontWeight.ExtraBold)
+                                        }
+                                        Text(currentUser.email, color = EmeraldPay, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
-                            OutlinedButton(onClick = {
-                                auth.signOut()
-                                currentEmail = ""
-                                errorMsg = null
-                                infoMsg = "Signed out — local shop data kept safe."
-                                onNotify("Signed out — local data kept safe")
-                            }, modifier = Modifier.fillMaxWidth()) {
-                                Text("Sign Out")
+                            OutlinedButton(
+                                onClick = { askSignOut = true },
+                                border = BorderStroke(1.dp, RoseDanger.copy(alpha = 0.7f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = RoseDanger),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Logout, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(s.signOut, fontWeight = FontWeight.Bold)
                             }
                         } else {
-                            // Persistent inline error & success banners
-                            errorMsg?.let { err ->
-                                Surface(color = RoseBg, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Icon(Icons.Default.ErrorOutline, null, tint = RoseDanger, modifier = Modifier.size(18.dp))
-                                        Text(err, style = MaterialTheme.typography.bodySmall, color = RoseDanger, modifier = Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                            infoMsg?.let { msg ->
-                                Surface(color = EmeraldBg, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                    Text(msg, style = MaterialTheme.typography.bodySmall, color = EmeraldPay, modifier = Modifier.padding(10.dp))
-                                }
-                            }
-
-                            // 1-Tap Google Sign-In via Android Credential Manager
-                            if (webClientId.isNotBlank()) {
-                                Button(
-                                    enabled = !isBusy,
-                                    onClick = {
-                                        val act = context.findActivityOrNull()
-                                        if (act == null) {
-                                            errorMsg = "Could not open Google Sign-In dialog (no Activity)."
-                                            return@Button
-                                        }
-                                        scope.launch {
-                                            isBusy = true
-                                            errorMsg = null
-                                            infoMsg = null
-                                            try {
-                                                val googleIdOption = GetGoogleIdOption.Builder()
-                                                    .setFilterByAuthorizedAccounts(false)
-                                                    .setServerClientId(webClientId)
-                                                    .setAutoSelectEnabled(false)
-                                                    .build()
-                                                val request = GetCredentialRequest.Builder()
-                                                    .addCredentialOption(googleIdOption)
-                                                    .build()
-                                                val cm = CredentialManager.create(act)
-                                                val res = cm.getCredential(act, request)
-                                                val cred = res.credential
-                                                if (cred is CustomCredential && cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                                                    val tokenCred = GoogleIdTokenCredential.createFrom(cred.data)
-                                                    val fbCred = GoogleAuthProvider.getCredential(tokenCred.idToken, null)
-                                                    val authRes = auth.signInWithCredential(fbCred).await()
-                                                    currentEmail = authRes.user?.email.orEmpty()
-                                                    onNotify("Signed in with Google!")
-                                                } else {
-                                                    errorMsg = "Unexpected Google credential type."
-                                                }
-                                            } catch (_: GetCredentialCancellationException) {
-                                                // User cancelled picker — stay silent
-                                            } catch (e: GetCredentialException) {
-                                                errorMsg = "Google Sign-In failed: ${e.localizedMessage ?: e.type}. Try Email/Password below."
-                                            } catch (e: Exception) {
-                                                errorMsg = friendlyAuthError(e)
-                                            } finally {
-                                                isBusy = false
-                                            }
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                                ) {
-                                    if (isBusy) {
-                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                                        Spacer(Modifier.width(8.dp))
-                                    } else {
-                                        Icon(Icons.Default.AccountCircle, null, modifier = Modifier.size(19.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                    }
-                                    Text("Continue with Google", fontWeight = FontWeight.Bold)
-                                }
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
-                            }
-
-                            Text(
-                                "First time? Use 'Continue with Google' or enter email & password and tap 'Create Account'.",
-                                style = MaterialTheme.typography.labelSmall, color = InkMuted
+                            AuthSignInPanel(
+                                isFirebaseConfigured = isFirebaseConfigured,
+                                onSignedIn = onSignedIn,
+                                onNotify = onNotify
                             )
-                            OutlinedTextField(
-                                value = email,
-                                onValueChange = { email = it; errorMsg = null },
-                                label = { Text("Email") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = pass,
-                                onValueChange = { pass = it; errorMsg = null },
-                                label = { Text("Password (min 6 chars)") },
-                                visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
-                                trailingIcon = {
-                                    IconButton(onClick = { showPass = !showPass }) {
-                                        Icon(if (showPass) Icons.Default.VisibilityOff else Icons.Default.Visibility, "Toggle password")
-                                    }
-                                },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                Button(
-                                    enabled = !isBusy && credsValid,
-                                    onClick = {
-                                        scope.launch {
-                                            isBusy = true; errorMsg = null; infoMsg = null
-                                            runCatching { auth.signInWithEmailAndPassword(cleanEmail, pass).await() }
-                                                .onSuccess { currentEmail = it.user?.email.orEmpty(); onNotify("Signed in!") }
-                                                .onFailure { errorMsg = friendlyAuthError(it); onNotify(errorMsg!!) }
-                                            isBusy = false
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("Sign In") }
-                                OutlinedButton(
-                                    enabled = !isBusy && credsValid,
-                                    onClick = {
-                                        scope.launch {
-                                            isBusy = true; errorMsg = null; infoMsg = null
-                                            runCatching { auth.createUserWithEmailAndPassword(cleanEmail, pass).await() }
-                                                .onSuccess { currentEmail = it.user?.email.orEmpty(); onNotify("Account created!") }
-                                                .onFailure { errorMsg = friendlyAuthError(it); onNotify(errorMsg!!) }
-                                            isBusy = false
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("Create Account") }
-                            }
-                            TextButton(
-                                enabled = !isBusy && cleanEmail.contains("@"),
-                                onClick = {
-                                    scope.launch {
-                                        isBusy = true; errorMsg = null; infoMsg = null
-                                        runCatching { auth.sendPasswordResetEmail(cleanEmail).await() }
-                                            .onSuccess { infoMsg = "Password reset link sent to $cleanEmail (check Spam too)." }
-                                            .onFailure { errorMsg = friendlyAuthError(it) }
-                                        isBusy = false
-                                    }
-                                },
-                                contentPadding = PaddingValues(horizontal = 4.dp)
-                            ) { Text("Forgot password?") }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (askSignOut && currentUser != null) {
+        SignOutConfirmDialog(
+            email = currentUser.email,
+            onConfirm = { askSignOut = false; onSignOut() },
+            onDismiss = { askSignOut = false }
+        )
     }
 }
 

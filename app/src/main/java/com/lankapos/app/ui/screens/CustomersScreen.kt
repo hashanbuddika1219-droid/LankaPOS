@@ -51,6 +51,7 @@ fun CustomersScreen(
     var editing by remember { mutableStateOf<CustomerEntity?>(null) }
     var paying by remember { mutableStateOf<CustomerEntity?>(null) }
     var viewingLedger by remember { mutableStateOf<CustomerEntity?>(null) }
+    var deleteTarget by remember { mutableStateOf<CustomerEntity?>(null) }
 
     val filtered = remember(customers, search, onlyDue) {
         val q = search.trim()
@@ -117,7 +118,7 @@ fun CustomersScreen(
                                         }
                                         TextButton(onClick = { viewingLedger = c }) { Text("Ledger") }
                                         IconButton(onClick = { editing = c; showEditor = true }) { Icon(Icons.Default.Edit, s.edit) }
-                                        IconButton(onClick = { onDelete(c.id) }) { Icon(Icons.Default.DeleteOutline, s.delete, tint = RoseDanger) }
+                                        IconButton(onClick = { deleteTarget = c }) { Icon(Icons.Default.DeleteOutline, s.delete, tint = RoseDanger) }
                                     }
                                 }
                             }
@@ -242,6 +243,29 @@ fun CustomersScreen(
                     TextButton(onClick = { viewingLedger = null }) { Text(s.close) }
                 }
             }
+        )
+    }
+
+    deleteTarget?.let { c ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Delete ${c.name}?") },
+            text = {
+                Text(
+                    if (c.outstandingCents > 0L) {
+                        "Warning: This customer still has ${Money.format(c.outstandingCents, cur)} credit balance due. Past sales stay in history."
+                    } else {
+                        "Remove this customer? Past sales history remains intact."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = RoseDanger, contentColor = Color.White),
+                    onClick = { onDelete(c.id); deleteTarget = null }
+                ) { Text(s.delete) }
+            },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text(s.cancel) } }
         )
     }
 }

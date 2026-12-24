@@ -1,8 +1,13 @@
 package com.lankapos.app.ui.viewmodel
 
 import android.app.Application
+import android.content.Context
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
 import com.lankapos.app.LankaPosApp
 import com.lankapos.app.core.CsvCodec
 import com.lankapos.app.core.Money
@@ -11,10 +16,13 @@ import com.lankapos.app.data.CartLine
 import com.lankapos.app.data.cloud.CloudSyncState
 import com.lankapos.app.data.cloud.FirebaseBootstrap
 import com.lankapos.app.data.local.*
+import com.lankapos.app.export.ReceiptAndReportExporter
 import com.lankapos.app.hardware.ThermalPrinter
 import com.lankapos.app.i18n.AppLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -22,6 +30,23 @@ import org.json.JSONObject
 import java.util.Calendar
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+
+data class CloudUserInfo(
+    val uid: String,
+    val email: String,
+    val displayName: String,
+    val photoUrl: String?
+) {
+    val label: String get() = displayName.ifBlank { email.substringBefore("@").ifBlank { "Account" } }
+    val initial: String get() = label.trim().take(1).uppercase().ifBlank { "U" }
+}
+
+private fun FirebaseUser.toCloudUserInfo(): CloudUserInfo = CloudUserInfo(
+    uid = uid,
+    email = email.orEmpty(),
+    displayName = displayName.orEmpty(),
+    photoUrl = photoUrl?.toString()
+)
 
 data class CartState(
     val lines: List<CartLine> = emptyList(),
@@ -79,6 +104,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val sync = app.syncEngine
 
     private val checkoutGuard = AtomicBoolean(false)
+    private var autoSyncJob: Job? = null
     private val _isCheckingOut = MutableStateFlow(false)
     val isCheckingOut = _isCheckingOut.asStateFlow()
 
@@ -97,6 +123,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _cart = MutableStateFlow(CartState())
     val cart = _cart.asStateFlow()
 
+    private val firebaseAuth: FirebaseAuth? = FirebaseBootstrap.authOrNull(app)
+    private val _currentUser = MutableStateFlow(firebaseAuth?.currentUser?.toCloudUserInfo())
+    val currentUser: StateFlow<CloudUserInfo?> = _currentUser.asStateFlow()
+
+    private val _showLoginGate = MutableStateFlow(false)
+    val showLoginGate: StateFlow<Boolean> = _showLoginGate.asStateFlow()
+
+    private val authListener = FirebaseAuth.AuthStateListener { fa ->
+        _currentUser.value = fa.currentUser?.toCloudUserInfo()
+    }
+
     val language = prefs.languageFlow.stateIn(viewModelScope, SharingStarted.Eagerly, AppLanguage.ENGLISH)
     val darkMode = prefs.darkModeFlow.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val posGridMode = prefs.posGridModeFlow.stateIn(viewModelScope, SharingStarted.Eagerly, true)
@@ -104,6 +141,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val ownerPinHash = prefs.ownerPinHashFlow.stateIn(viewModelScope, SharingStarted.Eagerly, "")
     val ownerPinSalt = prefs.ownerPinSaltFlow.stateIn(viewModelScope, SharingStarted.Eagerly, "")
     val lastSyncMs = prefs.lastSyncMsFlow.stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
+    val authSkippedOffline: StateFlow<Boolean?> = prefs.authSkippedOfflineFlow
+        .map<Boolean, Boolean?> { it }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val syncState: StateFlow<CloudSyncState> = sync.state
     val pendingSyncCount: StateFlow<Int> = db.auditAndSyncDao().observePendingCount()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
@@ -177,9 +217,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DashboardSummary())
 
     init {
+        firebaseAuth?.addAuthStateListener(authListener)
         viewModelScope.launch {
-            repo.ensureDefaultShop()
+            val shop = repo.ensureDefaultShop()
+            if (firebaseAuth?.currentUser != null && shop.autoSyncEnabled) {
+                delay(1200L)
+                syncCloudNow(silent = true)
+            }
         }
+    }
+
+    override fun onCleared() {
+        firebaseAuth?.removeAuthStateListener(authListener)
+        super.onCleared()
     }
 
     fun notify(msg: String) {
@@ -192,6 +242,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setLockEnabled(enabled: Boolean) { viewModelScope.launch { prefs.setLockEnabled(enabled) } }
     fun lockNow() { _isLocked.value = true }
     fun clearUnknownBarcode() { _unknownBarcode.value = null }
+
+    fun skipAuthOffline() {
+        _showLoginGate.value = false
+        viewModelScope.launch { prefs.setAuthSkippedOffline(true) }
+    }
+
+    fun openLoginGate() {
+        _showLoginGate.value = true
+    }
+
+    fun closeLoginGate() {
+        _showLoginGate.value = false
+    }
+
+    fun onAuthSignedIn() {
+        _currentUser.value = firebaseAuth?.currentUser?.toCloudUserInfo()
+        _showLoginGate.value = false
+        viewModelScope.launch {
+            prefs.setAuthSkippedOffline(true)
+            if (activeShop.value?.autoSyncEnabled != false) {
+                syncCloudNow(silent = false)
+            }
+        }
+    }
+
+    fun signOut(context: Context, openWelcomeAfter: Boolean = true) {
+        firebaseAuth?.signOut()
+        _currentUser.value = null
+        viewModelScope.launch {
+            runCatching {
+                CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
+            }
+            if (openWelcomeAfter) {
+                prefs.setAuthSkippedOffline(false)
+                _showLoginGate.value = true
+            }
+            notify("Signed out — local shop data kept safe")
+        }
+    }
+
+    private fun scheduleAutoSync() {
+        if (firebaseAuth?.currentUser == null) return
+        if (activeShop.value?.autoSyncEnabled != true) return
+        autoSyncJob?.cancel()
+        autoSyncJob = viewModelScope.launch {
+            delay(4000L)
+            syncCloudNow(silent = true)
+        }
+    }
 
     fun setOwnerPin(pin: String): Boolean {
         if (!PinCrypto.isValidPinFormat(pin)) {
@@ -429,6 +528,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _cart.value = CartState()
                 notify("Saved ${sale.invoiceNumber}")
                 onDone(sale, items)
+                scheduleAutoSync()
                 if (shouldPrint && shop.printerType != "NONE" && shop.printerAddress.isNotBlank()) {
                     ThermalPrinter.printReceipt(app, shop, sale, items)
                         .onFailure { notify("Saved, print failed: ${it.localizedMessage}") }
@@ -447,6 +547,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.saveProduct(p.copy(shopId = activeShopId.value), actorName = activeCashierName.value)
             notify("Product saved")
+            scheduleAutoSync()
         }
     }
 
@@ -454,6 +555,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             db.productDao().softDelete(id, System.currentTimeMillis())
             notify("Product removed")
+            scheduleAutoSync()
         }
     }
 
@@ -461,6 +563,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.adjustStockAtomic(p, delta, reason, activeCashierName.value)
             notify("Stock updated")
+            scheduleAutoSync()
         }
     }
 
@@ -473,6 +576,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val n = repo.bulkImportCsv(activeShopId.value, parsed.rows, activeCashierName.value)
             notify("Imported $n products")
+            scheduleAutoSync()
+        }
+    }
+
+    fun importJsonBackup(rawJson: String) {
+        val shopId = activeShopId.value
+        viewModelScope.launch {
+            ReceiptAndReportExporter.importJsonBackup(rawJson, db, shopId)
+                .onSuccess { msg -> notify(msg); scheduleAutoSync() }
+                .onFailure { notify(it.localizedMessage ?: "Restore failed") }
         }
     }
 
@@ -486,11 +599,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
             notify("Customer saved")
+            scheduleAutoSync()
         }
     }
 
     fun deleteCustomer(id: String) {
-        viewModelScope.launch { db.partyDao().softDeleteCustomer(id, System.currentTimeMillis()) }
+        viewModelScope.launch {
+            db.partyDao().softDeleteCustomer(id, System.currentTimeMillis())
+            notify("Customer removed")
+            scheduleAutoSync()
+        }
     }
 
     fun payCustomerDebt(c: CustomerEntity, cents: Long, method: String, notes: String) {
@@ -498,6 +616,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.payCustomerDebtAtomic(shop, c, cents, method, notes, activeCashierName.value)
             notify("Payment recorded")
+            scheduleAutoSync()
         }
     }
 
@@ -531,6 +650,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.createPurchaseAtomic(shop, supplier, items, paidCents, receiveNow, notes, activeCashierName.value)
             notify(if (receiveNow) "Stock received & purchase saved" else "Purchase order created")
+            scheduleAutoSync()
         }
     }
 
@@ -539,6 +659,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.receivePurchaseOrderAtomic(shop, po, activeCashierName.value)
             notify("${po.purchaseNumber} received into stock")
+            scheduleAutoSync()
         }
     }
 
@@ -547,10 +668,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.addExpenseAtomic(shop, category, desc, cents, deductDrawer, activeCashierName.value)
             notify("Expense recorded")
+            scheduleAutoSync()
         }
     }
 
-    fun deleteExpense(id: String) { viewModelScope.launch { db.expenseAndDrawerDao().deleteExpense(id) } }
+    fun deleteExpense(id: String) {
+        viewModelScope.launch {
+            db.expenseAndDrawerDao().deleteExpense(id)
+            notify("Expense deleted")
+        }
+    }
 
     fun openDrawerSession(openingCents: Long) {
         val shop = activeShop.value ?: return
@@ -609,6 +736,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 notify("Refund ${Money.format(refund, shop.currency)} processed")
             }
+            scheduleAutoSync()
         }
     }
 
@@ -617,13 +745,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.cancelSaleAtomic(shop, sale, reason, activeCashierName.value)
             notify("${sale.invoiceNumber} cancelled & stock restored")
+            scheduleAutoSync()
         }
     }
 
-    fun saveBranch(name: String, address: String, phone: String, isDefault: Boolean) {
+    fun saveBranch(name: String, address: String, phone: String, isDefault: Boolean, existingId: String = "") {
         viewModelScope.launch {
-            db.branchDao().upsert(BranchEntity("br_${UUID.randomUUID().toString().take(10)}", activeShopId.value, name.trim(), address.trim(), phone.trim(), isDefault))
+            db.branchDao().upsert(
+                BranchEntity(
+                    id = existingId.ifBlank { "br_${UUID.randomUUID().toString().take(10)}" },
+                    shopId = activeShopId.value,
+                    name = name.trim(),
+                    address = address.trim(),
+                    phone = phone.trim(),
+                    isDefault = isDefault
+                )
+            )
             notify("Branch saved")
+        }
+    }
+
+    fun deleteBranch(id: String) {
+        viewModelScope.launch {
+            db.branchDao().deleteNonDefault(id)
+            notify("Branch removed")
         }
     }
 
@@ -649,7 +794,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun deleteBatch(id: String) { viewModelScope.launch { db.batchDao().deleteById(id) } }
+    fun deleteBatch(id: String) {
+        viewModelScope.launch {
+            db.batchDao().deleteById(id)
+            notify("Batch removed")
+        }
+    }
 
     fun saveStaff(member: StaffEntity, plainPin: String) {
         viewModelScope.launch {
@@ -667,10 +817,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun deleteStaff(id: String) {
+        viewModelScope.launch {
+            db.staffDao().deleteById(id)
+            if (_activeStaff.value?.id == id) _activeStaff.value = null
+            notify("Staff removed")
+        }
+    }
+
     fun updateShop(updated: ShopEntity) {
         viewModelScope.launch {
             db.shopDao().upsert(updated.copy(updatedAt = System.currentTimeMillis(), syncStatus = SyncStatus.PENDING))
             notify("Saved")
+            scheduleAutoSync()
         }
     }
 
@@ -693,15 +852,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun syncCloudNow() {
+    fun syncCloudNow(silent: Boolean = false) {
         val shopId = activeShopId.value
         viewModelScope.launch {
             sync.syncNow(shopId)
                 .onSuccess { count ->
                     prefs.setLastSyncMs(System.currentTimeMillis())
-                    notify("Synced $count records to cloud")
+                    if (!silent || count > 0) {
+                        notify(if (count > 0) "Synced $count records with cloud" else "Cloud is up to date ✓")
+                    }
                 }
-                .onFailure { notify(it.localizedMessage ?: "Cloud sync unavailable") }
+                .onFailure {
+                    if (!silent) notify(it.localizedMessage ?: "Cloud sync unavailable")
+                }
         }
     }
 

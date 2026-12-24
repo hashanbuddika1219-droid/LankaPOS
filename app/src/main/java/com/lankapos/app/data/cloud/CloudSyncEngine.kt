@@ -50,24 +50,68 @@ class CloudSyncEngine(
             var count = 0
             val shopRef = fs.collection("users").document(uid).collection("shops").document(shopId)
 
-            // 1. Push shop profile + receipt customization settings
+            // 1. Sync shop profile + receipt customization settings (pull if remote is newer, else push pending)
             val shop = db.shopDao().getShop(shopId)
-            if (shop != null && shop.syncStatus == SyncStatus.PENDING) {
+            val remoteShopSnap = runCatching { shopRef.get().await() }.getOrNull()
+            val remoteShopUpdated = remoteShopSnap?.getLong("updatedAt") ?: 0L
+            if (shop != null && remoteShopSnap != null && remoteShopSnap.exists() && remoteShopUpdated > shop.updatedAt) {
+                val pulledShop = shop.copy(
+                    name = remoteShopSnap.getString("name")?.takeIf { it.isNotBlank() } ?: shop.name,
+                    businessType = remoteShopSnap.getString("businessType") ?: shop.businessType,
+                    address = remoteShopSnap.getString("address") ?: shop.address,
+                    phone = remoteShopSnap.getString("phone") ?: shop.phone,
+                    brn = remoteShopSnap.getString("brn") ?: shop.brn,
+                    tin = remoteShopSnap.getString("tin") ?: shop.tin,
+                    currency = remoteShopSnap.getString("currency")?.takeIf { it.isNotBlank() } ?: shop.currency,
+                    timeZone = remoteShopSnap.getString("timeZone")?.takeIf { it.isNotBlank() } ?: shop.timeZone,
+                    invoicePrefix = remoteShopSnap.getString("invoicePrefix")?.takeIf { it.isNotBlank() } ?: shop.invoicePrefix,
+                    lastBillNumber = maxOf(shop.lastBillNumber, remoteShopSnap.getLong("lastBillNumber") ?: 0L),
+                    taxEnabled = remoteShopSnap.getBoolean("taxEnabled") ?: shop.taxEnabled,
+                    taxRate = remoteShopSnap.getDouble("taxRate") ?: shop.taxRate,
+                    headerNote = remoteShopSnap.getString("headerNote") ?: shop.headerNote,
+                    headerAlign = remoteShopSnap.getString("headerAlign") ?: shop.headerAlign,
+                    logoSize = remoteShopSnap.getString("logoSize") ?: shop.logoSize,
+                    receiptFontSize = remoteShopSnap.getString("receiptFontSize") ?: shop.receiptFontSize,
+                    receiptFooter = remoteShopSnap.getString("receiptFooter") ?: shop.receiptFooter,
+                    paperWidthMm = remoteShopSnap.getLong("paperWidthMm")?.toInt()?.takeIf { it == 58 || it == 80 } ?: shop.paperWidthMm,
+                    showLogo = remoteShopSnap.getBoolean("showLogo") ?: shop.showLogo,
+                    showAddress = remoteShopSnap.getBoolean("showAddress") ?: shop.showAddress,
+                    showPhone = remoteShopSnap.getBoolean("showPhone") ?: shop.showPhone,
+                    showBrn = remoteShopSnap.getBoolean("showBrn") ?: shop.showBrn,
+                    showTin = remoteShopSnap.getBoolean("showTin") ?: shop.showTin,
+                    showDateTime = remoteShopSnap.getBoolean("showDateTime") ?: shop.showDateTime,
+                    showCashier = remoteShopSnap.getBoolean("showCashier") ?: shop.showCashier,
+                    showCustomer = remoteShopSnap.getBoolean("showCustomer") ?: shop.showCustomer,
+                    showDiscounts = remoteShopSnap.getBoolean("showDiscounts") ?: shop.showDiscounts,
+                    showPaymentBreakdown = remoteShopSnap.getBoolean("showPaymentBreakdown") ?: shop.showPaymentBreakdown,
+                    showBarcode = remoteShopSnap.getBoolean("showBarcode") ?: shop.showBarcode,
+                    showAppBranding = remoteShopSnap.getBoolean("showAppBranding") ?: shop.showAppBranding,
+                    updatedAt = remoteShopUpdated,
+                    syncStatus = SyncStatus.SYNCED
+                )
+                db.shopDao().upsert(pulledShop)
+                count++
+            } else if (shop != null && shop.syncStatus == SyncStatus.PENDING) {
+                val safeAlign = if (shop.headerAlign == "LEFT") "LEFT" else "CENTER"
+                val safeLogoSize = if (shop.logoSize in listOf("SMALL", "MEDIUM", "LARGE")) shop.logoSize else "MEDIUM"
+                val safeFontSize = if (shop.receiptFontSize in listOf("COMPACT", "NORMAL", "LARGE")) shop.receiptFontSize else "NORMAL"
+                val safePaper = if (shop.paperWidthMm == 80) 80 else 58
                 shopRef.set(
                     mapOf(
-                        "id" to shop.id, "name" to shop.name, "businessType" to shop.businessType,
-                        "address" to shop.address, "phone" to shop.phone, "brn" to shop.brn, "tin" to shop.tin,
-                        "currency" to shop.currency, "timeZone" to shop.timeZone, "invoicePrefix" to shop.invoicePrefix,
-                        "lastBillNumber" to shop.lastBillNumber, "taxEnabled" to shop.taxEnabled, "taxRate" to shop.taxRate,
-                        "headerNote" to shop.headerNote, "headerAlign" to shop.headerAlign,
-                        "logoSize" to shop.logoSize, "receiptFontSize" to shop.receiptFontSize,
-                        "receiptFooter" to shop.receiptFooter, "paperWidthMm" to shop.paperWidthMm,
+                        "id" to shop.id, "name" to shop.name.ifBlank { "My LankaPOS Shop" }.take(160), "businessType" to shop.businessType.take(100),
+                        "address" to shop.address.take(400), "phone" to shop.phone.take(40), "brn" to shop.brn.take(80), "tin" to shop.tin.take(80),
+                        "currency" to shop.currency.ifBlank { "Rs." }.take(10), "timeZone" to shop.timeZone.ifBlank { "Asia/Colombo" }.take(64),
+                        "invoicePrefix" to shop.invoicePrefix.ifBlank { "INV" }.take(20),
+                        "lastBillNumber" to shop.lastBillNumber.coerceAtLeast(0L), "taxEnabled" to shop.taxEnabled, "taxRate" to shop.taxRate.coerceIn(0.0, 100.0),
+                        "headerNote" to shop.headerNote.take(200), "headerAlign" to safeAlign,
+                        "logoSize" to safeLogoSize, "receiptFontSize" to safeFontSize,
+                        "receiptFooter" to shop.receiptFooter.take(500), "paperWidthMm" to safePaper,
                         "showLogo" to shop.showLogo, "showAddress" to shop.showAddress, "showPhone" to shop.showPhone,
                         "showBrn" to shop.showBrn, "showTin" to shop.showTin, "showDateTime" to shop.showDateTime,
                         "showCashier" to shop.showCashier, "showCustomer" to shop.showCustomer,
                         "showDiscounts" to shop.showDiscounts, "showPaymentBreakdown" to shop.showPaymentBreakdown,
                         "showBarcode" to shop.showBarcode, "showAppBranding" to shop.showAppBranding,
-                        "ownerUid" to uid, "updatedAt" to shop.updatedAt
+                        "ownerUid" to uid, "updatedAt" to shop.updatedAt.coerceAtLeast(0L)
                     ),
                     SetOptions.merge()
                 ).await()
@@ -83,13 +127,13 @@ class CloudSyncEngine(
                         shopRef.collection("products").document(p.id),
                         mapOf(
                             "id" to p.id, "shopId" to p.shopId, "ownerUid" to uid,
-                            "name" to p.name, "barcode" to p.barcode, "extraBarcodes" to p.extraBarcodes,
-                            "sku" to p.sku, "category" to p.category, "brand" to p.brand, "unit" to p.unit,
-                            "purchasePriceCents" to p.purchasePriceCents, "sellingPriceCents" to p.sellingPriceCents,
-                            "wholesalePriceCents" to p.wholesalePriceCents, "wholesaleMinQty" to p.wholesaleMinQty,
-                            "stockQty" to p.stockQty, "minStock" to p.minStock, "soldCount" to p.soldCount,
-                            "batchNumber" to p.batchNumber, "expiryDateMillis" to p.expiryDateMillis,
-                            "isDeleted" to p.isDeleted, "updatedAt" to p.updatedAt
+                            "name" to p.name.ifBlank { "Item" }.take(200), "barcode" to p.barcode.take(128), "extraBarcodes" to p.extraBarcodes.take(1000),
+                            "sku" to p.sku.take(128), "category" to p.category.take(100), "brand" to p.brand.take(100), "unit" to p.unit.take(40),
+                            "purchasePriceCents" to p.purchasePriceCents.coerceAtLeast(0L), "sellingPriceCents" to p.sellingPriceCents.coerceAtLeast(0L),
+                            "wholesalePriceCents" to p.wholesalePriceCents.coerceAtLeast(0L), "wholesaleMinQty" to p.wholesaleMinQty.coerceAtLeast(0.0),
+                            "stockQty" to p.stockQty.coerceIn(-100_000_000.0, 100_000_000.0), "minStock" to p.minStock.coerceAtLeast(0.0), "soldCount" to p.soldCount.coerceAtLeast(0.0),
+                            "batchNumber" to p.batchNumber.take(100), "expiryDateMillis" to p.expiryDateMillis,
+                            "isDeleted" to p.isDeleted, "updatedAt" to p.updatedAt.coerceAtLeast(0L)
                         ),
                         SetOptions.merge()
                     )
@@ -107,10 +151,10 @@ class CloudSyncEngine(
                         shopRef.collection("customers").document(c.id),
                         mapOf(
                             "id" to c.id, "shopId" to c.shopId, "ownerUid" to uid,
-                            "name" to c.name, "phone" to c.phone, "address" to c.address,
-                            "creditLimitCents" to c.creditLimitCents, "discountPercent" to c.discountPercent,
-                            "totalPurchasesCents" to c.totalPurchasesCents, "totalPaidCents" to c.totalPaidCents,
-                            "outstandingCents" to c.outstandingCents, "isDeleted" to c.isDeleted, "updatedAt" to c.updatedAt
+                            "name" to c.name.ifBlank { "Customer" }.take(160), "phone" to c.phone.take(40), "address" to c.address.take(400),
+                            "creditLimitCents" to c.creditLimitCents.coerceAtLeast(0L), "discountPercent" to c.discountPercent.coerceIn(0.0, 100.0),
+                            "totalPurchasesCents" to c.totalPurchasesCents.coerceAtLeast(0L), "totalPaidCents" to c.totalPaidCents.coerceAtLeast(0L),
+                            "outstandingCents" to c.outstandingCents.coerceAtLeast(0L), "isDeleted" to c.isDeleted, "updatedAt" to c.updatedAt.coerceAtLeast(0L)
                         ),
                         SetOptions.merge()
                     )
@@ -124,22 +168,24 @@ class CloudSyncEngine(
             db.saleDao().getPendingSales(shopId).chunked(150).forEach { chunk ->
                 val batch = fs.batch()
                 chunk.forEach { s ->
+                    val safeGrand = s.grandTotalCents.coerceAtLeast(0L)
+                    val safeCreated = s.createdAt.coerceAtLeast(0L)
                     batch.set(
                         shopRef.collection("sales").document(s.id),
                         mapOf(
                             "id" to s.id, "shopId" to s.shopId, "ownerUid" to uid,
-                            "invoiceNumber" to s.invoiceNumber, "status" to s.status,
-                            "customerId" to s.customerId, "customerName" to s.customerName,
-                            "cashierName" to s.cashierName, "branchName" to s.branchName,
-                            "subtotalCents" to s.subtotalCents, "itemDiscountCents" to s.itemDiscountCents,
-                            "billDiscountCents" to s.billDiscountCents, "taxCents" to s.taxCents,
-                            "grandTotalCents" to s.grandTotalCents, "totalCostCents" to s.totalCostCents,
-                            "profitCents" to s.profitCents, "returnedTotalCents" to s.returnedTotalCents,
-                            "paymentMethod" to s.paymentMethod, "cashPaidCents" to s.cashPaidCents,
-                            "cardPaidCents" to s.cardPaidCents, "bankPaidCents" to s.bankPaidCents,
-                            "paidAmountCents" to s.paidAmountCents, "creditAmountCents" to s.creditAmountCents,
-                            "changeAmountCents" to s.changeAmountCents, "notes" to s.notes,
-                            "createdAt" to s.createdAt, "updatedAt" to s.updatedAt
+                            "invoiceNumber" to s.invoiceNumber.ifBlank { s.id }.take(64), "status" to s.status,
+                            "customerId" to s.customerId.take(128), "customerName" to s.customerName.take(160),
+                            "cashierName" to s.cashierName.take(120), "branchName" to s.branchName.take(120),
+                            "subtotalCents" to s.subtotalCents.coerceAtLeast(0L), "itemDiscountCents" to s.itemDiscountCents.coerceAtLeast(0L),
+                            "billDiscountCents" to s.billDiscountCents.coerceAtLeast(0L), "taxCents" to s.taxCents.coerceAtLeast(0L),
+                            "grandTotalCents" to safeGrand, "totalCostCents" to s.totalCostCents.coerceAtLeast(0L),
+                            "profitCents" to s.profitCents, "returnedTotalCents" to s.returnedTotalCents.coerceIn(0L, safeGrand),
+                            "paymentMethod" to s.paymentMethod, "cashPaidCents" to s.cashPaidCents.coerceAtLeast(0L),
+                            "cardPaidCents" to s.cardPaidCents.coerceAtLeast(0L), "bankPaidCents" to s.bankPaidCents.coerceAtLeast(0L),
+                            "paidAmountCents" to s.paidAmountCents.coerceIn(0L, safeGrand), "creditAmountCents" to s.creditAmountCents.coerceIn(0L, safeGrand),
+                            "changeAmountCents" to s.changeAmountCents.coerceAtLeast(0L), "notes" to s.notes.take(1000),
+                            "createdAt" to safeCreated, "updatedAt" to s.updatedAt.coerceAtLeast(safeCreated)
                         ),
                         SetOptions.merge()
                     )
@@ -150,6 +196,7 @@ class CloudSyncEngine(
             }
 
             // 5. Push pending expenses
+            val allowedExpCats = setOf("RENT", "UTILITIES", "SALARY", "TRANSPORT", "SUPPLIES", "MAINTENANCE", "OTHER")
             db.expenseAndDrawerDao().getPendingExpenses(shopId).chunked(200).forEach { chunk ->
                 val batch = fs.batch()
                 chunk.forEach { e ->
@@ -157,9 +204,9 @@ class CloudSyncEngine(
                         shopRef.collection("expenses").document(e.id),
                         mapOf(
                             "id" to e.id, "shopId" to e.shopId, "ownerUid" to uid,
-                            "category" to e.category, "description" to e.description,
-                            "amountCents" to e.amountCents, "deductFromDrawer" to e.deductFromDrawer,
-                            "actorName" to e.actorName, "createdAt" to e.createdAt
+                            "category" to if (e.category in allowedExpCats) e.category else "OTHER", "description" to e.description.take(500),
+                            "amountCents" to e.amountCents.coerceAtLeast(0L), "deductFromDrawer" to e.deductFromDrawer,
+                            "actorName" to e.actorName.take(120), "createdAt" to e.createdAt.coerceAtLeast(0L)
                         ),
                         SetOptions.merge()
                     )

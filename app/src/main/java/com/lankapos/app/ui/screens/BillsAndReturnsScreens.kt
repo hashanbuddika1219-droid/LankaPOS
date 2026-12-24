@@ -3,6 +3,7 @@ package com.lankapos.app.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -22,6 +23,7 @@ import com.lankapos.app.export.ReceiptAndReportExporter
 import com.lankapos.app.hardware.ThermalPrinter
 import com.lankapos.app.ui.components.EmptyBox
 import com.lankapos.app.ui.components.PosCard
+import com.lankapos.app.ui.components.PosChip
 import com.lankapos.app.ui.components.ReceiptPreviewCard
 import com.lankapos.app.ui.components.StatusBadge
 import com.lankapos.app.ui.components.TopBarHeader
@@ -43,13 +45,23 @@ fun BillsAndReturnsScreen(
     val scope = rememberCoroutineScope()
     val cur = shop.currency
     var search by remember { mutableStateOf("") }
+    var statusFilter by remember { mutableIntStateOf(0) } // 0=All, 1=Paid, 2=Credit, 3=Returned/Cancelled
     var targetSale by remember { mutableStateOf<SaleEntity?>(null) }
     var previewSale by remember { mutableStateOf<SaleEntity?>(null) }
     var cancelTarget by remember { mutableStateOf<SaleEntity?>(null) }
 
-    val filtered = remember(sales, search) {
+    val filtered = remember(sales, search, statusFilter) {
         val q = search.trim()
-        sales.filter { q.isEmpty() || it.invoiceNumber.contains(q, true) || it.customerName.contains(q, true) }
+        sales.filter { s ->
+            val qOk = q.isEmpty() || s.invoiceNumber.contains(q, true) || s.customerName.contains(q, true)
+            val fOk = when (statusFilter) {
+                1 -> s.status == "COMPLETED"
+                2 -> s.status == "CREDIT" || s.status == "PARTIAL"
+                3 -> s.status == "RETURNED" || s.status == "PARTIAL_RETURN" || s.status == "CANCELLED"
+                else -> true
+            }
+            qOk && fOk
+        }
     }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -61,10 +73,18 @@ fun BillsAndReturnsScreen(
             trailingIcon = {
                 if (search.isNotEmpty()) IconButton(onClick = { search = "" }) { Icon(Icons.Default.Close, "Clear") }
             },
-            singleLine = true, modifier = Modifier.fillMaxWidth().padding(12.dp)
+            singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
         )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf("All (${sales.size})", "Paid", "Credit", "Returned / Cancelled").forEachIndexed { idx, lbl ->
+                item { PosChip(lbl, statusFilter == idx, { statusFilter = idx }) }
+            }
+        }
         if (filtered.isEmpty()) {
-            EmptyBox(Icons.AutoMirrored.Filled.ReceiptLong, "No invoices yet", "Completed sales appear here for preview, reprint, share, return, or exchange.")
+            EmptyBox(Icons.AutoMirrored.Filled.ReceiptLong, "No matching invoices", "Completed sales appear here for preview, reprint, share, return, or exchange.")
         } else {
             LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(filtered, key = { it.id }) { sale ->
@@ -81,26 +101,31 @@ fun BillsAndReturnsScreen(
                             }
                             Text("${sale.customerName.ifBlank { "Walk-in" }} • ${Money.formatDateTime(sale.createdAt, shop.timeZone)} • ${sale.paymentMethod}", style = MaterialTheme.typography.labelSmall, color = InkSubtle)
                             Text(Money.format(sale.grandTotalCents, cur), color = BrandBlue, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold, fontFeatureSettings = "tnum"))
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(onClick = { previewSale = sale }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Preview") }
-                                TextButton(onClick = {
-                                    scope.launch {
-                                        ThermalPrinter.printReceipt(context, shop, sale, items)
-                                            .onSuccess { onNotify("Reprinted") }
-                                            .onFailure { onNotify(it.localizedMessage ?: "Print failed") }
-                                    }
-                                }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Print") }
-                                TextButton(onClick = {
-                                    ReceiptAndReportExporter.exportInvoicePdf(context, shop, sale, items)
-                                        .onFailure { onNotify("PDF failed") }
-                                }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("PDF") }
-                                TextButton(onClick = {
-                                    ReceiptAndReportExporter.shareReceiptText(context, shop, sale, items)
-                                        .onFailure { onNotify("Share failed") }
-                                }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Share") }
-                                Spacer(Modifier.weight(1f))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                item { TextButton(onClick = { previewSale = sale }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Preview") } }
+                                item {
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            ThermalPrinter.printReceipt(context, shop, sale, items)
+                                                .onSuccess { onNotify("Reprinted") }
+                                                .onFailure { onNotify(it.localizedMessage ?: "Print failed") }
+                                        }
+                                    }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Print") }
+                                }
+                                item {
+                                    TextButton(onClick = {
+                                        ReceiptAndReportExporter.exportInvoicePdf(context, shop, sale, items)
+                                            .onFailure { onNotify("PDF failed") }
+                                    }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("PDF") }
+                                }
+                                item {
+                                    TextButton(onClick = {
+                                        ReceiptAndReportExporter.shareReceiptText(context, shop, sale, items)
+                                            .onFailure { onNotify("Share failed") }
+                                    }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Share") }
+                                }
                                 if (sale.status != "RETURNED" && sale.status != "CANCELLED" && canRefund) {
-                                    TextButton(onClick = { targetSale = sale }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Return", color = RoseDanger) }
+                                    item { TextButton(onClick = { targetSale = sale }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Return / Cancel", color = RoseDanger) } }
                                 }
                             }
                         }
@@ -159,6 +184,23 @@ fun BillsAndReturnsScreen(
                             Column(Modifier.weight(1f)) {
                                 Text(item.name, fontWeight = FontWeight.SemiBold)
                                 Text("Available: ${Money.formatQty(rem)}/${Money.formatQty(item.qty)} ${item.unit}", style = MaterialTheme.typography.labelSmall, color = InkSubtle)
+                            }
+                            if (curSel > 0.0 && rem > 1.0) {
+                                IconButton(
+                                    onClick = {
+                                        val next = (curSel - 1.0).coerceAtLeast(0.0)
+                                        qtys = if (next <= 0.0) qtys - item.id else qtys + (item.id to next)
+                                    },
+                                    modifier = Modifier.size(28.dp)
+                                ) { Icon(Icons.Default.Remove, null, modifier = Modifier.size(16.dp)) }
+                                Text(Money.formatQty(curSel), fontWeight = FontWeight.Bold)
+                                IconButton(
+                                    onClick = {
+                                        val next = (curSel + 1.0).coerceAtMost(rem)
+                                        qtys = qtys + (item.id to next)
+                                    },
+                                    modifier = Modifier.size(28.dp)
+                                ) { Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp)) }
                             }
                         }
                     }

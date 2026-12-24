@@ -288,7 +288,14 @@ interface AuditAndSyncDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAudit(log: AuditLogEntity)
 
-    @Query("SELECT COUNT(*) FROM sync_records WHERE status = 'PENDING'")
+    @Query("""
+        SELECT
+            (SELECT COUNT(*) FROM products WHERE syncStatus = 'PENDING') +
+            (SELECT COUNT(*) FROM customers WHERE syncStatus = 'PENDING') +
+            (SELECT COUNT(*) FROM sales WHERE syncStatus = 'PENDING') +
+            (SELECT COUNT(*) FROM expenses WHERE syncStatus = 'PENDING') +
+            (SELECT COUNT(*) FROM shops WHERE syncStatus = 'PENDING')
+    """)
     fun observePendingCount(): Flow<Int>
 
     @Query("SELECT * FROM sync_records WHERE status = 'PENDING' ORDER BY createdAt ASC LIMIT 100")

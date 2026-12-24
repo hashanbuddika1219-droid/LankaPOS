@@ -237,38 +237,69 @@ fun InventoryScreen(
     }
 
     adjustTarget?.let { p ->
-        var deltaStr by remember { mutableStateOf("") }
-        var reason by remember { mutableStateOf("Stock count") }
+        var isRemove by remember(p.id) { mutableStateOf(false) }
+        var qtyStr by remember(p.id) { mutableStateOf("") }
+        var reason by remember(p.id) { mutableStateOf("Stock count") }
         AlertDialog(
             onDismissRequest = { adjustTarget = null },
             title = { Text("Adjust ${p.name}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Current stock: ${Money.formatQty(p.stockQty)} ${p.unit}", color = InkMuted)
-                    OutlinedTextField(value = deltaStr, onValueChange = { deltaStr = it }, label = { Text("Change (+/- qty)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PosChip("+ Add Stock", !isRemove, { isRemove = false })
+                        PosChip("- Remove Stock", isRemove, { isRemove = true })
+                    }
+                    OutlinedTextField(
+                        value = qtyStr,
+                        onValueChange = { qtyStr = it },
+                        label = { Text(if (isRemove) "Remove Qty (${p.unit})" else "Add Qty (${p.unit})") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true
+                    )
                     OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text("Reason") }, singleLine = true)
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    val d = deltaStr.toDoubleOrNull() ?: 0.0
-                    if (d != 0.0) onAdjustStock(p, d, reason)
-                    adjustTarget = null
-                }) { Text(s.save) }
+                Button(
+                    enabled = (qtyStr.toDoubleOrNull() ?: 0.0) > 0.0,
+                    onClick = {
+                        val raw = qtyStr.toDoubleOrNull() ?: 0.0
+                        val delta = if (isRemove) -kotlin.math.abs(raw) else kotlin.math.abs(raw)
+                        if (delta != 0.0) onAdjustStock(p, delta, reason)
+                        adjustTarget = null
+                    }
+                ) { Text(s.save) }
             },
             dismissButton = { TextButton(onClick = { adjustTarget = null }) { Text(s.cancel) } }
         )
     }
 
     labelTarget?.let { p ->
-        val bmp = remember(p.barcode, p.name) {
-            BarcodeUtils.generateLabelBitmap(shop.name, p.name, Money.format(p.sellingPriceCents, cur), p.barcode.ifBlank { BarcodeUtils.generateEan13() })
+        val generatedCode = remember(p.id, p.barcode) { p.barcode.ifBlank { BarcodeUtils.generateEan13() } }
+        val bmp = remember(generatedCode, p.name) {
+            BarcodeUtils.generateLabelBitmap(shop.name, p.name, Money.format(p.sellingPriceCents, cur), generatedCode)
         }
         AlertDialog(
             onDismissRequest = { labelTarget = null },
             title = { Text("Barcode Label") },
             text = {
-                Image(bitmap = bmp.asImageBitmap(), contentDescription = "Barcode", modifier = Modifier.fillMaxWidth().height(170.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Image(bitmap = bmp.asImageBitmap(), contentDescription = "Barcode", modifier = Modifier.fillMaxWidth().height(170.dp))
+                    if (p.barcode.isBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                onSaveProduct(p.copy(barcode = generatedCode))
+                                labelTarget = p.copy(barcode = generatedCode)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Save, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Save Barcode ($generatedCode) to Product")
+                        }
+                    }
+                }
             },
             confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -421,18 +452,24 @@ private fun ProductEditorDialog(
                 enabled = name.isNotBlank(),
                 onClick = {
                     val expMs = if (expStr.isBlank() || expStr == "-") null else runCatching { df.parse(expStr.trim())?.time }.getOrNull()
+                    val base = existing ?: ProductEntity(id = draftId, shopId = shopId, name = name.trim())
                     onSave(
-                        ProductEntity(
-                            id = draftId, shopId = shopId, branchId = existing?.branchId ?: "main",
-                            name = name.trim(), barcode = barcode.trim(), sku = sku.trim(), extraBarcodes = extraBarcodes.trim(),
-                            category = category.trim().ifBlank { "General" }, brand = brand.trim(), unit = unit.trim().ifBlank { "pcs" },
+                        base.copy(
+                            id = draftId,
+                            shopId = shopId,
+                            name = name.trim(),
+                            barcode = barcode.trim(),
+                            sku = sku.trim(),
+                            extraBarcodes = extraBarcodes.trim(),
+                            category = category.trim().ifBlank { "General" },
+                            brand = brand.trim(),
+                            unit = unit.trim().ifBlank { "pcs" },
                             purchasePriceCents = Money.parseToCents(costStr),
                             sellingPriceCents = Money.parseToCents(sellStr),
                             wholesalePriceCents = Money.parseToCents(wsStr),
                             wholesaleMinQty = wsMinStr.toDoubleOrNull() ?: 0.0,
                             stockQty = stockStr.toDoubleOrNull() ?: 0.0,
                             minStock = minStr.toDoubleOrNull() ?: 5.0,
-                            soldCount = existing?.soldCount ?: 0.0,
                             expiryDateMillis = expMs,
                             supplierName = supplier.trim(),
                             imagePath = imagePath

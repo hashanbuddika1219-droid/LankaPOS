@@ -353,8 +353,11 @@ object ThermalPrinter {
                     var off = 0
                     while (off < payload.size) {
                         val slice = payload.copyOfRange(off, minOf(payload.size, off + 20))
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) gatt.writeCharacteristic(ch, slice, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
-                        else { @Suppress("DEPRECATION") ch.value = slice; @Suppress("DEPRECATION") gatt.writeCharacteristic(ch) }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            gatt.writeCharacteristic(ch, slice, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
+                        } else {
+                            writeLegacyBleChunk(gatt, ch, slice)
+                        }
                         off += slice.size; Thread.sleep(15L)
                     }
                     finish(Result.success(Unit))
@@ -364,4 +367,10 @@ object ThermalPrinter {
             gattRef = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) device.connectGatt(context, false, cb, BluetoothDevice.TRANSPORT_LE) else device.connectGatt(context, false, cb)
             cont.invokeOnCancellation { runCatching { gattRef?.disconnect(); gattRef?.close() } }
         }
+
+    @Suppress("DEPRECATION")
+    private fun writeLegacyBleChunk(gatt: BluetoothGatt, ch: BluetoothGattCharacteristic, slice: ByteArray) {
+        ch.value = slice
+        gatt.writeCharacteristic(ch)
+    }
 }
