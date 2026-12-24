@@ -1,0 +1,4 @@
+-keepattributes *Annotation*
+-keep class com.lankapos.app.data.local.** { *; }
+-keep class com.google.firebase.** { *; }
+-dontwarn com.google.mlkit.**

@@ -1,0 +1,31 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Clean modern white POS receipt & barcode glyph -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,26 C31.8,26 30,27.8 30,30 L30,78 C30,79.6 31.8,80.6 33.2,79.8 L38,76.8 L43,80 L48,76.8 L54,80 L60,76.8 L65,80 L70,76.8 L74.8,79.8 C76.2,80.6 78,79.6 78,78 L78,30 C78,27.8 76.2,26 74,26 Z" />
+    <!-- Top blue header stripe -->
+    <path
+        android:fillColor="#1D4ED8"
+        android:pathData="M38,36 L70,36 L70,42 L38,42 Z" />
+    <!-- Item lines -->
+    <path
+        android:fillColor="#93C5FD"
+        android:pathData="M38,48 L58,48 L58,52 L38,52 Z" />
+    <path
+        android:fillColor="#1D4ED8"
+        android:pathData="M62,48 L70,48 L70,52 L62,52 Z" />
+    <path
+        android:fillColor="#93C5FD"
+        android:pathData="M38,56 L54,56 L54,60 L38,60 Z" />
+    <path
+        android:fillColor="#16A34A"
+        android:pathData="M60,56 L70,56 L70,60 L60,60 Z" />
+    <!-- Crisp mini barcode -->
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M39,65 L41,65 L41,72 L39,72 Z M43,65 L46,65 L46,72 L43,72 Z M48,65 L49.5,65 L49.5,72 L48,72 Z M52,65 L54.5,65 L54.5,72 L52,72 Z M57,65 L58.5,65 L58.5,72 L57,72 Z M61,65 L64,65 L64,72 L61,72 Z M66,65 L69,65 L69,72 L66,72 Z" />
+</vector>

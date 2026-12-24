@@ -1,0 +1,756 @@
+rules_version = '2';
+
+// ===============================================================
+// LankaPOS Cloud Firestore Security Rules (v2 — Prototype)
+// ===============================================================
+//
+// Tenant Isolation Model:
+//   Every document belongs strictly to a single Firebase Auth user's
+//   tenant subtree: /users/{uid}/shops/{shopId}/...
+//   Only the authenticated owner (request.auth.uid == uid) can read
+//   or write inside that subtree. There are no public collections,
+//   no cross-tenant reads, and no open wildcards.
+//
+// Offline-First Sync Assumptions (see CloudSyncEngine.kt & Entities.kt):
+//   - Timestamps (createdAt, updatedAt, expiryDateMillis,
+//     manufacturingDateMillis) are stored as Kotlin Long epoch millis
+//     (CEL `int`), NOT Firestore Timestamp objects, and are generated
+//     offline on the device (so `request.time` recency checks are not
+//     applied — queued offline writes may sync hours or days later).
+//   - Integer monetary amounts (`*Cents`) are strictly `int` and
+//     non-negative (`>= 0`, capped at 9,999,999,999,999 cents), except
+//     `profitCents` which may be negative when selling below cost.
+//   - Quantity/percentage fields (Kotlin Double) allow `int` or `float`
+//     (CEL `number`). `stockQty` allows bounded negative values so
+//     cashiers can bill items before stock receipts are entered.
+//   - `staff.role` is local POS metadata only and grants NO Firestore
+//     authority; all Firestore access is bound to `request.auth.uid`.
+//   - Parent existence (`exists(/users/{uid})`) is intentionally not
+//     checked because CloudSyncEngine never writes a /users/{uid} doc.
+//   - Parent `shops/{shopId}` existence is intentionally not checked so
+//     resumed/partial subcollection syncs remain tenant-isolated without
+//     failing unexpectedly.
+//   - Financial/audit subcollections (`sales`, `returns`,
+//     `stockTransfers`, `cashDrawerEntries`, `purchases`, `auditLogs`)
+//     disallow deletes; `auditLogs` is strictly append-only.
+//   - Before deploying broadly, review, test with the Firestore Rules
+//     Emulator, and harden further if multi-user staff accounts or
+//     Cloud Functions are introduced.
+//
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Path: /users/{uid}/shops/{shopId}  [SYNCED by CloudSyncEngine]
+//   Exact fields (15):
+//   - id: string (required, 1..128, == shopId, immutable)
+//   - name: string (required, 1..160)
+//   - businessType: string (required, 0..100)
+//   - address: string (required, 0..400) [PII]
+//   - phone: string (required, 0..40) [PII]
+//   - brn: string (required, 0..80) [PII]
+//   - tin: string (required, 0..80) [PII]
+//   - currency: string (required, 1..10)
+//   - timeZone: string (required, 1..64)
+//   - invoicePrefix: string (required, 1..20)
+//   - lastBillNumber: int (required, 0..999999999999)
+//   - taxEnabled: bool (required)
+//   - taxRate: number (required, 0..100)
+//   - ownerUid: string (required, == uid, immutable)
+//   - updatedAt: int (required, epoch millis 0..9999999999999)
+//
+// Path: /users/{uid}/shops/{shopId}/products/{productId}  [SYNCED]
+//   Exact fields (21):
+//   - id: string (required, 1..128, == productId, immutable)
+//   - shopId: string (required, 1..128, == shopId, immutable)
+//   - ownerUid: string (required, == uid, immutable)
+//   - name: string (required, 1..200)
+//   - barcode: string (required, 0..128)
+//   - extraBarcodes: string (required, 0..1000)
+//   - sku: string (required, 0..128)
+//   - category: string (required, 0..100)
+//   - brand: string (required, 0..100)
+//   - unit: string (required, 0..40)
+//   - purchasePriceCents: int (required, 0..9999999999999)
+//   - sellingPriceCents: int (required, 0..9999999999999)
+//   - wholesalePriceCents: int (required, 0..9999999999999)
+//   - wholesaleMinQty: number (required, 0..100000000)
+//   - stockQty: number (required, -100000000..100000000)
+//   - minStock: number (required, 0..100000000)
+//   - soldCount: number (required, 0..100000000)
+//   - batchNumber: string (required, 0..100)
+//   - expiryDateMillis: int | null (required key, 0..9999999999999 or null)
+//   - isDeleted: bool (required)
+//   - updatedAt: int (required, epoch millis 0..9999999999999)
+//
+// Path: /users/{uid}/shops/{shopId}/customers/{customerId}  [SYNCED]
+//   Exact fields (13):
+//   - id: string (required, 1..128, == customerId, immutable)
+//   - shopId: string (required, 1..128, == shopId, immutable)
+//   - ownerUid: string (required, == uid, immutable)
+//   - name: string (required, 1..160)
+//   - phone: string (required, 0..40) [PII]
+//   - address: string (required, 0..400) [PII]
+//   - creditLimitCents: int (required, 0..9999999999999)
+//   - discountPercent: number (required, 0..100)
+//   - totalPurchasesCents: int (required, 0..9999999999999)
+//   - totalPaidCents: int (required, 0..9999999999999)
+//   - outstandingCents: int (required, 0..9999999999999)
+//   - isDeleted: bool (required)
+//   - updatedAt: int (required, epoch millis 0..9999999999999)
+//
+// Path: /users/{uid}/shops/{shopId}/sales/{saleId}  [SYNCED]
+//   Exact fields (27):
+//   - id: string (required, 1..128, == saleId, immutable)
+//   - shopId: string (required, 1..128, == shopId, immutable)
+//   - ownerUid: string (required, == uid, immutable)
+//   - invoiceNumber: string (required, 1..64)
+//   - status: string (required, enum COMPLETED|PARTIAL|CREDIT|PARTIAL_RETURN|RETURNED|CANCELLED)
+//   - customerId: string (required, 0..128)
+//   - customerName: string (required, 0..160)
+//   - cashierName: string (required, 0..120)
+//   - branchName: string (required, 0..120)
+//   - subtotalCents: int (required, 0..9999999999999)
+//   - itemDiscountCents: int (required, 0..9999999999999)
+//   - billDiscountCents: int (required, 0..9999999999999)
+//   - taxCents: int (required, 0..9999999999999)
+//   - grandTotalCents: int (required, 0..9999999999999)
+//   - totalCostCents: int (required, 0..9999999999999)
+//   - profitCents: int (required, -9999999999999..9999999999999)
+//   - returnedTotalCents: int (required, 0..grandTotalCents)
+//   - paymentMethod: string (required, enum CASH|CARD|BANK|CREDIT|SPLIT)
+//   - cashPaidCents: int (required, 0..9999999999999)
+//   - cardPaidCents: int (required, 0..9999999999999)
+//   - bankPaidCents: int (required, 0..9999999999999)
+//   - paidAmountCents: int (required, 0..grandTotalCents)
+//   - creditAmountCents: int (required, 0..grandTotalCents)
+//   - changeAmountCents: int (required, 0..9999999999999)
+//   - notes: string (required, 0..1000)
+//   - createdAt: int (required, epoch millis, immutable)
+//   - updatedAt: int (required, epoch millis >= createdAt)
+//
+// Path: /users/{uid}/shops/{shopId}/expenses/{expenseId}  [SYNCED]
+//   Exact fields (9):
+//   - id: string (required, 1..128, == expenseId, immutable)
+//   - shopId: string (required, 1..128, == shopId, immutable)
+//   - ownerUid: string (required, == uid, immutable)
+//   - category: string (required, enum RENT|UTILITIES|SALARY|TRANSPORT|SUPPLIES|MAINTENANCE|OTHER)
+//   - description: string (required, 0..500)
+//   - amountCents: int (required, 0..9999999999999)
+//   - deductFromDrawer: bool (required)
+//   - actorName: string (required, 0..120)
+//   - createdAt: int (required, epoch millis, immutable)
+//
+// Optional Future Subcollections (aligned with Entities.kt):
+//   - branches/{branchId}
+//   - batches/{batchId}
+//   - stockTransfers/{transferId}
+//   - cashDrawerEntries/{entryId}
+//   - suppliers/{supplierId}
+//   - purchases/{purchaseId}
+//   - staff/{staffId}
+//   - auditLogs/{logId}  [append-only]
+//   - returns/{returnId}
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Authenticated user matches the tenant {uid} path segment.
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function hasExactFields(data, fields) {
+      return data.keys().hasAll(fields) && data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredAndAllowedFields(data, requiredFields, allowedFields) {
+      return data.keys().hasAll(requiredFields) && data.keys().hasOnly(allowedFields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalBoundedString(data, field, minLen, maxLen) {
+      return !(field in data) || isBoundedString(data[field], minLen, maxLen);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 160 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // Non-negative integer cents (~up to 99.99 billion currency units).
+    function isNonNegCents(val) {
+      return val is int && val >= 0 && val <= 9999999999999;
+    }
+
+    function isOptionalNonNegCents(data, field) {
+      return !(field in data) || isNonNegCents(data[field]);
+    }
+
+    // Signed integer cents (used for profitCents when selling below cost).
+    function isSignedCents(val) {
+      return val is int && val >= -9999999999999 && val <= 9999999999999;
+    }
+
+    // Kotlin Long epoch milliseconds (up to year ~2286).
+    function isEpochMillis(val) {
+      return val is int && val >= 0 && val <= 9999999999999;
+    }
+
+    function isNullableEpochMillis(val) {
+      return val == null || isEpochMillis(val);
+    }
+
+    function isOptionalNullableEpochMillis(data, field) {
+      return !(field in data) || isNullableEpochMillis(data[field]);
+    }
+
+    function isNonNegNumber(val, maxVal) {
+      return val is number && val >= 0 && val <= maxVal;
+    }
+
+    function isOptionalPercent(data, field) {
+      return !(field in data) || isNonNegNumber(data[field], 100);
+    }
+
+    function isBoundedNumber(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isValidSaleStatusTransition(prevStatus, nextStatus) {
+      return nextStatus == prevStatus ||
+        (prevStatus in ['COMPLETED', 'PARTIAL', 'CREDIT'] &&
+          nextStatus in ['COMPLETED', 'PARTIAL', 'CREDIT', 'PARTIAL_RETURN', 'RETURNED', 'CANCELLED']) ||
+        (prevStatus == 'PARTIAL_RETURN' &&
+          nextStatus in ['RETURNED', 'CANCELLED']);
+    }
+
+    function isValidPurchaseStatusTransition(prevStatus, nextStatus) {
+      return nextStatus == prevStatus ||
+        (prevStatus == 'DRAFT' && nextStatus in ['ORDERED', 'CONFIRMED', 'RETURNED']) ||
+        (prevStatus == 'ORDERED' && nextStatus in ['CONFIRMED', 'RETURNED']) ||
+        (prevStatus == 'CONFIRMED' && nextStatus == 'RETURNED');
+    }
+
+    // ===============================================================
+    // Domain Validators (invoked on BOTH create and update)
+    // ===============================================================
+
+    function isValidShop(data, uid, shopId) {
+      return hasExactFields(data, [
+          'id', 'name', 'businessType', 'address', 'phone', 'brn', 'tin',
+          'currency', 'timeZone', 'invoicePrefix', 'lastBillNumber',
+          'taxEnabled', 'taxRate', 'ownerUid', 'updatedAt'
+        ]) &&
+        data.id == shopId &&
+        isBoundedString(data.id, 1, 128) &&
+        data.ownerUid == uid &&
+        isBoundedString(data.name, 1, 160) &&
+        isBoundedString(data.businessType, 0, 100) &&
+        isBoundedString(data.address, 0, 400) &&
+        isBoundedString(data.phone, 0, 40) &&
+        isBoundedString(data.brn, 0, 80) &&
+        isBoundedString(data.tin, 0, 80) &&
+        isBoundedString(data.currency, 1, 10) &&
+        isBoundedString(data.timeZone, 1, 64) &&
+        isBoundedString(data.invoicePrefix, 1, 20) &&
+        data.lastBillNumber is int && data.lastBillNumber >= 0 && data.lastBillNumber <= 999999999999 &&
+        data.taxEnabled is bool &&
+        isNonNegNumber(data.taxRate, 100) &&
+        isEpochMillis(data.updatedAt);
+    }
+
+    function isValidProduct(data, uid, shopId, productId) {
+      return hasExactFields(data, [
+          'id', 'shopId', 'ownerUid', 'name', 'barcode', 'extraBarcodes',
+          'sku', 'category', 'brand', 'unit', 'purchasePriceCents',
+          'sellingPriceCents', 'wholesalePriceCents', 'wholesaleMinQty',
+          'stockQty', 'minStock', 'soldCount', 'batchNumber',
+          'expiryDateMillis', 'isDeleted', 'updatedAt'
+        ]) &&
+        data.id == productId &&
+        isBoundedString(data.id, 1, 128) &&
+        data.shopId == shopId &&
+        isBoundedString(data.shopId, 1, 128) &&
+        data.ownerUid == uid &&
+        isBoundedString(data.name, 1, 200) &&
+        isBoundedString(data.barcode, 0, 128) &&
+        isBoundedString(data.extraBarcodes, 0, 1000) &&
+        isBoundedString(data.sku, 0, 128) &&
+        isBoundedString(data.category, 0, 100) &&
+        isBoundedString(data.brand, 0, 100) &&
+        isBoundedString(data.unit, 0, 40) &&
+        isNonNegCents(data.purchasePriceCents) &&
+        isNonNegCents(data.sellingPriceCents) &&
+        isNonNegCents(data.wholesalePriceCents) &&
+        isNonNegNumber(data.wholesaleMinQty, 100000000) &&
+        isBoundedNumber(data.stockQty, -100000000, 100000000) &&
+        isNonNegNumber(data.minStock, 100000000) &&
+        isNonNegNumber(data.soldCount, 100000000) &&
+        isBoundedString(data.batchNumber, 0, 100) &&
+        isNullableEpochMillis(data.expiryDateMillis) &&
+        data.isDeleted is bool &&
+        isEpochMillis(data.updatedAt);
+    }
+
+    function isValidCustomer(data, uid, shopId, customerId) {
+      return hasExactFields(data, [
+          'id', 'shopId', 'ownerUid', 'name', 'phone', 'address',
+          'creditLimitCents', 'discountPercent', 'totalPurchasesCents',
+          'totalPaidCents', 'outstandingCents', 'isDeleted', 'updatedAt'
+        ]) &&
+        data.id == customerId &&
+        isBoundedString(data.id, 1, 128) &&
+        data.shopId == shopId &&
+        isBoundedString(data.shopId, 1, 128) &&
+        data.ownerUid == uid &&
+        isBoundedString(data.name, 1, 160) &&
+        isBoundedString(data.phone, 0, 40) &&
+        isBoundedString(data.address, 0, 400) &&
+        isNonNegCents(data.creditLimitCents) &&
+        isNonNegNumber(data.discountPercent, 100) &&
+        isNonNegCents(data.totalPurchasesCents) &&
+        isNonNegCents(data.totalPaidCents) &&
+        isNonNegCents(data.outstandingCents) &&
+        data.isDeleted is bool &&
+        isEpochMillis(data.updatedAt);
+    }
+
+    function isValidSale(data, uid, shopId, saleId) {
+      return hasExactFields(data, [
+          'id', 'shopId', 'ownerUid', 'invoiceNumber', 'status',
+          'customerId', 'customerName', 'cashierName', 'branchName',
+          'subtotalCents', 'itemDiscountCents', 'billDiscountCents',
+          'taxCents', 'grandTotalCents', 'totalCostCents', 'profitCents',
+          'returnedTotalCents', 'paymentMethod', 'cashPaidCents',
+          'cardPaidCents', 'bankPaidCents', 'paidAmountCents',
+          'creditAmountCents', 'changeAmountCents', 'notes',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id == saleId &&
+        isBoundedString(data.id, 1, 128) &&
+        data.shopId == shopId &&
+        isBoundedString(data.shopId, 1, 128) &&
+        data.ownerUid == uid &&
+        isBoundedString(data.invoiceNumber, 1, 64) &&
+        data.status in ['COMPLETED', 'PARTIAL', 'CREDIT', 'PARTIAL_RETURN', 'RETURNED', 'CANCELLED'] &&
+        isBoundedString(data.customerId, 0, 128) &&
+        isBoundedString(data.customerName, 0, 160) &&
+        isBoundedString(data.cashierName, 0, 120) &&
+        isBoundedString(data.branchName, 0, 120) &&
+        isNonNegCents(data.subtotalCents) &&
+        isNonNegCents(data.itemDiscountCents) &&
+        isNonNegCents(data.billDiscountCents) &&
+        isNonNegCents(data.taxCents) &&
+        isNonNegCents(data.grandTotalCents) &&
+        isNonNegCents(data.totalCostCents) &&
+        isSignedCents(data.profitCents) &&
+        isNonNegCents(data.returnedTotalCents) &&
+        data.returnedTotalCents <= data.grandTotalCents &&
+        data.paymentMethod in ['CASH', 'CARD', 'BANK', 'CREDIT', 'SPLIT'] &&
+        isNonNegCents(data.cashPaidCents) &&
+        isNonNegCents(data.cardPaidCents) &&
+        isNonNegCents(data.bankPaidCents) &&
+        isNonNegCents(data.paidAmountCents) &&
+        data.paidAmountCents <= data.grandTotalCents &&
+        isNonNegCents(data.creditAmountCents) &&
+        data.creditAmountCents <= data.grandTotalCents &&
+        isNonNegCents(data.changeAmountCents) &&
+        isBoundedString(data.notes, 0, 1000) &&
+        isEpochMillis(data.createdAt) &&
+        isEpochMillis(data.updatedAt) &&
+        data.updatedAt >= data.createdAt;
+    }
+
+    function isValidExpense(data, uid, shopId, expenseId) {
+      return hasExactFields(data, [
+          'id', 'shopId', 'ownerUid', 'category', 'description',
+          'amountCents', 'deductFromDrawer', 'actorName', 'createdAt'
+        ]) &&
+        data.id == expenseId &&
+        isBoundedString(data.id, 1, 128) &&
+        data.shopId == shopId &&
+        isBoundedString(data.shopId, 1, 128) &&
+        data.ownerUid == uid &&
+        data.category in ['RENT', 'UTILITIES', 'SALARY', 'TRANSPORT', 'SUPPLIES', 'MAINTENANCE', 'OTHER'] &&
+        isBoundedString(data.description, 0, 500) &&
+        isNonNegCents(data.amountCents) &&
+        data.deductFromDrawer is bool &&
+        isBoundedString(data.actorName, 0, 120) &&
+        isEpochMillis(data.createdAt);
+    }
+
+    function isValidBranch(data, uid, shopId, branchId) {
+      return hasRequiredAndAllowedFields(
+          data,
+          ['id', 'shopId', 'ownerUid', 'name', 'updatedAt'],
+          ['id', 'shopId', 'ownerUid', 'name', 'address', 'phone', 'isDefault', 'updatedAt']
+        ) &&
+        data.id == branchId &&
+        isBoundedString(data.id, 1, 128) &&
+        data.shopId == shopId &&
+        isBoundedString(data.shopId, 1, 128) &&
+        data.ownerUid == uid &&
+        isBoundedString(data.name, 1, 120) &&
+        isOptionalBoundedString(data, 'address', 0, 400) &&
+        isOptionalBoundedString(data, 'phone', 0, 40) &&
+        isOptionalBool(data, 'isDefault') &&
+        isEpochMillis(data.updatedAt);
+    }
+
+    function isValidBatch(data, uid, shopId, batchId) {
+      return hasRequiredAndAllowedFields(
+          data,
+          ['id', 'shopId', 'ownerUid', 'productId', 'productName', 'batchNumber', 'qty', 'purchasePriceCents', 'updatedAt'],
+          ['id', 'shopId', 'ownerUid', 'branchId', 'productId', 'productName', 'batchNumber', 'qty', 'purchasePriceCents', 'manufacturingDateMillis', 'expiryDateMillis', 'updatedAt']
+        ) &&
+        data.id == batchId &&
+        isBoundedString(data.id, 1, 128) &&
+        data.shopId == shopId &&
+        isBoundedString(data.shopId, 1, 128) &&
+        data.ownerUid == uid &&
+        isOptionalBoundedString(data, 'branchId', 0, 128) &&
+        isBoundedString(data.productId, 1, 128) &&
+        isBoundedString(data.productName, 1, 200) &&
+        isBoundedString(data.batchNumber, 1, 100) &&
+        isNonNegNumber(data.qty, 100000000) &&
+        isNonNegCents(data.purchasePriceCents) &&
+        isOptionalNullableEpochMillis(data, 'manufacturingDateMillis') &&
+        isOptionalNullableEpochMillis(data, 'expiryDateMillis') &&
+        isEpochMillis(data.updatedAt);
+    }
+
+    function isValidStockTransfer(data, uid, shopId, transferId) {
+      return hasRequiredAndAllowedFields(
+          data,
+          ['id', 'shopId', 'ownerUid', 'fromBranchId', 'fromBranchName', 'toBranchId', 'toBranchName', 'productId', 'productName', 'qty', 'createdAt'],
+          ['id', 'shopId', 'ownerUid', 'fromBranchId', 'fromBranchName', 'toBranchId', 'toBranchName', 'productId', 'productName', 'qty', 'notes', 'actorName', 'createdAt']
+        ) &&
+        data.id == transferId &&
+        isBoundedString(data.id, 1, 128) &&
+        data.shopId == shopId &&
+        isBoundedString(data.shopId, 1, 128) &&
+        data.ownerUid == uid &&
+        isBoundedString(data.fromBranchId, 1, 128) &&
+        isBoundedString(data.fromBranchName, 1, 120) &&
+        isBoundedString(data.toBranchId, 1, 128) &&
+        isBoundedString(data.toBranchName, 1, 120) &&
+        data.fromBranchId != data.toBranchId &&
+        isBoundedString(data.productId, 1, 128) &&
+        isBoundedString(data.productName, 1, 200) &&
+        data.qty is number && data.qty > 0 && data.qty <= 100000000 &&
+        isOptionalBoundedString(data, 'notes', 0, 1000) &&
+        isOptionalBoundedString(data, 'actorName', 0, 120) &&
+        isEpochMillis(data.createdAt);
+    }
+
+    function isValidCashDrawerEntry(data, uid, shopId, entryId) {
+      return hasExactFields(data, [
+          'id', 'shopId', 'ownerUid', 'sessionId', 'type',
+          'amountCents', 'reason', 'actorName', 'createdAt'
+        ]) &&
+        data.id == entryId &&
+        isBoundedString(data.id, 1, 128) &&
+        data.shopId == shopId &&
+        isBoundedString(data.shopId, 1, 128) &&
+        data.ownerUid == uid &&
+        isBoundedString(data.sessionId, 1, 128) &&
+        data.type in ['CASH_IN', 'CASH_OUT', 'EXPENSE', 'REFUND'] &&
+        isNonNegCents(data.amountCents) &&
+        isBoundedString(data.reason, 0, 500) &&
+        isBoundedString(data.actorName, 0, 120) &&
+        isEpochMillis(data.createdAt);
+    }
+
+    function isValidSupplier(data, uid, shopId, supplierId) {
+      return hasRequiredAndAllowedFields(
+          data,
+          ['id', 'shopId', 'ownerUid', 'name', 'updatedAt'],
+          ['id', 'shopId', 'ownerUid', 'name', 'phone', 'address', 'totalPurchasedCents', 'totalPaidCents', 'outstandingCents', 'isDeleted', 'updatedAt']
+        ) &&
+        data.id == supplierId &&
+        isBoundedString(data.id, 1, 128) &&
+        data.shopId == shopId &&
+        isBoundedString(data.shopId, 1, 128) &&
+        data.ownerUid == uid &&
+        isBoundedString(data.name, 1, 160) &&
+        isOptionalBoundedString(data, 'phone', 0, 40) &&
+        isOptionalBoundedString(data, 'address', 0, 400) &&
+        isOptionalNonNegCents(data, 'totalPurchasedCents') &&
+        isOptionalNonNegCents(data, 'totalPaidCents') &&
+        isOptionalNonNegCents(data, 'outstandingCents') &&
+        isOptionalBool(data, 'isDeleted') &&
+        isEpochMillis(data.updatedAt);
+    }
+
+    function isValidPurchase(data, uid, shopId, purchaseId) {
+      return hasRequiredAndAllowedFields(
+          data,
+          ['id', 'shopId', 'ownerUid', 'purchaseNumber', 'supplierId', 'supplierName', 'status', 'totalCents', 'createdAt', 'updatedAt'],
+          ['id', 'shopId', 'ownerUid', 'branchId', 'purchaseNumber', 'supplierId', 'supplierName', 'status', 'totalCents', 'discountCents', 'paidCents', 'outstandingCents', 'notes', 'createdAt', 'updatedAt']
+        ) &&
+        data.id == purchaseId &&
+        isBoundedString(data.id, 1, 128) &&
+        data.shopId == shopId &&
+        isBoundedString(data.shopId, 1, 128) &&
+        data.ownerUid == uid &&
+        isOptionalBoundedString(data, 'branchId', 0, 128) &&
+        isBoundedString(data.purchaseNumber, 1, 64) &&
+        isBoundedString(data.supplierId, 1, 128) &&
+        isBoundedString(data.supplierName, 1, 160) &&
+        data.status in ['DRAFT', 'ORDERED', 'CONFIRMED', 'RETURNED'] &&
+        isNonNegCents(data.totalCents) &&
+        isOptionalNonNegCents(data, 'discountCents') &&
+        isOptionalNonNegCents(data, 'paidCents') &&
+        isOptionalNonNegCents(data, 'outstandingCents') &&
+        isOptionalBoundedString(data, 'notes', 0, 1000) &&
+        isEpochMillis(data.createdAt) &&
+        isEpochMillis(data.updatedAt) &&
+        data.updatedAt >= data.createdAt;
+    }
+
+    // Staff documents store local POS operator metadata (hashed PIN only, never plaintext).
+    // The `role` field does NOT grant Firestore access — all access requires auth.uid == uid.
+    function isValidStaff(data, uid, shopId, staffId) {
+      return hasRequiredAndAllowedFields(
+          data,
+          ['id', 'shopId', 'ownerUid', 'name', 'role', 'updatedAt'],
+          [
+            'id', 'shopId', 'ownerUid', 'name', 'email', 'role',
+            'pinHash', 'pinSalt', 'canApplyDiscount', 'maxDiscountPercent',
+            'canOverridePrice', 'canRefundCancel', 'canManageStock',
+            'canViewReports', 'canManageExpenses', 'canManageSettings',
+            'active', 'updatedAt'
+          ]
+        ) &&
+        data.id == staffId &&
+        isBoundedString(data.id, 1, 128) &&
+        data.shopId == shopId &&
+        isBoundedString(data.shopId, 1, 128) &&
+        data.ownerUid == uid &&
+        isBoundedString(data.name, 1, 120) &&
+        (!('email' in data) || data.email == '' || isValidEmail(data.email)) &&
+        data.role in ['OWNER', 'MANAGER', 'CASHIER', 'INVENTORY', 'CUSTOM'] &&
+        isOptionalBoundedString(data, 'pinHash', 0, 256) &&
+        isOptionalBoundedString(data, 'pinSalt', 0, 128) &&
+        isOptionalBool(data, 'canApplyDiscount') &&
+        isOptionalPercent(data, 'maxDiscountPercent') &&
+        isOptionalBool(data, 'canOverridePrice') &&
+        isOptionalBool(data, 'canRefundCancel') &&
+        isOptionalBool(data, 'canManageStock') &&
+        isOptionalBool(data, 'canViewReports') &&
+        isOptionalBool(data, 'canManageExpenses') &&
+        isOptionalBool(data, 'canManageSettings') &&
+        isOptionalBool(data, 'active') &&
+        isEpochMillis(data.updatedAt);
+    }
+
+    function isValidAuditLog(data, uid, shopId, logId) {
+      return hasExactFields(data, [
+          'id', 'shopId', 'ownerUid', 'actorName', 'action', 'details', 'createdAt'
+        ]) &&
+        data.id == logId &&
+        isBoundedString(data.id, 1, 128) &&
+        data.shopId == shopId &&
+        isBoundedString(data.shopId, 1, 128) &&
+        data.ownerUid == uid &&
+        isBoundedString(data.actorName, 0, 120) &&
+        isBoundedString(data.action, 1, 64) &&
+        isBoundedString(data.details, 0, 1000) &&
+        isEpochMillis(data.createdAt);
+    }
+
+    function isValidReturn(data, uid, shopId, returnId) {
+      return hasRequiredAndAllowedFields(
+          data,
+          ['id', 'shopId', 'ownerUid', 'saleId', 'invoiceNumber', 'refundCents', 'createdAt'],
+          ['id', 'shopId', 'ownerUid', 'saleId', 'invoiceNumber', 'refundCents', 'isExchange', 'reason', 'actorName', 'createdAt']
+        ) &&
+        data.id == returnId &&
+        isBoundedString(data.id, 1, 128) &&
+        data.shopId == shopId &&
+        isBoundedString(data.shopId, 1, 128) &&
+        data.ownerUid == uid &&
+        isBoundedString(data.saleId, 1, 128) &&
+        isBoundedString(data.invoiceNumber, 1, 64) &&
+        isNonNegCents(data.refundCents) &&
+        isOptionalBool(data, 'isExchange') &&
+        isOptionalBoundedString(data, 'reason', 0, 500) &&
+        isOptionalBoundedString(data, 'actorName', 0, 120) &&
+        isEpochMillis(data.createdAt);
+    }
+
+    // ===============================================================
+    // Default Deny All Paths
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Owner-Isolated Shop Tenant Subtree
+    // ===============================================================
+    match /users/{uid}/shops/{shopId} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) &&
+        isValidShop(request.resource.data, uid, shopId);
+      allow update: if isOwner(uid) &&
+        areImmutableFieldsUnchanged(['id', 'ownerUid']) &&
+        isValidShop(request.resource.data, uid, shopId);
+      allow delete: if isOwner(uid);
+
+      // --- Active CloudSyncEngine Subcollections ---
+
+      match /products/{productId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          isValidProduct(request.resource.data, uid, shopId, productId);
+        allow update: if isOwner(uid) &&
+          areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid']) &&
+          isValidProduct(request.resource.data, uid, shopId, productId);
+        allow delete: if isOwner(uid);
+      }
+
+      match /customers/{customerId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          isValidCustomer(request.resource.data, uid, shopId, customerId);
+        allow update: if isOwner(uid) &&
+          areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid']) &&
+          isValidCustomer(request.resource.data, uid, shopId, customerId);
+        allow delete: if isOwner(uid);
+      }
+
+      match /sales/{saleId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          isValidSale(request.resource.data, uid, shopId, saleId);
+        allow update: if isOwner(uid) &&
+          areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid', 'createdAt']) &&
+          isValidSaleStatusTransition(resource.data.status, request.resource.data.status) &&
+          isValidSale(request.resource.data, uid, shopId, saleId);
+        // Preserve financial history; use status='CANCELLED'/'RETURNED' instead.
+        allow delete: if false;
+      }
+
+      match /expenses/{expenseId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          isValidExpense(request.resource.data, uid, shopId, expenseId);
+        allow update: if isOwner(uid) &&
+          areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid', 'createdAt']) &&
+          isValidExpense(request.resource.data, uid, shopId, expenseId);
+        allow delete: if isOwner(uid);
+      }
+
+      // --- Optional Future Subcollections ---
+
+      match /branches/{branchId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          isValidBranch(request.resource.data, uid, shopId, branchId);
+        allow update: if isOwner(uid) &&
+          areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid']) &&
+          isValidBranch(request.resource.data, uid, shopId, branchId);
+        allow delete: if isOwner(uid);
+      }
+
+      match /batches/{batchId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          isValidBatch(request.resource.data, uid, shopId, batchId);
+        allow update: if isOwner(uid) &&
+          areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid']) &&
+          isValidBatch(request.resource.data, uid, shopId, batchId);
+        allow delete: if isOwner(uid);
+      }
+
+      match /stockTransfers/{transferId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          isValidStockTransfer(request.resource.data, uid, shopId, transferId);
+        allow update: if isOwner(uid) &&
+          areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid', 'createdAt']) &&
+          isValidStockTransfer(request.resource.data, uid, shopId, transferId);
+        allow delete: if false;
+      }
+
+      match /cashDrawerEntries/{entryId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          isValidCashDrawerEntry(request.resource.data, uid, shopId, entryId);
+        allow update: if isOwner(uid) &&
+          areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid', 'createdAt']) &&
+          isValidCashDrawerEntry(request.resource.data, uid, shopId, entryId);
+        allow delete: if false;
+      }
+
+      match /suppliers/{supplierId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          isValidSupplier(request.resource.data, uid, shopId, supplierId);
+        allow update: if isOwner(uid) &&
+          areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid']) &&
+          isValidSupplier(request.resource.data, uid, shopId, supplierId);
+        allow delete: if isOwner(uid);
+      }
+
+      match /purchases/{purchaseId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          isValidPurchase(request.resource.data, uid, shopId, purchaseId);
+        allow update: if isOwner(uid) &&
+          areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid', 'createdAt']) &&
+          isValidPurchaseStatusTransition(resource.data.status, request.resource.data.status) &&
+          isValidPurchase(request.resource.data, uid, shopId, purchaseId);
+        allow delete: if false;
+      }
+
+      match /staff/{staffId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          isValidStaff(request.resource.data, uid, shopId, staffId);
+        allow update: if isOwner(uid) &&
+          areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid']) &&
+          isValidStaff(request.resource.data, uid, shopId, staffId);
+        allow delete: if isOwner(uid);
+      }
+
+      match /auditLogs/{logId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          isValidAuditLog(request.resource.data, uid, shopId, logId);
+        // Append-only audit trail.
+        allow update, delete: if false;
+      }
+
+      match /returns/{returnId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          isValidReturn(request.resource.data, uid, shopId, returnId);
+        allow update: if isOwner(uid) &&
+          areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid', 'createdAt']) &&
+          isValidReturn(request.resource.data, uid, shopId, returnId);
+        allow delete: if false;
+      }
+    }
+  }
+}
