@@ -1,15 +1,20 @@
 package com.lankapos.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -20,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -27,34 +33,65 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.lankapos.app.core.BarcodeUtils
 import com.lankapos.app.core.MediaStoreHelper
 import com.lankapos.app.core.Money
+import com.lankapos.app.core.UnitUtils
 import com.lankapos.app.data.local.ProductEntity
 import com.lankapos.app.data.local.ShopEntity
 import com.lankapos.app.data.local.StockMovementEntity
+import com.lankapos.app.data.local.SupplierEntity
 import com.lankapos.app.export.ReceiptAndReportExporter
 import com.lankapos.app.hardware.ThermalPrinter
 import com.lankapos.app.i18n.LocalAppStrings
 import com.lankapos.app.ui.components.EmptyBox
 import com.lankapos.app.ui.components.PosCard
 import com.lankapos.app.ui.components.PosChip
+import com.lankapos.app.ui.components.PosDropdownField
+import com.lankapos.app.ui.components.PosDropdownOption
 import com.lankapos.app.ui.components.StatusBadge
+import com.lankapos.app.ui.components.TopBarHeader
 import com.lankapos.app.ui.theme.*
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.UUID
 
+private data class ProductDraftRow(
+    val id: String = "prd_${UUID.randomUUID().toString().replace("-", "").take(16)}",
+    val name: String = "",
+    val sellStr: String = "",
+    val unit: String = "pcs",
+    val stockStr: String = "",
+    val barcode: String = "",
+    val costStr: String = "",
+    val wsStr: String = "",
+    val wsMinStr: String = "",
+    val minStr: String = "5",
+    val category: String = "General",
+    val supplier: String = "",
+    val sku: String = "",
+    val extraBarcodes: String = "",
+    val brand: String = "",
+    val expStr: String = "",
+    val imagePath: String = "",
+    val showAdvanced: Boolean = false,
+    val isSaved: Boolean = false
+)
+
 @Composable
 fun InventoryScreen(
     shop: ShopEntity,
     products: List<ProductEntity>,
+    categories: List<String>,
+    suppliers: List<SupplierEntity>,
     movements: List<StockMovementEntity>,
     prefillBarcode: String?,
     onConsumePrefill: () -> Unit,
     onOpenScannerForBarcode: ((String) -> Unit) -> Unit,
     onSaveProduct: (ProductEntity) -> Unit,
+    onSaveProductsBatch: (List<ProductEntity>) -> Unit,
     onDeleteProduct: (String) -> Unit,
     onAdjustStock: (ProductEntity, Double, String) -> Unit,
     onImportCsv: (String) -> Unit,
@@ -67,8 +104,9 @@ fun InventoryScreen(
     var search by remember { mutableStateOf("") }
     var tab by remember { mutableIntStateOf(0) } // 0=All, 1=Low, 2=Out, 3=Expiring, 4=Expired, 5=Movements
     var limit by remember(search, tab) { mutableIntStateOf(80) }
-    var editing by remember { mutableStateOf<ProductEntity?>(null) }
-    var showEditor by remember { mutableStateOf(false) }
+    var showRapidAdd by remember { mutableStateOf(false) }
+    var rapidInitialBarcode by remember { mutableStateOf<String?>(null) }
+    var editingProduct by remember { mutableStateOf<ProductEntity?>(null) }
     var adjustTarget by remember { mutableStateOf<ProductEntity?>(null) }
     var labelTarget by remember { mutableStateOf<ProductEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<ProductEntity?>(null) }
@@ -84,15 +122,72 @@ fun InventoryScreen(
 
     LaunchedEffect(prefillBarcode) {
         if (!prefillBarcode.isNullOrBlank()) {
-            editing = ProductEntity(id = "", shopId = shop.id, name = "", barcode = prefillBarcode)
-            showEditor = true
+            rapidInitialBarcode = prefillBarcode
+            showRapidAdd = true
             onConsumePrefill()
         }
     }
 
+    val categoryOptions = remember(categories) {
+        (categories.filter { it != "All" } + UnitUtils.DEFAULT_CATEGORIES)
+            .distinctBy { it.lowercase() }
+            .map { PosDropdownOption(it, it) }
+    }
+    val supplierOptions = remember(suppliers) {
+        listOf(PosDropdownOption("", "None")) + suppliers.map {
+            PosDropdownOption(it.name, it.name, it.phone)
+        }
+    }
+
+    // Full-screen Rapid Batch Add Mode (stays open until user explicitly exits!)
+    if (showRapidAdd) {
+        RapidProductEntryScreen(
+            cur = cur,
+            shopId = shop.id,
+            existingProducts = products,
+            initialBarcode = rapidInitialBarcode,
+            categoryOptions = categoryOptions,
+            supplierOptions = supplierOptions,
+            onScanBarcode = onOpenScannerForBarcode,
+            onSaveBatch = onSaveProductsBatch,
+            onNotify = onNotify,
+            onClose = {
+                rapidInitialBarcode = null
+                showRapidAdd = false
+            }
+        )
+        return
+    }
+
+    // Full-screen Edit Existing Product Mode
+    editingProduct?.let { existing ->
+        FullScreenEditProductScreen(
+            cur = cur,
+            existing = existing,
+            shopId = shop.id,
+            categoryOptions = categoryOptions,
+            supplierOptions = supplierOptions,
+            onScanBarcode = onOpenScannerForBarcode,
+            onNotify = onNotify,
+            onBack = { editingProduct = null },
+            onSave = {
+                onSaveProduct(it)
+                editingProduct = null
+            }
+        )
+        return
+    }
+
     val now = remember { System.currentTimeMillis() }
     val thirtyDays = remember(now) { now + 30L * 86_400_000L }
-    val stockVal = remember(products) { products.sumOf { if (it.stockQty > 0) Money.multiplyQtyCents(it.stockQty, it.purchasePriceCents) else 0L } }
+    val stockVal = remember(products) {
+        products.sumOf {
+            if (it.stockQty > 0) {
+                val unitRate = if (it.purchasePriceCents > 0L) it.purchasePriceCents else it.sellingPriceCents
+                Money.multiplyQtyCents(it.stockQty, unitRate)
+            } else 0L
+        }
+    }
 
     val filtered = remember(products, search, tab, now, thirtyDays) {
         val q = search.trim()
@@ -117,7 +212,8 @@ fun InventoryScreen(
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(Modifier.weight(1f)) {
                             Text(s.navInventory, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold))
-                            Text("${products.size} items • Value: ${Money.format(stockVal, cur)}", style = MaterialTheme.typography.labelSmall, color = InkSubtle)
+                            val countText = if (products.size == 1) "1 item" else "${products.size} items"
+                            Text("$countText • Value: ${Money.format(stockVal, cur)}", style = MaterialTheme.typography.labelSmall, color = InkSubtle)
                         }
                         Row {
                             IconButton(onClick = { csvLauncher.launch(arrayOf("text/*", "application/csv", "*/*")) }) {
@@ -155,39 +251,51 @@ fun InventoryScreen(
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
 
             if (tab == 5) {
-                LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(movements, key = { it.id }) { m ->
-                        val pos = m.qtyDelta >= 0
-                        PosCard {
-                            Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(m.productName, fontWeight = FontWeight.Bold)
-                                    Text("${m.type} • ${m.reason}", style = MaterialTheme.typography.bodySmall, color = InkMuted)
-                                    Text("${m.actorName} • ${Money.formatDateTime(m.createdAt, shop.timeZone)}", style = MaterialTheme.typography.labelSmall, color = InkSubtle)
+                if (movements.isEmpty()) {
+                    EmptyBox(Icons.Default.History, "No stock movements yet", "Sales, purchases, and adjustments appear here.")
+                } else {
+                    LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(movements, key = { it.id }) { m ->
+                            val pos = m.qtyDelta >= 0
+                            PosCard {
+                                Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(m.productName, fontWeight = FontWeight.Bold)
+                                        Text("${m.type} • ${m.reason}", style = MaterialTheme.typography.bodySmall, color = InkMuted)
+                                        Text("${m.actorName} • ${Money.formatDateTime(m.createdAt, shop.timeZone)}", style = MaterialTheme.typography.labelSmall, color = InkSubtle)
+                                    }
+                                    StatusBadge("${if (pos) "+" else ""}${Money.formatQty(m.qtyDelta)}", if (pos) EmeraldPay else RoseDanger, if (pos) EmeraldBg else RoseBg)
                                 }
-                                StatusBadge("${if (pos) "+" else ""}${Money.formatQty(m.qtyDelta)}", if (pos) EmeraldPay else RoseDanger, if (pos) EmeraldBg else RoseBg)
                             }
                         }
                     }
                 }
             } else if (visible.isEmpty()) {
-                EmptyBox(Icons.Default.Inventory2, "No products yet", "Tap + Add Item or import a CSV spreadsheet.")
+                EmptyBox(Icons.Default.Inventory2, "No products yet", "Tap + Add Items to scan & add products rapidly, or import CSV.")
             } else {
                 LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 92.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(visible, key = { it.id }) { p ->
-                        PosCard(onClick = { editing = p; showEditor = true }) {
+                        PosCard(onClick = { editingProduct = p }) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                     ProductAvatar(p, sizeDp = 42)
                                     Column(Modifier.weight(1f)) {
-                                        Text(p.name, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(p.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(
                                             listOf(p.category, p.barcode, if (p.expiryDateMillis != null) "Exp ${Money.formatDate(p.expiryDateMillis)}" else "").filter { it.isNotBlank() }.joinToString(" • "),
                                             style = MaterialTheme.typography.labelSmall, color = InkSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis
                                         )
+                                        val breakdown = UnitUtils.breakdownSummary(p.unit, p.sellingPriceCents, cur)
+                                        if (breakdown.isNotBlank()) {
+                                            Text(breakdown, style = MaterialTheme.typography.labelSmall, color = BrandBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
-                                        Text(Money.format(p.sellingPriceCents, cur), color = BrandBlue, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold, fontFeatureSettings = "tnum"))
+                                        Text(
+                                            "${Money.format(p.sellingPriceCents, cur)}/${p.unit}",
+                                            color = BrandBlue,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold, fontFeatureSettings = "tnum")
+                                        )
                                         StatusBadge(
                                             "${Money.formatQty(p.stockQty)} ${p.unit}",
                                             if (p.stockQty <= 0) RoseDanger else if (p.stockQty <= p.minStock) AmberWarn else EmeraldPay,
@@ -215,33 +323,24 @@ fun InventoryScreen(
         }
 
         ExtendedFloatingActionButton(
-            onClick = { editing = null; showEditor = true },
+            onClick = { rapidInitialBarcode = null; showRapidAdd = true },
             icon = { Icon(Icons.Default.Add, null) },
-            text = { Text("Add Item", fontWeight = FontWeight.Bold) },
+            text = { Text("Add Items", fontWeight = FontWeight.Bold) },
             containerColor = BrandBlue,
-            contentColor = androidx.compose.ui.graphics.Color.White,
+            contentColor = Color.White,
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
-        )
-    }
-
-    if (showEditor) {
-        ProductEditorDialog(
-            cur = cur,
-            existing = editing,
-            shopId = shop.id,
-            onScanBarcode = onOpenScannerForBarcode,
-            onNotify = onNotify,
-            onDismiss = { showEditor = false },
-            onSave = { onSaveProduct(it); showEditor = false }
         )
     }
 
     adjustTarget?.let { p ->
         var isRemove by remember(p.id) { mutableStateOf(false) }
         var qtyStr by remember(p.id) { mutableStateOf("") }
+        var enteredUnit by remember(p.id) { mutableStateOf(p.unit) }
         var reason by remember(p.id) { mutableStateOf("Stock count") }
+        val unitChoices = remember(p.unit) { UnitUtils.compatibleUnits(p.unit).map { PosDropdownOption(it, it) } }
         AlertDialog(
             onDismissRequest = { adjustTarget = null },
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Adjust ${p.name}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -250,14 +349,32 @@ fun InventoryScreen(
                         PosChip("+ Add Stock", !isRemove, { isRemove = false })
                         PosChip("- Remove Stock", isRemove, { isRemove = true })
                     }
-                    OutlinedTextField(
-                        value = qtyStr,
-                        onValueChange = { qtyStr = it },
-                        label = { Text(if (isRemove) "Remove Qty (${p.unit})" else "Add Qty (${p.unit})") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true
-                    )
-                    OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text("Reason") }, singleLine = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = qtyStr,
+                            onValueChange = { qtyStr = it },
+                            label = { Text(if (isRemove) "Remove Qty" else "Add Qty") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1.3f)
+                        )
+                        if (unitChoices.size > 1) {
+                            PosDropdownField(
+                                label = "Unit",
+                                selectedLabel = enteredUnit,
+                                options = unitChoices,
+                                onSelect = { enteredUnit = it.value },
+                                modifier = Modifier.weight(0.9f)
+                            )
+                        }
+                    }
+                    val raw = qtyStr.toDoubleOrNull() ?: 0.0
+                    if (raw > 0.0 && enteredUnit != p.unit) {
+                        val conv = UnitUtils.convertQty(raw, enteredUnit, p.unit)
+                        Text("= ${Money.formatQty(conv)} ${p.unit}", style = MaterialTheme.typography.labelMedium, color = BrandBlue, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text("Reason") }, singleLine = true, shape = RoundedCornerShape(12.dp))
                 }
             },
             confirmButton = {
@@ -265,7 +382,8 @@ fun InventoryScreen(
                     enabled = (qtyStr.toDoubleOrNull() ?: 0.0) > 0.0,
                     onClick = {
                         val raw = qtyStr.toDoubleOrNull() ?: 0.0
-                        val delta = if (isRemove) -kotlin.math.abs(raw) else kotlin.math.abs(raw)
+                        val converted = UnitUtils.convertQty(kotlin.math.abs(raw), enteredUnit, p.unit)
+                        val delta = if (isRemove) -converted else converted
                         if (delta != 0.0) onAdjustStock(p, delta, reason)
                         adjustTarget = null
                     }
@@ -282,6 +400,7 @@ fun InventoryScreen(
         }
         AlertDialog(
             onDismissRequest = { labelTarget = null },
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Barcode Label") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -323,6 +442,7 @@ fun InventoryScreen(
     deleteTarget?.let { p ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Delete ${p.name}?") },
             text = { Text("Past sales history remains safe.") },
             confirmButton = {
@@ -333,215 +453,700 @@ fun InventoryScreen(
     }
 }
 
+/**
+ * Full-screen Rapid Batch Product Entry screen:
+ * - Never closes accidentally on tap/save/scan — stays open while adding 10, 50, or 500 items downward!
+ * - Tap '+' to save current row & immediately add a fresh row right underneath (auto-scrolls down).
+ * - Tap 'Scan +' to scan a barcode and immediately start the next item row.
+ * - Includes Unit Dropdown (▼) with live auto-calculated sub-unit rates (kg/g, L/ml, m/cm/ft, doz/pcs),
+ *   Category Dropdown (▼), and Supplier Dropdown (▼).
+ */
 @Composable
-private fun ProductEditorDialog(
+private fun RapidProductEntryScreen(
     cur: String,
-    existing: ProductEntity?,
     shopId: String,
+    existingProducts: List<ProductEntity>,
+    initialBarcode: String?,
+    categoryOptions: List<PosDropdownOption>,
+    supplierOptions: List<PosDropdownOption>,
+    onScanBarcode: ((String) -> Unit) -> Unit,
+    onSaveBatch: (List<ProductEntity>) -> Unit,
+    onNotify: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    val df = remember { SimpleDateFormat("dd/MM/yyyy", Locale.US) }
+    val unitOptions = remember { UnitUtils.ALL_UNITS.map { PosDropdownOption(it, it) } }
+
+    var rows by remember {
+        mutableStateOf(listOf(ProductDraftRow(barcode = initialBarcode.orEmpty())))
+    }
+    var totalSavedSession by remember { mutableIntStateOf(0) }
+    var askExitConfirm by remember { mutableStateOf(false) }
+    var photoTargetRowId by remember { mutableStateOf<String?>(null) }
+
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val rowId = photoTargetRowId
+        if (uri != null && rowId != null) {
+            MediaStoreHelper.saveProductImage(context, uri, rowId)
+                .onSuccess { path ->
+                    rows = rows.map { if (it.id == rowId) it.copy(imagePath = path, isSaved = false) else it }
+                    onNotify("Photo attached")
+                }
+                .onFailure { onNotify(it.localizedMessage ?: "Could not load photo") }
+        }
+        photoTargetRowId = null
+    }
+
+    fun rowToEntity(r: ProductDraftRow): ProductEntity {
+        val expMs = if (r.expStr.isBlank() || r.expStr == "-") null else runCatching { df.parse(r.expStr.trim())?.time }.getOrNull()
+        return ProductEntity(
+            id = r.id,
+            shopId = shopId,
+            name = r.name.trim(),
+            barcode = r.barcode.trim(),
+            sku = r.sku.trim(),
+            extraBarcodes = r.extraBarcodes.trim(),
+            category = r.category.trim().ifBlank { "General" },
+            brand = r.brand.trim(),
+            unit = r.unit.trim().ifBlank { "pcs" },
+            purchasePriceCents = Money.parseToCents(r.costStr),
+            sellingPriceCents = Money.parseToCents(r.sellStr),
+            wholesalePriceCents = Money.parseToCents(r.wsStr),
+            wholesaleMinQty = r.wsMinStr.toDoubleOrNull() ?: 0.0,
+            stockQty = r.stockStr.toDoubleOrNull() ?: 0.0,
+            minStock = r.minStr.toDoubleOrNull() ?: 5.0,
+            expiryDateMillis = expMs,
+            supplierName = r.supplier.trim(),
+            imagePath = r.imagePath
+        )
+    }
+
+    fun saveUnsavedRows(appendNewBlankAfter: Boolean = false): Int {
+        val toSave = rows.filter { !it.isSaved && it.name.isNotBlank() }
+        if (toSave.isNotEmpty()) {
+            onSaveBatch(toSave.map { rowToEntity(it) })
+            totalSavedSession += toSave.size
+            rows = rows.map { if (!it.isSaved && it.name.isNotBlank()) it.copy(isSaved = true) else it }
+        }
+        if (appendNewBlankAfter) {
+            val lastUnit = rows.lastOrNull()?.unit ?: "pcs"
+            val lastCat = rows.lastOrNull()?.category ?: "General"
+            val lastSup = rows.lastOrNull()?.supplier.orEmpty()
+            rows = rows + ProductDraftRow(unit = lastUnit, category = lastCat, supplier = lastSup)
+            scope.launch {
+                listState.animateScrollToItem(rows.lastIndex)
+            }
+        }
+        return toSave.size
+    }
+
+    fun handleScanNext() {
+        onScanBarcode { code ->
+            val clean = code.trim()
+            if (clean.isEmpty()) return@onScanBarcode
+            val dup = existingProducts.firstOrNull { it.barcode.equals(clean, true) }
+            if (dup != null) {
+                onNotify("Already in inventory: ${dup.name}")
+            }
+            val last = rows.lastOrNull()
+            if (last != null && !last.isSaved && last.barcode.isBlank() && last.name.isBlank()) {
+                rows = rows.dropLast(1) + last.copy(barcode = clean)
+            } else {
+                // Auto-save any completed unsaved row, then append a new row prefilled with the scanned barcode
+                saveUnsavedRows(appendNewBlankAfter = false)
+                val lastUnit = rows.lastOrNull()?.unit ?: "pcs"
+                val lastCat = rows.lastOrNull()?.category ?: "General"
+                val lastSup = rows.lastOrNull()?.supplier.orEmpty()
+                rows = rows + ProductDraftRow(barcode = clean, unit = lastUnit, category = lastCat, supplier = lastSup)
+                scope.launch { listState.animateScrollToItem(rows.lastIndex) }
+            }
+        }
+    }
+
+    val unsavedValidCount = rows.count { !it.isSaved && it.name.isNotBlank() }
+
+    fun requestClose() {
+        if (unsavedValidCount > 0) askExitConfirm = true
+        else onClose()
+    }
+
+    BackHandler { requestClose() }
+
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Column(Modifier.fillMaxSize()) {
+            TopBarHeader(
+                title = "Add Products",
+                onBack = { requestClose() },
+                actions = {
+                    if (totalSavedSession > 0) {
+                        StatusBadge("$totalSavedSession saved", EmeraldPay, EmeraldBg)
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    FilledTonalIconButton(
+                        onClick = { handleScanNext() },
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = BrandBlueTint, contentColor = BrandBlue),
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(Icons.Default.QrCodeScanner, "Scan Next Item", modifier = Modifier.size(20.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Button(
+                        onClick = {
+                            val saved = saveUnsavedRows(appendNewBlankAfter = false)
+                            if (saved == 0) onNotify("Enter Item Name first")
+                        },
+                        enabled = unsavedValidCount > 0,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.height(38.dp)
+                    ) {
+                        Text(if (unsavedValidCount > 1) "Save ($unsavedValidCount)" else "Save", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                    Spacer(Modifier.width(6.dp))
+                }
+            )
+
+            // Helpful sticky tip bar
+            Surface(color = BrandBlueSoft, modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Scan & add items downward — tap + to add next item without leaving!",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = BrandBlueDark,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 108.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                itemsIndexed(rows, key = { _, r -> r.id }) { idx, row ->
+                    val sellCents = Money.parseToCents(row.sellStr)
+                    val breakdown = UnitUtils.breakdownSummary(row.unit, sellCents, cur)
+
+                    PosCard(
+                        borderColor = if (row.isSaved) EmeraldPay else if (idx == rows.lastIndex) BrandBlue else null
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // Compact Row Header (#1, Saved badge, Scan, Delete)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Surface(
+                                        color = if (row.isSaved) EmeraldBg else BrandBlueTint,
+                                        shape = CircleShape
+                                    ) {
+                                        Text(
+                                            "#${idx + 1}",
+                                            color = if (row.isSaved) EmeraldPay else BrandBlueDark,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 12.sp,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    if (row.isSaved) {
+                                        StatusBadge("Saved ✓", EmeraldPay, EmeraldBg)
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (!row.isSaved && row.name.isNotBlank()) {
+                                        TextButton(
+                                            onClick = {
+                                                onSaveBatch(listOf(rowToEntity(row)))
+                                                totalSavedSession++
+                                                rows = rows.map { if (it.id == row.id) it.copy(isSaved = true) else it }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 8.dp)
+                                        ) {
+                                            Icon(Icons.Default.Check, null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(3.dp))
+                                            Text("Save", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    if (rows.size > 1) {
+                                        IconButton(
+                                            onClick = { rows = rows.filterNot { it.id == row.id } },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(Icons.Default.Close, "Remove row", tint = InkSubtle, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 1. Item Name
+                            OutlinedTextField(
+                                value = row.name,
+                                onValueChange = { v -> rows = rows.map { if (it.id == row.id) it.copy(name = v, isSaved = false) else it } },
+                                label = { Text("Item Name*") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            // 2. Selling Price + Unit Dropdown (▼)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedTextField(
+                                    value = row.sellStr,
+                                    onValueChange = { v -> rows = rows.map { if (it.id == row.id) it.copy(sellStr = v, isSaved = false) else it } },
+                                    label = { Text("Price / 1 ${row.unit} ($cur)*", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    placeholder = { Text("0") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1.35f)
+                                )
+                                PosDropdownField(
+                                    label = "Unit",
+                                    selectedLabel = row.unit,
+                                    options = unitOptions,
+                                    allowCustom = true,
+                                    customHint = "custom unit",
+                                    onSelect = { opt -> rows = rows.map { if (it.id == row.id) it.copy(unit = opt.value, isSaved = false) else it } },
+                                    modifier = Modifier.weight(0.85f)
+                                )
+                            }
+
+                            // Live Auto-Calculated Sub-Unit Rates (kg→g, m→cm/ft, L→ml, doz→pcs)
+                            if (breakdown.isNotBlank()) {
+                                Surface(color = EmeraldBg.copy(alpha = 0.7f), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        breakdown,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = EmeraldPay,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+
+                            // 3. Stock + Barcode (Scan / Auto-Gen)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedTextField(
+                                    value = row.stockStr,
+                                    onValueChange = { v -> rows = rows.map { if (it.id == row.id) it.copy(stockStr = v, isSaved = false) else it } },
+                                    label = { Text("Stock (${row.unit})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    placeholder = { Text("0") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(0.85f)
+                                )
+                                OutlinedTextField(
+                                    value = row.barcode,
+                                    onValueChange = { v -> rows = rows.map { if (it.id == row.id) it.copy(barcode = v, isSaved = false) else it } },
+                                    label = { Text("Barcode", maxLines = 1) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    trailingIcon = {
+                                        Row {
+                                            IconButton(
+                                                onClick = {
+                                                    val gen = BarcodeUtils.generateEan13()
+                                                    rows = rows.map { if (it.id == row.id) it.copy(barcode = gen, isSaved = false) else it }
+                                                },
+                                                modifier = Modifier.size(34.dp)
+                                            ) { Icon(Icons.Default.AutoFixHigh, "Generate", tint = BrandBlue, modifier = Modifier.size(18.dp)) }
+                                            IconButton(
+                                                onClick = {
+                                                    onScanBarcode { scanned ->
+                                                        rows = rows.map { if (it.id == row.id) it.copy(barcode = scanned.trim(), isSaved = false) else it }
+                                                    }
+                                                },
+                                                modifier = Modifier.size(34.dp)
+                                            ) { Icon(Icons.Default.QrCodeScanner, "Scan", tint = BrandBlue, modifier = Modifier.size(19.dp)) }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1.45f)
+                                )
+                            }
+
+                            // Collapsible More Options (Category ▼, Supplier ▼, Photo, Cost, Wholesale, Expiry...)
+                            Surface(
+                                onClick = { rows = rows.map { if (it.id == row.id) it.copy(showAdvanced = !it.showAdvanced) else it } },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        if (row.showAdvanced) "Hide More Options" else "More Options (Category, Supplier, Cost, Photo, Expiry...)",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = BrandBlue,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(
+                                        if (row.showAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        null, tint = BrandBlue, modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+
+                            if (row.showAdvanced) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    val bmp = remember(row.imagePath) { if (row.imagePath.isNotBlank()) MediaStoreHelper.loadBitmap(row.imagePath) else null }
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp.asImageBitmap(),
+                                            contentDescription = "Photo",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))
+                                        )
+                                    } else {
+                                        Box(Modifier.size(46.dp).background(BrandBlueSoft, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Default.Image, null, tint = BrandBlue)
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            photoTargetRowId = row.id
+                                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Default.AddPhotoAlternate, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (row.imagePath.isBlank()) "Add Photo" else "Change Photo")
+                                    }
+                                    if (row.imagePath.isNotBlank()) {
+                                        IconButton(onClick = { rows = rows.map { if (it.id == row.id) it.copy(imagePath = "", isSaved = false) else it } }) {
+                                            Icon(Icons.Default.DeleteOutline, "Remove", tint = RoseDanger)
+                                        }
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    PosDropdownField(
+                                        label = "Category",
+                                        selectedLabel = row.category,
+                                        options = categoryOptions,
+                                        allowCustom = true,
+                                        customHint = "new category",
+                                        onSelect = { opt -> rows = rows.map { if (it.id == row.id) it.copy(category = opt.value, isSaved = false) else it } },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    PosDropdownField(
+                                        label = "Supplier",
+                                        selectedLabel = row.supplier.ifBlank { "None" },
+                                        options = supplierOptions,
+                                        allowCustom = true,
+                                        customHint = "supplier name",
+                                        onSelect = { opt -> rows = rows.map { if (it.id == row.id) it.copy(supplier = opt.value, isSaved = false) else it } },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(
+                                        value = row.costStr,
+                                        onValueChange = { v -> rows = rows.map { if (it.id == row.id) it.copy(costStr = v, isSaved = false) else it } },
+                                        label = { Text("Cost ($cur)", maxLines = 1) },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)
+                                    )
+                                    OutlinedTextField(
+                                        value = row.minStr,
+                                        onValueChange = { v -> rows = rows.map { if (it.id == row.id) it.copy(minStr = v, isSaved = false) else it } },
+                                        label = { Text("Low Alert", maxLines = 1) },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(
+                                        value = row.wsStr,
+                                        onValueChange = { v -> rows = rows.map { if (it.id == row.id) it.copy(wsStr = v, isSaved = false) else it } },
+                                        label = { Text("Wholesale", maxLines = 1) },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)
+                                    )
+                                    OutlinedTextField(
+                                        value = row.wsMinStr,
+                                        onValueChange = { v -> rows = rows.map { if (it.id == row.id) it.copy(wsMinStr = v, isSaved = false) else it } },
+                                        label = { Text("Min WS Qty", maxLines = 1) },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(
+                                        value = row.sku,
+                                        onValueChange = { v -> rows = rows.map { if (it.id == row.id) it.copy(sku = v, isSaved = false) else it } },
+                                        label = { Text("SKU") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)
+                                    )
+                                    OutlinedTextField(
+                                        value = row.brand,
+                                        onValueChange = { v -> rows = rows.map { if (it.id == row.id) it.copy(brand = v, isSaved = false) else it } },
+                                        label = { Text("Brand") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                OutlinedTextField(
+                                    value = row.extraBarcodes,
+                                    onValueChange = { v -> rows = rows.map { if (it.id == row.id) it.copy(extraBarcodes = v, isSaved = false) else it } },
+                                    label = { Text("Extra Barcodes") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = row.expStr,
+                                    onValueChange = { v -> rows = rows.map { if (it.id == row.id) it.copy(expStr = v, isSaved = false) else it } },
+                                    label = { Text("Expiry Date (DD/MM/YYYY)") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Inline "+ Add Next Item" card at bottom of list
+                item(key = "add_next_inline") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = { saveUnsavedRows(appendNewBlankAfter = true) },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1.3f).height(52.dp)
+                        ) {
+                            Icon(Icons.Default.Add, null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Add Next Item", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { handleScanNext() },
+                            border = BorderStroke(1.2.dp, BrandBlue),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f).height(52.dp)
+                        ) {
+                            Icon(Icons.Default.QrCodeScanner, null, modifier = Modifier.size(19.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Scan Next", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Always-reachable floating '+' button to add the next row downward
+        FloatingActionButton(
+            onClick = { saveUnsavedRows(appendNewBlankAfter = true) },
+            containerColor = EmeraldPay,
+            contentColor = Color.White,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+        ) {
+            Icon(Icons.Default.Add, "Add Next Item", modifier = Modifier.size(28.dp))
+        }
+    }
+
+    if (askExitConfirm) {
+        AlertDialog(
+            onDismissRequest = { askExitConfirm = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Unsaved Items ($unsavedValidCount)") },
+            text = { Text("Save your $unsavedValidCount unsaved item(s) before leaving?") },
+            confirmButton = {
+                Button(onClick = {
+                    saveUnsavedRows(appendNewBlankAfter = false)
+                    askExitConfirm = false
+                    onClose()
+                }) { Text("Save & Exit") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = { askExitConfirm = false }) { Text("Stay") }
+                    TextButton(onClick = { askExitConfirm = false; onClose() }) { Text("Discard", color = RoseDanger) }
+                }
+            }
+        )
+    }
+}
+
+/** Full-screen editor for modifying an existing product cleanly with dropdowns & unit auto-calculator. */
+@Composable
+private fun FullScreenEditProductScreen(
+    cur: String,
+    existing: ProductEntity,
+    shopId: String,
+    categoryOptions: List<PosDropdownOption>,
+    supplierOptions: List<PosDropdownOption>,
     onScanBarcode: ((String) -> Unit) -> Unit,
     onNotify: (String) -> Unit,
-    onDismiss: () -> Unit,
+    onBack: () -> Unit,
     onSave: (ProductEntity) -> Unit
 ) {
     val context = LocalContext.current
-    val isNew = existing == null || existing.id.isBlank()
-    val draftId = remember(existing?.id) { existing?.id?.takeIf { it.isNotBlank() } ?: "prd_${UUID.randomUUID().toString().replace("-", "").take(16)}" }
-    var name by remember { mutableStateOf(existing?.name.orEmpty()) }
-    var barcode by remember { mutableStateOf(existing?.barcode.orEmpty()) }
-    var sku by remember { mutableStateOf(existing?.sku.orEmpty()) }
-    var extraBarcodes by remember { mutableStateOf(existing?.extraBarcodes.orEmpty()) }
-    var category by remember { mutableStateOf(existing?.category ?: "General") }
-    var brand by remember { mutableStateOf(existing?.brand.orEmpty()) }
-    var unit by remember { mutableStateOf(existing?.unit ?: "pcs") }
-    var costStr by remember { mutableStateOf(existing?.purchasePriceCents?.takeIf { it > 0L }?.let { Money.formatInput(it) }.orEmpty()) }
-    var sellStr by remember { mutableStateOf(existing?.sellingPriceCents?.takeIf { it > 0L }?.let { Money.formatInput(it) }.orEmpty()) }
-    var wsStr by remember { mutableStateOf(existing?.wholesalePriceCents?.takeIf { it > 0L }?.let { Money.formatInput(it) }.orEmpty()) }
-    var wsMinStr by remember { mutableStateOf(existing?.wholesaleMinQty?.takeIf { it > 0 }?.toString().orEmpty()) }
-    var stockStr by remember { mutableStateOf(if (isNew) "" else Money.formatQty(existing.stockQty)) }
-    var minStr by remember { mutableStateOf(existing?.minStock?.let { Money.formatQty(it) } ?: "5") }
-    var expStr by remember { mutableStateOf(existing?.expiryDateMillis?.let { Money.formatDate(it) }.orEmpty()) }
-    var supplier by remember { mutableStateOf(existing?.supplierName.orEmpty()) }
-    var imagePath by remember { mutableStateOf(existing?.imagePath.orEmpty()) }
-    var showAdvanced by remember { mutableStateOf(false) }
+    val unitOptions = remember { UnitUtils.ALL_UNITS.map { PosDropdownOption(it, it) } }
+    var name by remember { mutableStateOf(existing.name) }
+    var barcode by remember { mutableStateOf(existing.barcode) }
+    var sku by remember { mutableStateOf(existing.sku) }
+    var extraBarcodes by remember { mutableStateOf(existing.extraBarcodes) }
+    var category by remember { mutableStateOf(existing.category.ifBlank { "General" }) }
+    var brand by remember { mutableStateOf(existing.brand) }
+    var unit by remember { mutableStateOf(existing.unit.ifBlank { "pcs" }) }
+    var costStr by remember { mutableStateOf(existing.purchasePriceCents.takeIf { it > 0L }?.let { Money.formatInput(it) }.orEmpty()) }
+    var sellStr by remember { mutableStateOf(existing.sellingPriceCents.takeIf { it > 0L }?.let { Money.formatInput(it) }.orEmpty()) }
+    var wsStr by remember { mutableStateOf(existing.wholesalePriceCents.takeIf { it > 0L }?.let { Money.formatInput(it) }.orEmpty()) }
+    var wsMinStr by remember { mutableStateOf(existing.wholesaleMinQty.takeIf { it > 0 }?.toString().orEmpty()) }
+    var stockStr by remember { mutableStateOf(Money.formatQty(existing.stockQty)) }
+    var minStr by remember { mutableStateOf(Money.formatQty(existing.minStock)) }
+    var expStr by remember { mutableStateOf(existing.expiryDateMillis?.let { Money.formatDate(it) }.orEmpty()) }
+    var supplier by remember { mutableStateOf(existing.supplierName) }
+    var imagePath by remember { mutableStateOf(existing.imagePath) }
+    var showAdvanced by remember { mutableStateOf(true) }
     val df = remember { SimpleDateFormat("dd/MM/yyyy", Locale.US) }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
-            MediaStoreHelper.saveProductImage(context, uri, draftId)
-                .onSuccess { path ->
-                    imagePath = path
-                    onNotify("Product photo attached")
-                }
+            MediaStoreHelper.saveProductImage(context, uri, existing.id)
+                .onSuccess { path -> imagePath = path; onNotify("Product photo updated") }
                 .onFailure { onNotify(it.localizedMessage ?: "Could not load photo") }
         }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text(if (isNew) "Add Product" else "Edit Product", fontWeight = FontWeight.ExtraBold) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                // Essential 3 fields only — fast & clean!
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Item Name*") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedTextField(
-                        value = sellStr,
-                        onValueChange = { sellStr = it },
-                        label = { Text("Price ($cur)*", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        placeholder = { Text("0") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1.2f)
-                    )
-                    OutlinedTextField(
-                        value = stockStr,
-                        onValueChange = { stockStr = it },
-                        label = { Text("Stock", maxLines = 1) },
-                        placeholder = { Text("0") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(0.9f)
-                    )
-                }
-                OutlinedTextField(
-                    value = barcode,
-                    onValueChange = { barcode = it },
-                    label = { Text("Barcode (Optional)") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    trailingIcon = {
-                        Row {
-                            IconButton(onClick = { barcode = BarcodeUtils.generateEan13() }) { Icon(Icons.Default.AutoFixHigh, "Generate EAN-13", tint = BrandBlue) }
-                            IconButton(onClick = { onScanBarcode { barcode = it } }) { Icon(Icons.Default.QrCodeScanner, "Scan", tint = BrandBlue) }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
+    BackHandler { onBack() }
 
-                // Expandable Advanced Options toggle — keeps Add Product ultra-simple!
-                Surface(
-                    onClick = { showAdvanced = !showAdvanced },
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+    val sellCents = Money.parseToCents(sellStr)
+    val breakdown = UnitUtils.breakdownSummary(unit, sellCents, cur)
+
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        TopBarHeader(
+            title = "Edit Product",
+            onBack = onBack,
+            actions = {
+                Button(
+                    enabled = name.isNotBlank(),
+                    shape = RoundedCornerShape(10.dp),
+                    onClick = {
+                        val expMs = if (expStr.isBlank() || expStr == "-") null else runCatching { df.parse(expStr.trim())?.time }.getOrNull()
+                        onSave(
+                            existing.copy(
+                                shopId = shopId,
+                                name = name.trim(),
+                                barcode = barcode.trim(),
+                                sku = sku.trim(),
+                                extraBarcodes = extraBarcodes.trim(),
+                                category = category.trim().ifBlank { "General" },
+                                brand = brand.trim(),
+                                unit = unit.trim().ifBlank { "pcs" },
+                                purchasePriceCents = Money.parseToCents(costStr),
+                                sellingPriceCents = Money.parseToCents(sellStr),
+                                wholesalePriceCents = Money.parseToCents(wsStr),
+                                wholesaleMinQty = wsMinStr.toDoubleOrNull() ?: 0.0,
+                                stockQty = stockStr.toDoubleOrNull() ?: 0.0,
+                                minStock = minStr.toDoubleOrNull() ?: 5.0,
+                                expiryDateMillis = expMs,
+                                supplierName = supplier.trim(),
+                                imagePath = imagePath
+                            )
+                        )
+                    }
+                ) { Text("Save", fontWeight = FontWeight.Bold) }
+                Spacer(Modifier.width(8.dp))
+            }
+        )
+
+        Column(
+            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            PosCard {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Item Name*") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = sellStr, onValueChange = { sellStr = it },
+                            label = { Text("Price / 1 $unit ($cur)*", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1.3f)
+                        )
+                        PosDropdownField(
+                            label = "Unit", selectedLabel = unit, options = unitOptions,
+                            allowCustom = true, customHint = "custom unit",
+                            onSelect = { unit = it.value }, modifier = Modifier.weight(0.9f)
+                        )
+                    }
+                    if (breakdown.isNotBlank()) {
+                        Surface(color = EmeraldBg.copy(alpha = 0.7f), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Text(breakdown, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = EmeraldPay, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = stockStr, onValueChange = { stockStr = it }, label = { Text("Stock ($unit)", maxLines = 1) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(0.85f))
+                        OutlinedTextField(
+                            value = barcode, onValueChange = { barcode = it }, label = { Text("Barcode") }, singleLine = true, shape = RoundedCornerShape(12.dp),
+                            trailingIcon = {
+                                Row {
+                                    IconButton(onClick = { barcode = BarcodeUtils.generateEan13() }) { Icon(Icons.Default.AutoFixHigh, "Generate", tint = BrandBlue) }
+                                    IconButton(onClick = { onScanBarcode { barcode = it } }) { Icon(Icons.Default.QrCodeScanner, "Scan", tint = BrandBlue) }
+                                }
+                            },
+                            modifier = Modifier.weight(1.45f)
+                        )
+                    }
+                }
+            }
+
+            PosCard {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            if (showAdvanced) "Hide More Options" else "More Options (Photo, Cost, Wholesale, Category...)",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = BrandBlue,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Icon(
-                            if (showAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = null,
-                            tint = BrandBlue
-                        )
+                        Text("Additional Details", fontWeight = FontWeight.Bold)
+                        TextButton(onClick = { showAdvanced = !showAdvanced }) { Text(if (showAdvanced) "Hide" else "Show") }
                     }
-                }
-
-                if (showAdvanced) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        val bmp = remember(imagePath) { if (imagePath.isNotBlank()) MediaStoreHelper.loadBitmap(imagePath) else null }
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = "Product photo",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(50.dp).clip(RoundedCornerShape(10.dp))
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier.size(50.dp).background(BrandBlueSoft, RoundedCornerShape(10.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.Image, null, tint = BrandBlue)
+                    if (showAdvanced) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val bmp = remember(imagePath) { if (imagePath.isNotBlank()) MediaStoreHelper.loadBitmap(imagePath) else null }
+                            if (bmp != null) {
+                                Image(bitmap = bmp.asImageBitmap(), contentDescription = "Photo", contentScale = ContentScale.Crop, modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)))
+                            } else {
+                                Box(Modifier.size(54.dp).background(BrandBlueSoft, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) { Icon(Icons.Default.Image, null, tint = BrandBlue) }
+                            }
+                            OutlinedButton(onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Default.AddPhotoAlternate, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(4.dp))
+                                Text(if (imagePath.isBlank()) "Add Photo" else "Change Photo")
+                            }
+                            if (imagePath.isNotBlank()) {
+                                IconButton(onClick = { imagePath = "" }) { Icon(Icons.Default.DeleteOutline, "Remove", tint = RoseDanger) }
                             }
                         }
-                        OutlinedButton(
-                            onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.AddPhotoAlternate, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (imagePath.isBlank()) "Add Photo" else "Change Photo")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PosDropdownField("Category", category, categoryOptions, { category = it.value }, allowCustom = true, customHint = "new category", modifier = Modifier.weight(1f))
+                            PosDropdownField("Supplier", supplier.ifBlank { "None" }, supplierOptions, { supplier = it.value }, allowCustom = true, customHint = "supplier name", modifier = Modifier.weight(1f))
                         }
-                        if (imagePath.isNotBlank()) {
-                            IconButton(onClick = { imagePath = "" }) {
-                                Icon(Icons.Default.DeleteOutline, "Remove photo", tint = RoseDanger)
-                            }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(value = costStr, onValueChange = { costStr = it }, label = { Text("Cost ($cur)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = minStr, onValueChange = { minStr = it }, label = { Text("Low Alert") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(value = wsStr, onValueChange = { wsStr = it }, label = { Text("Wholesale") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = wsMinStr, onValueChange = { wsMinStr = it }, label = { Text("Min WS Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(value = sku, onValueChange = { sku = it }, label = { Text("SKU") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text("Brand") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
+                        }
+                        OutlinedTextField(value = extraBarcodes, onValueChange = { extraBarcodes = it }, label = { Text("Extra Barcodes") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = expStr, onValueChange = { expStr = it }, label = { Text("Expiry Date (DD/MM/YYYY)") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = costStr, onValueChange = { costStr = it }, label = { Text("Cost ($cur)", maxLines = 1) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = minStr, onValueChange = { minStr = it }, label = { Text("Low Alert", maxLines = 1) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = wsStr, onValueChange = { wsStr = it }, label = { Text("Wholesale", maxLines = 1) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = wsMinStr, onValueChange = { wsMinStr = it }, label = { Text("Min WS Qty", maxLines = 1) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Unit", maxLines = 1) }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category", maxLines = 1) }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1.3f))
-                    }
-                    OutlinedTextField(value = sku, onValueChange = { sku = it }, label = { Text("SKU") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = extraBarcodes, onValueChange = { extraBarcodes = it }, label = { Text("Extra Barcodes") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text("Brand") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = supplier, onValueChange = { supplier = it }, label = { Text("Supplier") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = expStr, onValueChange = { expStr = it }, label = { Text("Expiry Date (DD/MM/YYYY)") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                enabled = name.isNotBlank(),
-                shape = RoundedCornerShape(12.dp),
-                onClick = {
-                    val expMs = if (expStr.isBlank() || expStr == "-") null else runCatching { df.parse(expStr.trim())?.time }.getOrNull()
-                    val base = existing ?: ProductEntity(id = draftId, shopId = shopId, name = name.trim())
-                    onSave(
-                        base.copy(
-                            id = draftId,
-                            shopId = shopId,
-                            name = name.trim(),
-                            barcode = barcode.trim(),
-                            sku = sku.trim(),
-                            extraBarcodes = extraBarcodes.trim(),
-                            category = category.trim().ifBlank { "General" },
-                            brand = brand.trim(),
-                            unit = unit.trim().ifBlank { "pcs" },
-                            purchasePriceCents = Money.parseToCents(costStr),
-                            sellingPriceCents = Money.parseToCents(sellStr),
-                            wholesalePriceCents = Money.parseToCents(wsStr),
-                            wholesaleMinQty = wsMinStr.toDoubleOrNull() ?: 0.0,
-                            stockQty = stockStr.toDoubleOrNull() ?: 0.0,
-                            minStock = minStr.toDoubleOrNull() ?: 5.0,
-                            expiryDateMillis = expMs,
-                            supplierName = supplier.trim(),
-                            imagePath = imagePath
-                        )
-                    )
-                }
-            ) { Text("Save", fontWeight = FontWeight.Bold) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
+        }
+    }
 }

@@ -25,6 +25,8 @@ import com.lankapos.app.data.local.*
 import com.lankapos.app.ui.components.EmptyBox
 import com.lankapos.app.ui.components.PosCard
 import com.lankapos.app.ui.components.PosChip
+import com.lankapos.app.ui.components.PosDropdownField
+import com.lankapos.app.ui.components.PosDropdownOption
 import com.lankapos.app.ui.components.StatusBadge
 import com.lankapos.app.ui.components.TopBarHeader
 import com.lankapos.app.ui.theme.*
@@ -136,18 +138,19 @@ fun BranchesScreen(
         var toB by remember { mutableStateOf(branches.getOrNull(1)) }
         var prod by remember { mutableStateOf(products.firstOrNull()) }
         var qtyStr by remember { mutableStateOf("1") }
+        val branchOpts = remember(branches) { branches.map { PosDropdownOption(it.id, it.name, it.address) } }
+        val prodOpts = remember(products) { products.map { PosDropdownOption(it.id, it.name, "${Money.formatQty(it.stockQty)} ${it.unit}") } }
         AlertDialog(
-            onDismissRequest = { showTr = false }, title = { Text("Transfer Stock") },
+            onDismissRequest = { showTr = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Transfer Stock") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (branches.size < 2 || products.isEmpty()) Text("Need at least 2 branches and 1 product.", color = RoseDanger)
                 else {
-                    Text("From", style = MaterialTheme.typography.labelLarge)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { items(branches) { b -> PosChip(b.name, fromB?.id == b.id, { fromB = b }) } }
-                    Text("To", style = MaterialTheme.typography.labelLarge)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { items(branches) { b -> PosChip(b.name, toB?.id == b.id, { toB = b }) } }
-                    Text("Product", style = MaterialTheme.typography.labelLarge)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { items(products.take(20)) { p -> PosChip(p.name.take(14), prod?.id == p.id, { prod = p }) } }
-                    OutlinedTextField(value = qtyStr, onValueChange = { qtyStr = it }, label = { Text("Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    PosDropdownField("From Branch*", fromB?.name.orEmpty(), branchOpts, { opt -> fromB = branches.firstOrNull { it.id == opt.value } }, modifier = Modifier.fillMaxWidth())
+                    PosDropdownField("To Branch*", toB?.name.orEmpty(), branchOpts, { opt -> toB = branches.firstOrNull { it.id == opt.value } }, modifier = Modifier.fillMaxWidth())
+                    PosDropdownField("Product*", prod?.name.orEmpty(), prodOpts, { opt -> prod = products.firstOrNull { it.id == opt.value } }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = qtyStr, onValueChange = { qtyStr = it }, label = { Text("Qty (${prod?.unit ?: "pcs"})") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
             } },
             confirmButton = {
@@ -208,16 +211,19 @@ fun BatchesScreen(
         var batchNo by remember { mutableStateOf("") }
         var qtyStr by remember { mutableStateOf("10") }
         var expStr by remember { mutableStateOf("") }
+        val prodOpts = remember(products) { products.map { PosDropdownOption(it.id, it.name, "${Money.formatQty(it.stockQty)} ${it.unit}") } }
         AlertDialog(
-            onDismissRequest = { showAdd = false }, title = { Text("Add Batch") },
+            onDismissRequest = { showAdd = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Add Batch") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (products.isEmpty()) {
                     Text("Add at least 1 product in Inventory first.", color = RoseDanger)
                 } else {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { items(products.take(25)) { p -> PosChip(p.name.take(14), prod?.id == p.id, { prod = p }) } }
-                    OutlinedTextField(value = batchNo, onValueChange = { batchNo = it }, label = { Text("Batch #*") }, singleLine = true)
-                    OutlinedTextField(value = qtyStr, onValueChange = { qtyStr = it }, label = { Text("Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                    OutlinedTextField(value = expStr, onValueChange = { expStr = it }, label = { Text("EXP Date (DD/MM/YYYY)") }, singleLine = true)
+                    PosDropdownField("Product*", prod?.name.orEmpty(), prodOpts, { opt -> prod = products.firstOrNull { it.id == opt.value } }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = batchNo, onValueChange = { batchNo = it }, label = { Text("Batch #*") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = qtyStr, onValueChange = { qtyStr = it }, label = { Text("Qty (${prod?.unit ?: "pcs"})") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = expStr, onValueChange = { expStr = it }, label = { Text("EXP Date (DD/MM/YYYY)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
             } },
             confirmButton = {

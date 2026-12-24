@@ -3,13 +3,19 @@ package com.lankapos.app.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,6 +36,151 @@ import com.lankapos.app.data.local.SaleEntity
 import com.lankapos.app.data.local.SaleItemEntity
 import com.lankapos.app.data.local.ShopEntity
 import com.lankapos.app.ui.theme.*
+
+data class PosDropdownOption(
+    val value: String,
+    val label: String = value,
+    val subtitle: String = ""
+)
+
+/**
+ * Clean, reliable dropdown selector with a clear ▼ arrow icon.
+ * Opens a crisp white picker dialog with optional search & custom entry so it works smoothly
+ * inside nested LazyColumns, bottom sheets, and full-screen forms without clipping.
+ */
+@Composable
+fun PosDropdownField(
+    label: String,
+    selectedLabel: String,
+    options: List<PosDropdownOption>,
+    onSelect: (PosDropdownOption) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String = "Select...",
+    allowCustom: Boolean = false,
+    customHint: String = "Type new value",
+    isError: Boolean = false
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Box(modifier = modifier) {
+        OutlinedTextField(
+            value = selectedLabel,
+            onValueChange = {},
+            readOnly = true,
+            label = if (label.isNotBlank()) ({ Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }) else null,
+            placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            trailingIcon = {
+                Icon(Icons.Default.ArrowDropDown, contentDescription = "Select $label", tint = BrandBlue)
+            },
+            isError = isError,
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+        // Full-field click overlay so tapping anywhere on the field opens the picker cleanly
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { expanded = true }
+        )
+    }
+
+    if (expanded) {
+        var query by remember { mutableStateOf("") }
+        val filtered = remember(options, query) {
+            val q = query.trim()
+            if (q.isEmpty()) options
+            else options.filter { it.label.contains(q, true) || it.subtitle.contains(q, true) || it.value.contains(q, true) }
+        }
+        AlertDialog(
+            onDismissRequest = { expanded = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text(label.ifBlank { placeholder }, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (options.size > 5 || allowCustom) {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            placeholder = { Text(if (allowCustom) "Search or $customHint" else "Search...") },
+                            leadingIcon = { Icon(Icons.Default.Search, null, tint = BrandBlue, modifier = Modifier.size(18.dp)) },
+                            trailingIcon = if (query.isNotEmpty()) {
+                                { IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, "Clear", modifier = Modifier.size(16.dp)) } }
+                            } else null,
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (allowCustom && query.trim().isNotBlank() && options.none { it.label.equals(query.trim(), true) }) {
+                        Surface(
+                            onClick = {
+                                val custom = query.trim()
+                                onSelect(PosDropdownOption(custom, custom))
+                                expanded = false
+                            },
+                            color = BrandBlueSoft,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "+ Use \"${query.trim()}\"",
+                                color = BrandBlueDark,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+                    if (filtered.isEmpty()) {
+                        Text("No matching options", color = InkSubtle, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
+                    } else {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            items(filtered, key = { "${it.value}_${it.label}" }) { opt ->
+                                val isSelected = opt.label == selectedLabel || opt.value == selectedLabel
+                                Surface(
+                                    onClick = {
+                                        onSelect(opt)
+                                        expanded = false
+                                    },
+                                    color = if (isSelected) BrandBlueSoft else Color.Transparent,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                opt.label,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (isSelected) BrandBlueDark else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (opt.subtitle.isNotBlank()) {
+                                                Text(opt.subtitle, style = MaterialTheme.typography.labelSmall, color = InkSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                        if (isSelected) {
+                                            Icon(Icons.Default.Check, null, tint = BrandBlue, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { expanded = false }) { Text("Close") } }
+        )
+    }
+}
 
 @Composable
 fun PosCard(

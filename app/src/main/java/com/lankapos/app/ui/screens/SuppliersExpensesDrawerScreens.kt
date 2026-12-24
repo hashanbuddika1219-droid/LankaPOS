@@ -24,6 +24,8 @@ import com.lankapos.app.data.local.*
 import com.lankapos.app.ui.components.EmptyBox
 import com.lankapos.app.ui.components.PosCard
 import com.lankapos.app.ui.components.PosChip
+import com.lankapos.app.ui.components.PosDropdownField
+import com.lankapos.app.ui.components.PosDropdownOption
 import com.lankapos.app.ui.components.StatusBadge
 import com.lankapos.app.ui.components.TopBarHeader
 import com.lankapos.app.ui.theme.*
@@ -185,20 +187,36 @@ fun SuppliersAndPurchasesScreen(
         var qtyStr by remember { mutableStateOf("10") }
         var costStr by remember { mutableStateOf(prod?.let { Money.formatInput(it.purchasePriceCents) }.orEmpty()) }
         var receiveNow by remember { mutableStateOf(true) }
+        val supOpts = remember(suppliers) { suppliers.map { PosDropdownOption(it.id, it.name, it.phone) } }
+        val prodOpts = remember(products, cur) { products.map { PosDropdownOption(it.id, it.name, "${Money.formatQty(it.stockQty)} ${it.unit} • Cost ${Money.format(it.purchasePriceCents, cur)}") } }
         AlertDialog(
-            onDismissRequest = { showAddPo = false }, title = { Text("New Purchase / PO") },
+            onDismissRequest = { showAddPo = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("New Purchase / PO") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (suppliers.isEmpty() || products.isEmpty()) Text("Add at least 1 supplier and 1 product first.", color = RoseDanger)
                     else {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(suppliers) { s -> PosChip(s.name, sup?.id == s.id, { sup = s }) }
-                        }
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(products.take(30)) { p -> PosChip(p.name.take(16), prod?.id == p.id, { prod = p; costStr = Money.formatInput(p.purchasePriceCents) }) }
-                        }
-                        OutlinedTextField(value = qtyStr, onValueChange = { qtyStr = it }, label = { Text("Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                        OutlinedTextField(value = costStr, onValueChange = { costStr = it }, label = { Text("Unit Cost ($cur)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                        PosDropdownField(
+                            label = "Supplier*",
+                            selectedLabel = sup?.name.orEmpty(),
+                            options = supOpts,
+                            onSelect = { opt -> sup = suppliers.firstOrNull { it.id == opt.value } },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        PosDropdownField(
+                            label = "Product*",
+                            selectedLabel = prod?.name.orEmpty(),
+                            options = prodOpts,
+                            onSelect = { opt ->
+                                val picked = products.firstOrNull { it.id == opt.value }
+                                prod = picked
+                                if (picked != null) costStr = Money.formatInput(picked.purchasePriceCents)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(value = qtyStr, onValueChange = { qtyStr = it }, label = { Text("Qty (${prod?.unit ?: "pcs"})") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = costStr, onValueChange = { costStr = it }, label = { Text("Unit Cost / 1 ${prod?.unit ?: "pcs"} ($cur)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                         Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(checked = receiveNow, onCheckedChange = { receiveNow = it }); Text("Receive stock immediately") }
                     }
                 }
@@ -335,21 +353,26 @@ fun ExpensesAndDrawerScreen(
     }
 
     if (showExpDialog) {
+        val expCats = remember { listOf("SUPPLIES", "RENT", "UTILITIES", "SALARY", "TRANSPORT", "MAINTENANCE", "OTHER").map { PosDropdownOption(it, it) } }
         var cat by remember { mutableStateOf("SUPPLIES") }
         var desc by remember { mutableStateOf("") }
         var amt by remember { mutableStateOf("") }
         var deduct by remember { mutableStateOf(true) }
         AlertDialog(
-            onDismissRequest = { showExpDialog = false }, title = { Text("Record Expense") },
+            onDismissRequest = { showExpDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Record Expense") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("SUPPLIES", "RENT", "UTILITIES", "SALARY", "TRANSPORT", "OTHER").forEach { c ->
-                            item { PosChip(c, cat == c, { cat = c }) }
-                        }
-                    }
-                    OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Description") }, singleLine = true)
-                    OutlinedTextField(value = amt, onValueChange = { amt = it }, label = { Text("Amount ($cur)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    PosDropdownField(
+                        label = "Category",
+                        selectedLabel = cat,
+                        options = expCats,
+                        onSelect = { cat = it.value },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Description") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = amt, onValueChange = { amt = it }, label = { Text("Amount ($cur)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(checked = deduct, onCheckedChange = { deduct = it }); Text("Deduct from open cash drawer") }
                 }
             },

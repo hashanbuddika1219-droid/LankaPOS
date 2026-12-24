@@ -92,4 +92,37 @@ class LankaPosCoreTest {
         assertTrue(gen.startsWith("200"))
         assertEquals(BarcodeUtils.calculateEan13CheckDigit(gen.take(12)), gen.last().digitToInt())
     }
+
+    @Test
+    fun unitUtils_weightVolumeLengthDozenConversionsAndPricing() {
+        // Weight: kg <-> g (Rs. 400/kg -> 250g = Rs. 100, 100g = Rs. 40)
+        assertEquals(0.25, com.lankapos.app.core.UnitUtils.convertQty(250.0, "g", "kg"), 0.0001)
+        assertEquals(1500.0, com.lankapos.app.core.UnitUtils.convertQty(1.5, "kg", "g"), 0.0001)
+        assertEquals(10000L, com.lankapos.app.core.UnitUtils.priceForQtyCents(250.0, "g", "kg", 40000L))
+        assertEquals(4000L, com.lankapos.app.core.UnitUtils.priceForQtyCents(100.0, "g", "kg", 40000L))
+
+        // Budget-to-qty: Rs. 100 worth of Rs. 400/kg = 0.25 kg
+        assertEquals(0.25, com.lankapos.app.core.UnitUtils.qtyFromBudgetCents(10000L, 40000L), 0.0001)
+
+        // Length: m <-> cm <-> ft (Rs. 300/m -> 50cm = Rs. 150, 1ft = 0.3048m -> Rs. 91.44)
+        assertEquals(0.5, com.lankapos.app.core.UnitUtils.convertQty(50.0, "cm", "m"), 0.0001)
+        assertEquals(15000L, com.lankapos.app.core.UnitUtils.priceForQtyCents(50.0, "cm", "m", 30000L))
+        assertEquals(9144L, com.lankapos.app.core.UnitUtils.priceForQtyCents(1.0, "ft", "m", 30000L))
+
+        // Volume: L <-> ml (Rs. 500/L -> 250ml = Rs. 125)
+        assertEquals(12500L, com.lankapos.app.core.UnitUtils.priceForQtyCents(250.0, "ml", "L", 50000L))
+
+        // Dozen: doz <-> pcs (Rs. 1200/doz -> 6 pcs = Rs. 600, 1 pc = Rs. 100)
+        assertEquals(60000L, com.lankapos.app.core.UnitUtils.priceForQtyCents(6.0, "pcs", "doz", 120000L))
+        assertEquals(10000L, com.lankapos.app.core.UnitUtils.priceForQtyCents(1.0, "pcs", "doz", 120000L))
+
+        // Live sub-unit breakdown summary
+        val kgSummary = com.lankapos.app.core.UnitUtils.breakdownSummary("kg", 40000L, "LKR")
+        assertTrue(kgSummary.contains("100g = LKR 40"))
+        assertTrue(kgSummary.contains("250g = LKR 100"))
+        assertTrue(kgSummary.contains("500g = LKR 200"))
+
+        val mSummary = com.lankapos.app.core.UnitUtils.breakdownSummary("m", 30000L, "LKR")
+        assertTrue(mSummary.contains("50cm = LKR 150"))
+    }
 }

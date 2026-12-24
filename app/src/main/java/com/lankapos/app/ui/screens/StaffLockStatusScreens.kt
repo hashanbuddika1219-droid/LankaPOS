@@ -36,6 +36,8 @@ import com.lankapos.app.hardware.ThermalPrinter
 import com.lankapos.app.ui.components.EmptyBox
 import com.lankapos.app.ui.components.PosCard
 import com.lankapos.app.ui.components.PosChip
+import com.lankapos.app.ui.components.PosDropdownField
+import com.lankapos.app.ui.components.PosDropdownOption
 import com.lankapos.app.ui.components.StatusBadge
 import com.lankapos.app.ui.components.TopBarHeader
 import com.lankapos.app.ui.theme.*
@@ -113,15 +115,14 @@ fun StaffAndRolesScreen(
         var canReports by remember(ex?.id) { mutableStateOf(ex?.canViewReports ?: false) }
         var canSettings by remember(ex?.id) { mutableStateOf(ex?.canManageSettings ?: false) }
         var active by remember(ex?.id) { mutableStateOf(ex?.active ?: true) }
+        val roleOpts = remember { listOf("MANAGER", "CASHIER", "INVENTORY", "CUSTOM").map { PosDropdownOption(it, it) } }
         AlertDialog(
-            onDismissRequest = { showEditor = false }, title = { Text(if (ex == null) "Add Staff Member" else "Edit Staff Member") },
+            onDismissRequest = { showEditor = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text(if (ex == null) "Add Staff Member" else "Edit Staff Member") },
             text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name*") }, singleLine = true)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("MANAGER", "CASHIER", "INVENTORY", "CUSTOM").forEach { r ->
-                        item { PosChip(r, role == r, { role = r }) }
-                    }
-                }
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                PosDropdownField("Role", role, roleOpts, { role = it.value }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
                     value = pin,
                     onValueChange = { pin = it.filter { c -> c.isDigit() }.take(8) },

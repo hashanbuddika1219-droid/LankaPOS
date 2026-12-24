@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lankapos.app.core.MediaStoreHelper
 import com.lankapos.app.core.Money
+import com.lankapos.app.core.UnitUtils
 import com.lankapos.app.data.local.*
 import com.lankapos.app.export.ReceiptAndReportExporter
 import com.lankapos.app.hardware.ThermalPrinter
@@ -50,13 +51,11 @@ import com.lankapos.app.ui.viewmodel.CartState
 import kotlinx.coroutines.launch
 
 /**
- * Refined v1.2 Ultra-Fast POS screen:
- * - Single clean camera scan button (no duplicate icon inside search bar)
- * - Short unclipped search placeholder + keyboard Search/Enter barcode match
- * - Unified clean blue PosChip filters (no random green Material3 defaults)
- * - Compact 3-column-friendly product tiles (zero wasted blank whitespace!)
- *   showing wholesale prices cleanly when Wholesale mode is active
- * - Single-step QuickCheckoutSheet honoring autoPrint, with customer search & live receipt preview
+ * Refined v1.3 Ultra-Fast POS screen:
+ * - Single clean camera scan button + keyboard Search/Enter barcode match
+ * - Bold 3-column tiles filling each card cleanly with large name & price
+ * - Smart 1-tap Unit Calculator for kg/g, L/ml, m/cm/ft/in, and doz/pcs (plus "By Price" mode!)
+ * - Clean Customer Dropdown (▼) and autoPrint-aware QuickCheckoutSheet
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,8 +72,8 @@ fun PosScreen(
     onToggleGrid: () -> Unit,
     onOpenScanner: () -> Unit,
     onBarcodeEntered: (String) -> Unit,
-    onAddProduct: (ProductEntity) -> Unit,
-    onAddManualItem: (String, Long, Double) -> Unit,
+    onAddProduct: (ProductEntity, Double) -> Unit,
+    onAddManualItem: (String, Long, Double, String) -> Unit,
     onUpdateQty: (Int, Double) -> Unit,
     onUpdateLine: (Int, Double, Long, Long) -> Unit,
     onSetCustomer: (CustomerEntity?) -> Unit,
@@ -100,11 +99,21 @@ fun PosScreen(
     var showManualDialog by remember { mutableStateOf(false) }
     var showHeldDialog by remember { mutableStateOf(false) }
     var editLineIndex by remember { mutableIntStateOf(-1) }
+    var unitPickerProduct by remember { mutableStateOf<ProductEntity?>(null) }
     var completedPair by remember { mutableStateOf<Pair<SaleEntity, List<SaleItemEntity>>?>(null) }
     var showCompletedPreview by remember { mutableStateOf(false) }
 
     var hidBuffer by remember { mutableStateOf("") }
     var hidLastMs by remember { mutableLongStateOf(0L) }
+
+    fun onTileTapped(p: ProductEntity) {
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        if (UnitUtils.isMeasurableUnit(p.unit)) {
+            unitPickerProduct = p
+        } else {
+            onAddProduct(p, 1.0)
+        }
+    }
 
     LaunchedEffect(cart.lines.isEmpty()) {
         if (cart.lines.isEmpty()) showCheckout = false
@@ -167,10 +176,10 @@ fun PosScreen(
                                 if (q.isNotEmpty()) {
                                     val exact = products.firstOrNull { it.barcode.equals(q, true) || it.sku.equals(q, true) }
                                     if (exact != null) {
-                                        onAddProduct(exact)
+                                        onTileTapped(exact)
                                         search = ""
                                     } else if (filtered.size == 1) {
-                                        onAddProduct(filtered.first())
+                                        onTileTapped(filtered.first())
                                         search = ""
                                     } else if (q.length >= 4 && q.all { it.isDigit() }) {
                                         onBarcodeEntered(q)
@@ -230,8 +239,7 @@ fun PosScreen(
                     items(visible, key = { it.id }) { p ->
                         val inCart = qtyInCart[p.id] ?: 0.0
                         CompactProductTile(p, cur, inCart, cart.wholesaleMode) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onAddProduct(p)
+                            onTileTapped(p)
                         }
                     }
                     if (filtered.size > visible.size) {
@@ -253,7 +261,7 @@ fun PosScreen(
                         val displayPrice = if (cart.wholesaleMode && p.wholesalePriceCents > 0L) p.wholesalePriceCents else p.sellingPriceCents
                         PosCard(
                             borderColor = if (inCart > 0) BrandBlue else null,
-                            onClick = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onAddProduct(p) }
+                            onClick = { onTileTapped(p) }
                         ) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 ProductAvatar(p, sizeDp = 40)
@@ -271,8 +279,8 @@ fun PosScreen(
                                     Spacer(Modifier.width(8.dp))
                                 }
                                 Text(
-                                    "$cur ${Money.formatPlain(displayPrice)}",
-                                    fontSize = 16.sp,
+                                    "$cur ${Money.formatPlain(displayPrice)}/${p.unit}",
+                                    fontSize = 15.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = BrandBlue,
                                     style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum")
@@ -338,37 +346,204 @@ fun PosScreen(
         )
     }
 
+    unitPickerProduct?.let { p ->
+        val unitRateCents = if (cart.wholesaleMode && p.wholesalePriceCents > 0L) p.wholesalePriceCents else p.sellingPriceCents
+        val compatUnits = remember(p.unit) { UnitUtils.compatibleUnits(p.unit).map { PosDropdownOption(it, it) } }
+        val presets = remember(p.unit) { UnitUtils.quickPresets(p.unit) }
+        var byPriceMode by remember(p.id) { mutableStateOf(false) }
+        var enteredUnit by remember(p.id) { mutableStateOf(p.unit) }
+        var qtyTxt by remember(p.id) { mutableStateOf("1") }
+        var budgetTxt by remember(p.id) { mutableStateOf("") }
+
+        val computedBaseQty = if (byPriceMode) {
+            UnitUtils.qtyFromBudgetCents(Money.parseToCents(budgetTxt), unitRateCents)
+        } else {
+            Money.roundQty(UnitUtils.convertQty(qtyTxt.toDoubleOrNull() ?: 0.0, enteredUnit, p.unit))
+        }
+        val computedTotalCents = if (byPriceMode) {
+            Money.parseToCents(budgetTxt)
+        } else {
+            UnitUtils.priceForQtyCents(qtyTxt.toDoubleOrNull() ?: 0.0, enteredUnit, p.unit, unitRateCents)
+        }
+
+        AlertDialog(
+            onDismissRequest = { unitPickerProduct = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Column {
+                    Text(p.name, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${Money.format(unitRateCents, cur)} / 1 ${p.unit}", style = MaterialTheme.typography.labelMedium, color = BrandBlue, fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // 1-Tap Quick Presets (shows weight/length + exact auto-calculated price!)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(presets) { pr ->
+                            val prPrice = Money.multiplyQtyCents(pr.qtyInBaseUnit, unitRateCents)
+                            val shortPrice = if (prPrice % 100L == 0L) "${prPrice / 100L}" else Money.formatPlain(prPrice)
+                            PosChip(
+                                label = "${pr.label} • $shortPrice",
+                                selected = false,
+                                onClick = {
+                                    onAddProduct(p, pr.qtyInBaseUnit)
+                                    unitPickerProduct = null
+                                }
+                            )
+                        }
+                    }
+
+                    // Mode toggle: By Qty/Unit vs By Price (e.g. "Rs. 100 worth")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        PosChip("By ${p.unit} / Sub-Unit", !byPriceMode, { byPriceMode = false }, modifier = Modifier.weight(1f))
+                        PosChip("By Price ($cur)", byPriceMode, { byPriceMode = true }, modifier = Modifier.weight(1f))
+                    }
+
+                    if (!byPriceMode) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedTextField(
+                                value = qtyTxt,
+                                onValueChange = { qtyTxt = it },
+                                label = { Text("Amount") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1.2f)
+                            )
+                            PosDropdownField(
+                                label = "Unit",
+                                selectedLabel = enteredUnit,
+                                options = compatUnits,
+                                onSelect = { enteredUnit = it.value },
+                                modifier = Modifier.weight(0.95f)
+                            )
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = budgetTxt,
+                            onValueChange = { budgetTxt = it },
+                            label = { Text("Customer Amount ($cur)") },
+                            placeholder = { Text("e.g. 100") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    if (computedBaseQty > 0.0) {
+                        Surface(color = BrandBlueSoft, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    UnitUtils.formatQtyWithSubUnit(computedBaseQty, p.unit),
+                                    color = BrandBlueDark,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                                Text(
+                                    Money.format(computedTotalCents, cur),
+                                    color = BrandBlueDark,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 16.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = computedBaseQty > 0.0,
+                    shape = RoundedCornerShape(12.dp),
+                    onClick = {
+                        onAddProduct(p, computedBaseQty)
+                        unitPickerProduct = null
+                    }
+                ) { Text("Add to Bill", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { unitPickerProduct = null }) { Text(s.cancel) } }
+        )
+    }
+
     if (editLineIndex in cart.lines.indices) {
         val line = cart.lines[editLineIndex]
+        val compatUnits = remember(line.unit) { UnitUtils.compatibleUnits(line.unit).map { PosDropdownOption(it, it) } }
+        var enteredUnit by remember(editLineIndex) { mutableStateOf(line.unit) }
         var qtyTxt by remember(editLineIndex) { mutableStateOf(Money.formatQty(line.qty)) }
         var priceTxt by remember(editLineIndex) { mutableStateOf(Money.formatInput(line.unitPriceCents)) }
         var discTxt by remember(editLineIndex) { mutableStateOf(Money.formatInput(line.discountCents)) }
+        val baseQty = Money.roundQty(UnitUtils.convertQty(qtyTxt.toDoubleOrNull() ?: line.qty, enteredUnit, line.unit))
+        val previewTotal = Money.lineTotalCents(baseQty, Money.parseToCents(priceTxt), Money.parseToCents(discTxt))
         AlertDialog(
             onDismissRequest = { editLineIndex = -1 },
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text(line.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = qtyTxt, onValueChange = { qtyTxt = it }, label = { Text("Qty (${line.unit})") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                OutlinedTextField(value = priceTxt, onValueChange = { priceTxt = it }, label = { Text("Unit Price ($cur)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                OutlinedTextField(value = discTxt, onValueChange = { discTxt = it }, label = { Text("Item Discount ($cur)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = qtyTxt, onValueChange = { qtyTxt = it },
+                        label = { Text("Qty ($enteredUnit)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true, shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1.2f)
+                    )
+                    if (compatUnits.size > 1) {
+                        PosDropdownField(
+                            label = "Unit",
+                            selectedLabel = enteredUnit,
+                            options = compatUnits,
+                            onSelect = { opt ->
+                                val curVal = qtyTxt.toDoubleOrNull() ?: 0.0
+                                if (curVal > 0.0) {
+                                    qtyTxt = Money.formatQty(UnitUtils.convertQty(curVal, enteredUnit, opt.value))
+                                }
+                                enteredUnit = opt.value
+                            },
+                            modifier = Modifier.weight(0.95f)
+                        )
+                    }
+                }
+                OutlinedTextField(value = priceTxt, onValueChange = { priceTxt = it }, label = { Text("Price / 1 ${line.unit} ($cur)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = discTxt, onValueChange = { discTxt = it }, label = { Text("Item Discount ($cur)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                Surface(color = BrandBlueSoft, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(UnitUtils.formatQtyWithSubUnit(baseQty, line.unit), color = BrandBlueDark, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Text(Money.format(previewTotal, cur), color = BrandBlueDark, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                    }
+                }
             } },
-            confirmButton = { Button(onClick = { onUpdateLine(editLineIndex, qtyTxt.toDoubleOrNull() ?: line.qty, Money.parseToCents(priceTxt), Money.parseToCents(discTxt)); editLineIndex = -1 }) { Text(s.save) } },
+            confirmButton = { Button(onClick = { onUpdateLine(editLineIndex, baseQty, Money.parseToCents(priceTxt), Money.parseToCents(discTxt)); editLineIndex = -1 }) { Text(s.save) } },
             dismissButton = { TextButton(onClick = { onUpdateQty(editLineIndex, 0.0); editLineIndex = -1 }) { Text(s.delete, color = RoseDanger) } }
         )
     }
 
     if (showManualDialog) {
+        val unitOptions = remember { UnitUtils.ALL_UNITS.map { PosDropdownOption(it, it) } }
         var name by remember { mutableStateOf("") }
         var price by remember { mutableStateOf("") }
         var qty by remember { mutableStateOf("1") }
+        var unit by remember { mutableStateOf("pcs") }
+        val breakdown = UnitUtils.breakdownSummary(unit, Money.parseToCents(price), cur)
         AlertDialog(
             onDismissRequest = { showManualDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Add Quick Item") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Item Name") }, singleLine = true)
-                OutlinedTextField(value = price, onValueChange = { price = it }, label = { Text("Price ($cur)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                OutlinedTextField(value = qty, onValueChange = { qty = it }, label = { Text("Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Item Name") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(value = price, onValueChange = { price = it }, label = { Text("Price / 1 $unit") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1.25f))
+                    PosDropdownField(label = "Unit", selectedLabel = unit, options = unitOptions, allowCustom = true, onSelect = { unit = it.value }, modifier = Modifier.weight(0.9f))
+                }
+                if (breakdown.isNotBlank()) {
+                    Text(breakdown, style = MaterialTheme.typography.labelSmall, color = EmeraldPay, fontWeight = FontWeight.SemiBold)
+                }
+                OutlinedTextField(value = qty, onValueChange = { qty = it }, label = { Text("Qty ($unit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
             } },
-            confirmButton = { Button(enabled = name.isNotBlank() && Money.parseToCents(price) > 0L, onClick = { onAddManualItem(name, Money.parseToCents(price), qty.toDoubleOrNull() ?: 1.0); showManualDialog = false }) { Text(s.add) } },
+            confirmButton = { Button(enabled = name.isNotBlank() && Money.parseToCents(price) > 0L, onClick = { onAddManualItem(name, Money.parseToCents(price), qty.toDoubleOrNull() ?: 1.0, unit); showManualDialog = false }) { Text(s.add) } },
             dismissButton = { TextButton(onClick = { showManualDialog = false }) { Text(s.cancel) } }
         )
     }
@@ -606,7 +781,6 @@ private fun QuickCheckoutSheet(
     var cardStr by remember { mutableStateOf(if (method == "CARD") Money.formatInput(total) else "") }
     var bankStr by remember { mutableStateOf(if (method == "BANK") Money.formatInput(total) else "") }
     var notes by remember { mutableStateOf("") }
-    var customerQuery by remember { mutableStateOf("") }
     var discStr by remember { mutableStateOf(if (cart.billDiscountRaw > 0.0) cart.billDiscountRaw.toString() else "") }
     var discPct by remember { mutableStateOf(cart.billDiscountIsPercent) }
     var showItems by remember { mutableStateOf(cart.lines.size <= 3) }
@@ -631,10 +805,14 @@ private fun QuickCheckoutSheet(
     val needsCustomer = due > 0L && cart.selectedCustomer == null
     val hasPrinter = shop.printerType != "NONE" && shop.printerAddress.isNotBlank()
 
-    val filteredCustomers = remember(customers, customerQuery) {
-        val q = customerQuery.trim()
-        if (q.isEmpty()) customers.take(25)
-        else customers.filter { it.name.contains(q, true) || it.phone.contains(q, true) }.take(25)
+    val customerOptions = remember(customers, cur) {
+        listOf(PosDropdownOption("", s.walkIn, "Cash / Retail")) + customers.map { c ->
+            val sub = buildList {
+                if (c.phone.isNotBlank()) add(c.phone)
+                if (c.outstandingCents > 0L) add("Due ${Money.format(c.outstandingCents, cur)}")
+            }.joinToString(" • ")
+            PosDropdownOption(c.id, c.name, sub)
+        }
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surface) {
@@ -703,23 +881,17 @@ private fun QuickCheckoutSheet(
                     }
                 }
 
-                if (customers.isNotEmpty() || needsCustomer) {
-                    Text(if (needsCustomer) "Select Customer (Required for Credit)*" else "Customer", fontSize = 12.sp, color = if (needsCustomer) RoseDanger else InkMuted, fontWeight = FontWeight.SemiBold)
-                    if (customers.size > 6) {
-                        OutlinedTextField(
-                            value = customerQuery,
-                            onValueChange = { customerQuery = it },
-                            placeholder = { Text("Filter customer by name/phone", fontSize = 13.sp) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        item { PosChip(s.walkIn, cart.selectedCustomer == null, { onSetCustomer(null) }) }
-                        items(filteredCustomers, key = { it.id }) { c -> PosChip(c.name, cart.selectedCustomer?.id == c.id, { onSetCustomer(c) }) }
-                    }
-                }
+                // Clean Customer Dropdown with ▼ arrow!
+                PosDropdownField(
+                    label = if (needsCustomer) "Customer (Required for Credit)*" else "Customer",
+                    selectedLabel = cart.selectedCustomer?.name ?: s.walkIn,
+                    options = customerOptions,
+                    isError = needsCustomer,
+                    onSelect = { opt ->
+                        onSetCustomer(if (opt.value.isBlank()) null else customers.firstOrNull { it.id == opt.value })
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 TextButton(onClick = { showItems = !showItems }, contentPadding = PaddingValues(0.dp)) {
                     Text(if (showItems) "Hide items" else "Review ${cart.itemCount} items", color = BrandBlue, fontSize = 13.sp)

@@ -231,7 +231,7 @@ private fun LankaPosRoot(vm: MainViewModel) {
                         onToggleGrid = vm::togglePosGridMode,
                         onOpenScanner = { scanTarget = vm::handleBarcodeScan; showScanner = true },
                         onBarcodeEntered = vm::handleBarcodeScan,
-                        onAddProduct = { vm.addProductToCart(it, 1.0) },
+                        onAddProduct = { p, q -> vm.addProductToCart(p, q) },
                         onAddManualItem = vm::addManualItem,
                         onUpdateQty = vm::updateCartQty,
                         onUpdateLine = vm::updateCartLine,
@@ -246,10 +246,11 @@ private fun LankaPosRoot(vm: MainViewModel) {
                         onNotify = vm::notify
                     )
                     2 -> InventoryScreen(
-                        shop = curShop, products = products, movements = movements,
+                        shop = curShop, products = products, categories = categories, suppliers = suppliers, movements = movements,
                         prefillBarcode = prefillBarcode, onConsumePrefill = { prefillBarcode = null },
                         onOpenScannerForBarcode = { cb -> scanTarget = cb; showScanner = true },
-                        onSaveProduct = vm::saveProduct, onDeleteProduct = vm::deleteProduct,
+                        onSaveProduct = vm::saveProduct, onSaveProductsBatch = vm::saveProductsBatch,
+                        onDeleteProduct = vm::deleteProduct,
                         onAdjustStock = vm::adjustStock, onImportCsv = vm::importCsv, onNotify = vm::notify
                     )
                     3 -> CustomersScreen(

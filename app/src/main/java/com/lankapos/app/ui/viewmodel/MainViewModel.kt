@@ -551,6 +551,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun saveProductsBatch(list: List<ProductEntity>) {
+        if (list.isEmpty()) return
+        val shopId = activeShopId.value
+        val actor = activeCashierName.value
+        viewModelScope.launch {
+            list.forEach { p ->
+                repo.saveProduct(p.copy(shopId = shopId), actorName = actor)
+            }
+            notify(if (list.size == 1) "Saved '${list.first().name}'" else "Saved ${list.size} products!")
+            scheduleAutoSync()
+        }
+    }
+
     fun deleteProduct(id: String) {
         viewModelScope.launch {
             db.productDao().softDelete(id, System.currentTimeMillis())
@@ -914,7 +927,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val thirtyDays = now + 30L * dayMs
         var stockVal = 0L; var low = 0; var out = 0; var expiring = 0; var expired = 0
         for (p in prods) {
-            if (p.stockQty > 0.0) stockVal += Money.multiplyQtyCents(p.stockQty, p.purchasePriceCents)
+            if (p.stockQty > 0.0) {
+                val unitRate = p.purchasePriceCents.takeIf { it > 0L } ?: p.sellingPriceCents
+                stockVal += Money.multiplyQtyCents(p.stockQty, unitRate)
+            }
             if (p.stockQty <= 0.0) out++ else if (p.stockQty <= p.minStock) low++
             val e = p.expiryDateMillis
             if (e != null && e in 1 until now) expired++
