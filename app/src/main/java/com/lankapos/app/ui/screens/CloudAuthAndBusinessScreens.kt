@@ -223,10 +223,14 @@ fun AuthSignInPanel(
                         } else {
                             errorMsg = "Unexpected Google credential type. Try Email/Password below."
                         }
-                    } catch (_: GetCredentialCancellationException) {
-                        // User cancelled picker — stay silent
+                    } catch (e: GetCredentialCancellationException) {
+                        val raw = e.errorMessage?.toString().orEmpty()
+                        // Show non-empty Play Services failure messages (e.g., [16] reauth/SHA-1 errors) instead of hiding them
+                        if (raw.contains("16") || raw.contains("28444") || raw.contains("failed", ignoreCase = true) || raw.contains("error", ignoreCase = true)) {
+                            errorMsg = "Google Sign-In error: $raw"
+                        }
                     } catch (e: GetCredentialException) {
-                        errorMsg = "Google Sign-In failed: ${e.localizedMessage ?: e.type}. Check Google Play Services or use Email/Password below."
+                        errorMsg = "Google Sign-In failed: ${e.errorMessage ?: e.localizedMessage ?: e.type}. Try again or use Email/Password below."
                     } catch (e: Exception) {
                         errorMsg = friendlyAuthError(e)
                     } finally {

@@ -344,6 +344,7 @@ private fun ProductEditorDialog(
     onSave: (ProductEntity) -> Unit
 ) {
     val context = LocalContext.current
+    val isNew = existing == null || existing.id.isBlank()
     val draftId = remember(existing?.id) { existing?.id?.takeIf { it.isNotBlank() } ?: "prd_${UUID.randomUUID().toString().replace("-", "").take(16)}" }
     var name by remember { mutableStateOf(existing?.name.orEmpty()) }
     var barcode by remember { mutableStateOf(existing?.barcode.orEmpty()) }
@@ -352,15 +353,16 @@ private fun ProductEditorDialog(
     var category by remember { mutableStateOf(existing?.category ?: "General") }
     var brand by remember { mutableStateOf(existing?.brand.orEmpty()) }
     var unit by remember { mutableStateOf(existing?.unit ?: "pcs") }
-    var costStr by remember { mutableStateOf(existing?.let { Money.formatInput(it.purchasePriceCents) }.orEmpty()) }
-    var sellStr by remember { mutableStateOf(existing?.let { Money.formatInput(it.sellingPriceCents) }.orEmpty()) }
-    var wsStr by remember { mutableStateOf(existing?.let { Money.formatInput(it.wholesalePriceCents) }.orEmpty()) }
+    var costStr by remember { mutableStateOf(existing?.purchasePriceCents?.takeIf { it > 0L }?.let { Money.formatInput(it) }.orEmpty()) }
+    var sellStr by remember { mutableStateOf(existing?.sellingPriceCents?.takeIf { it > 0L }?.let { Money.formatInput(it) }.orEmpty()) }
+    var wsStr by remember { mutableStateOf(existing?.wholesalePriceCents?.takeIf { it > 0L }?.let { Money.formatInput(it) }.orEmpty()) }
     var wsMinStr by remember { mutableStateOf(existing?.wholesaleMinQty?.takeIf { it > 0 }?.toString().orEmpty()) }
-    var stockStr by remember { mutableStateOf(existing?.stockQty?.let { Money.formatQty(it) } ?: "0") }
+    var stockStr by remember { mutableStateOf(if (isNew) "" else Money.formatQty(existing.stockQty)) }
     var minStr by remember { mutableStateOf(existing?.minStock?.let { Money.formatQty(it) } ?: "5") }
     var expStr by remember { mutableStateOf(existing?.expiryDateMillis?.let { Money.formatDate(it) }.orEmpty()) }
     var supplier by remember { mutableStateOf(existing?.supplierName.orEmpty()) }
     var imagePath by remember { mutableStateOf(existing?.imagePath.orEmpty()) }
+    var showAdvanced by remember { mutableStateOf(false) }
     val df = remember { SimpleDateFormat("dd/MM/yyyy", Locale.US) }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -376,80 +378,142 @@ private fun ProductEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (existing == null || existing.id.isBlank()) "Add Product" else "Edit Product") },
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text(if (isNew) "Add Product" else "Edit Product", fontWeight = FontWeight.ExtraBold) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    val bmp = remember(imagePath) { if (imagePath.isNotBlank()) MediaStoreHelper.loadBitmap(imagePath) else null }
-                    if (bmp != null) {
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = "Product photo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp))
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier.size(54.dp).background(BrandBlueSoft, RoundedCornerShape(10.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.Image, null, tint = BrandBlue)
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.AddPhotoAlternate, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (imagePath.isBlank()) "Add Photo" else "Change Photo")
-                    }
-                    if (imagePath.isNotBlank()) {
-                        IconButton(onClick = { imagePath = "" }) {
-                            Icon(Icons.Default.DeleteOutline, "Remove photo", tint = RoseDanger)
-                        }
-                    }
-                }
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Product Name*") }, singleLine = true)
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Essential 3 fields only — fast & clean!
                 OutlinedTextField(
-                    value = barcode, onValueChange = { barcode = it }, label = { Text("Barcode") }, singleLine = true,
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Item Name*") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = sellStr,
+                        onValueChange = { sellStr = it },
+                        label = { Text("Price ($cur)*", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        placeholder = { Text("0") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1.2f)
+                    )
+                    OutlinedTextField(
+                        value = stockStr,
+                        onValueChange = { stockStr = it },
+                        label = { Text("Stock", maxLines = 1) },
+                        placeholder = { Text("0") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(0.9f)
+                    )
+                }
+                OutlinedTextField(
+                    value = barcode,
+                    onValueChange = { barcode = it },
+                    label = { Text("Barcode (Optional)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
                     trailingIcon = {
                         Row {
                             IconButton(onClick = { barcode = BarcodeUtils.generateEan13() }) { Icon(Icons.Default.AutoFixHigh, "Generate EAN-13", tint = BrandBlue) }
                             IconButton(onClick = { onScanBarcode { barcode = it } }) { Icon(Icons.Default.QrCodeScanner, "Scan", tint = BrandBlue) }
                         }
-                    }
+                    },
+                    modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(value = sku, onValueChange = { sku = it }, label = { Text("SKU") }, singleLine = true)
-                OutlinedTextField(value = extraBarcodes, onValueChange = { extraBarcodes = it }, label = { Text("Extra Barcodes (comma-separated)") }, singleLine = true)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = costStr, onValueChange = { costStr = it }, label = { Text("Cost ($cur)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = sellStr, onValueChange = { sellStr = it }, label = { Text("Selling ($cur)*") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+
+                // Expandable Advanced Options toggle — keeps Add Product ultra-simple!
+                Surface(
+                    onClick = { showAdvanced = !showAdvanced },
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (showAdvanced) "Hide More Options" else "More Options (Photo, Cost, Wholesale, Category...)",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = BrandBlue,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            if (showAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = BrandBlue
+                        )
+                    }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = wsStr, onValueChange = { wsStr = it }, label = { Text("Wholesale") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = wsMinStr, onValueChange = { wsMinStr = it }, label = { Text("Min WS Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+
+                if (showAdvanced) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val bmp = remember(imagePath) { if (imagePath.isNotBlank()) MediaStoreHelper.loadBitmap(imagePath) else null }
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "Product photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(50.dp).clip(RoundedCornerShape(10.dp))
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier.size(50.dp).background(BrandBlueSoft, RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Image, null, tint = BrandBlue)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.AddPhotoAlternate, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (imagePath.isBlank()) "Add Photo" else "Change Photo")
+                        }
+                        if (imagePath.isNotBlank()) {
+                            IconButton(onClick = { imagePath = "" }) {
+                                Icon(Icons.Default.DeleteOutline, "Remove photo", tint = RoseDanger)
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = costStr, onValueChange = { costStr = it }, label = { Text("Cost ($cur)", maxLines = 1) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = minStr, onValueChange = { minStr = it }, label = { Text("Low Alert", maxLines = 1) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = wsStr, onValueChange = { wsStr = it }, label = { Text("Wholesale", maxLines = 1) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = wsMinStr, onValueChange = { wsMinStr = it }, label = { Text("Min WS Qty", maxLines = 1) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Unit", maxLines = 1) }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category", maxLines = 1) }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1.3f))
+                    }
+                    OutlinedTextField(value = sku, onValueChange = { sku = it }, label = { Text("SKU") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = extraBarcodes, onValueChange = { extraBarcodes = it }, label = { Text("Extra Barcodes") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text("Brand") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = supplier, onValueChange = { supplier = it }, label = { Text("Supplier") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = expStr, onValueChange = { expStr = it }, label = { Text("Expiry Date (DD/MM/YYYY)") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = stockStr, onValueChange = { stockStr = it }, label = { Text("Stock") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = minStr, onValueChange = { minStr = it }, label = { Text("Low Alert") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Unit") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category") }, singleLine = true, modifier = Modifier.weight(1.4f))
-                }
-                OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text("Brand") }, singleLine = true)
-                OutlinedTextField(value = supplier, onValueChange = { supplier = it }, label = { Text("Supplier") }, singleLine = true)
-                OutlinedTextField(value = expStr, onValueChange = { expStr = it }, label = { Text("Expiry Date (DD/MM/YYYY)") }, singleLine = true)
             }
         },
         confirmButton = {
             Button(
                 enabled = name.isNotBlank(),
+                shape = RoundedCornerShape(12.dp),
                 onClick = {
                     val expMs = if (expStr.isBlank() || expStr == "-") null else runCatching { df.parse(expStr.trim())?.time }.getOrNull()
                     val base = existing ?: ProductEntity(id = draftId, shopId = shopId, name = name.trim())
@@ -476,7 +540,7 @@ private fun ProductEditorDialog(
                         )
                     )
                 }
-            ) { Text("Save") }
+            ) { Text("Save", fontWeight = FontWeight.Bold) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )

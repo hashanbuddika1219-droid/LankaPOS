@@ -255,27 +255,27 @@ fun PosScreen(
                             borderColor = if (inCart > 0) BrandBlue else null,
                             onClick = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onAddProduct(p) }
                         ) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                                ProductAvatar(p, sizeDp = 36)
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                ProductAvatar(p, sizeDp = 40)
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
-                                    Text(p.name, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(p.name, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
                                         "${Money.formatQty(p.stockQty)} ${p.unit}" + if (p.sku.isNotBlank()) " • ${p.sku}" else "",
-                                        fontSize = 10.5.sp,
+                                        fontSize = 11.5.sp,
                                         color = if (p.stockQty <= 0) RoseDanger else if (p.stockQty <= p.minStock) AmberWarn else InkSubtle
                                     )
                                 }
                                 if (inCart > 0) {
                                     StatusBadge("×${Money.formatQty(inCart)}", Color.White, BrandBlue)
-                                    Spacer(Modifier.width(6.dp))
+                                    Spacer(Modifier.width(8.dp))
                                 }
                                 Text(
-                                    Money.formatPlain(displayPrice),
-                                    fontSize = 13.5.sp,
+                                    "$cur ${Money.formatPlain(displayPrice)}",
+                                    fontSize = 16.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = BrandBlue,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
+                                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum")
                                 )
                             }
                         }
@@ -445,66 +445,111 @@ fun PosScreen(
 }
 
 /**
- * Super compact, zero-wasted-space product tile designed specifically so a shop
- * sees 3x more items clearly per screen during rush hour.
+ * Bold, full-fill compact 3-column POS tile: keeps the compact box size
+ * while making product name and price large, crisp, and effortless to read during rush hour.
  */
 @Composable
 private fun CompactProductTile(p: ProductEntity, cur: String, inCartQty: Double, wholesaleMode: Boolean, onClick: () -> Unit) {
-    val stockColor = when { p.stockQty <= 0.0 -> RoseDanger; p.stockQty <= p.minStock -> AmberWarn; else -> InkSubtle }
+    val stockColor = when { p.stockQty <= 0.0 -> RoseDanger; p.stockQty <= p.minStock -> AmberWarn; else -> EmeraldPay }
+    val stockBg = when { p.stockQty <= 0.0 -> RoseBg; p.stockQty <= p.minStock -> AmberBg; else -> EmeraldBg }
     val useWs = wholesaleMode && p.wholesalePriceCents > 0L
     val displayPrice = if (useWs) p.wholesalePriceCents else p.sellingPriceCents
+    val priceText = if (displayPrice % 100L == 0L) "$cur ${displayPrice / 100L}" else "$cur ${Money.formatPlain(displayPrice)}"
+    val priceFontSp = when {
+        priceText.length <= 8 -> 16.5.sp
+        priceText.length <= 10 -> 14.5.sp
+        else -> 12.5.sp
+    }
+    val photoBmp = remember(p.imagePath) { if (p.imagePath.isNotBlank()) MediaStoreHelper.loadBitmap(p.imagePath) else null }
+
     PosCard(
         borderColor = if (inCartQty > 0.0) BrandBlue else null,
         onClick = onClick,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Box(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    ProductAvatar(p, sizeDp = 26)
-                    if (inCartQty > 0.0) {
-                        Surface(color = BrandBlue, shape = CircleShape) {
-                            Text(
-                                Money.formatQty(inCartQty),
-                                color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                            )
-                        }
-                    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 104.dp)
+                .padding(8.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Top bar: optional real product photo + crisp stock/cart qty pill
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                if (photoBmp != null) {
+                    Image(
+                        bitmap = photoBmp.asImageBitmap(),
+                        contentDescription = p.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(28.dp).clip(RoundedCornerShape(7.dp))
+                    )
+                } else {
+                    Text(
+                        text = if (useWs) "WS" else p.unit.take(4),
+                        color = if (useWs) EmeraldPay else InkSubtle,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+                if (inCartQty > 0.0) {
+                    Surface(color = BrandBlue, shape = CircleShape) {
                         Text(
-                            "${Money.formatQty(p.stockQty)}",
-                            color = stockColor, fontSize = 10.sp, fontWeight = FontWeight.Medium,
-                            maxLines = 1
+                            "×${Money.formatQty(inCartQty)}",
+                            color = Color.White,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                } else {
+                    Surface(color = stockBg, shape = RoundedCornerShape(999.dp)) {
+                        Text(
+                            if (p.stockQty <= 0.0) "Out" else Money.formatQty(p.stockQty),
+                            color = stockColor,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                         )
                     }
                 }
+            }
+
+            // Center: Large bold product name filling tile cleanly
+            Text(
+                text = p.name,
+                fontSize = 15.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+            )
+
+            // Bottom: Full-width bold price pill filling the bottom edge
+            Surface(
+                color = if (inCartQty > 0.0) BrandBlue else BrandBlueSoft,
+                shape = RoundedCornerShape(9.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Text(
-                    text = p.name,
-                    fontSize = 12.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
+                    text = priceText,
+                    fontSize = priceFontSp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (inCartQty > 0.0) Color.White else BrandBlueDark,
+                    maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurface
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 5.dp)
                 )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = if (displayPrice % 100L == 0L) "$cur ${displayPrice / 100L}" else Money.formatPlain(displayPrice),
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = BrandBlue,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
-                    )
-                    if (useWs) {
-                        Text("WS", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = EmeraldPay)
-                    }
-                }
             }
         }
     }
