@@ -11,6 +11,8 @@ import com.google.firebase.firestore.FirebaseFirestore
  * with zero crashes and zero startup delays.
  */
 object FirebaseBootstrap {
+    const val FIRESTORE_DATABASE_ID = "lankapos-db"
+
     fun isConfigured(context: Context): Boolean {
         return try {
             FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null
@@ -23,5 +25,7 @@ object FirebaseBootstrap {
         if (isConfigured(context)) runCatching { FirebaseAuth.getInstance() }.getOrNull() else null
 
     fun firestoreOrNull(context: Context): FirebaseFirestore? =
-        if (isConfigured(context)) runCatching { FirebaseFirestore.getInstance() }.getOrNull() else null
+        if (isConfigured(context)) runCatching {
+            FirebaseFirestore.getInstance(FirebaseApp.getInstance(), FIRESTORE_DATABASE_ID)
+        }.getOrNull() else null
 }
