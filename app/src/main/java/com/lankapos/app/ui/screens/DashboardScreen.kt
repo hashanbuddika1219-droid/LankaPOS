@@ -1,6 +1,7 @@
 package com.lankapos.app.ui.screens
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -12,15 +13,19 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lankapos.app.core.MediaStoreHelper
 import com.lankapos.app.core.Money
 import com.lankapos.app.data.local.CashDrawerSessionEntity
 import com.lankapos.app.data.local.ShopEntity
@@ -69,15 +74,26 @@ fun DashboardScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(shop.name, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(activeCashier, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        StatusBadge(
-                            text = if (pendingSyncCount > 0) "$pendingSyncCount ${s.pendingSync}" else s.offlineMode,
-                            fg = if (pendingSyncCount > 0) AmberWarn else EmeraldPay,
-                            bg = if (pendingSyncCount > 0) AmberBg else EmeraldBg
+                Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val logoBmp = remember(shop.logoPath) { if (shop.logoPath.isNotBlank()) MediaStoreHelper.loadBitmap(shop.logoPath) else null }
+                    if (logoBmp != null) {
+                        Image(
+                            bitmap = logoBmp.asImageBitmap(),
+                            contentDescription = shop.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(10.dp))
                         )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(shop.name, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(activeCashier, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            StatusBadge(
+                                text = if (pendingSyncCount > 0) "$pendingSyncCount ${s.pendingSync}" else s.offlineMode,
+                                fg = if (pendingSyncCount > 0) AmberWarn else EmeraldPay,
+                                bg = if (pendingSyncCount > 0) AmberBg else EmeraldBg
+                            )
+                        }
                     }
                 }
                 Row {

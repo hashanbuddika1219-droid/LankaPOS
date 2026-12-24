@@ -30,7 +30,7 @@ import androidx.room.RoomDatabase
         AuditLogEntity::class,
         SyncRecordEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 abstract class LankaPosDatabase : RoomDatabase() {
@@ -50,6 +50,28 @@ abstract class LankaPosDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: LankaPosDatabase? = null
 
+        val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE shops ADD COLUMN headerNote TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE shops ADD COLUMN headerAlign TEXT NOT NULL DEFAULT 'CENTER'")
+                db.execSQL("ALTER TABLE shops ADD COLUMN logoSize TEXT NOT NULL DEFAULT 'MEDIUM'")
+                db.execSQL("ALTER TABLE shops ADD COLUMN receiptFontSize TEXT NOT NULL DEFAULT 'NORMAL'")
+                db.execSQL("ALTER TABLE shops ADD COLUMN showLogo INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE shops ADD COLUMN showAddress INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE shops ADD COLUMN showPhone INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE shops ADD COLUMN showBrn INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE shops ADD COLUMN showTin INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE shops ADD COLUMN showDateTime INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE shops ADD COLUMN showCashier INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE shops ADD COLUMN showCustomer INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE shops ADD COLUMN showDiscounts INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE shops ADD COLUMN showPaymentBreakdown INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE shops ADD COLUMN showBarcode INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE shops ADD COLUMN showAppBranding INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE shops ADD COLUMN autoSyncEnabled INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
         fun get(context: Context): LankaPosDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -58,6 +80,7 @@ abstract class LankaPosDatabase : RoomDatabase() {
                     "lankapos.db"
                 )
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
+                    .addMigrations(MIGRATION_1_2)
                     .fallbackToDestructiveMigrationOnDowngrade(true)
                     .build()
                     .also { INSTANCE = it }

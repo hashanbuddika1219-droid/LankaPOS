@@ -53,7 +53,6 @@ import java.util.concurrent.atomic.AtomicReference
  * continuous billing mode, torch, 1x/2x zoom, thread-safe duplicate frame suppression,
  * and clean rememberUpdatedState callbacks (no stale closures).
  */
-@OptIn(ExperimentalGetImage::class)
 @Composable
 fun BarcodeScannerDialog(
     continuousMode: Boolean = true,

@@ -511,6 +511,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun deleteSupplier(id: String) {
+        viewModelScope.launch {
+            db.partyDao().softDeleteSupplier(id, System.currentTimeMillis())
+            notify("Supplier removed")
+        }
+    }
+
+    fun paySupplierDebt(s: SupplierEntity, cents: Long, method: String, notes: String) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repo.paySupplierDebtAtomic(shop, s, cents, method, notes, activeCashierName.value)
+            notify("Supplier payment recorded")
+        }
+    }
+
     fun createPurchase(supplier: SupplierEntity, items: List<Pair<ProductEntity, Pair<Double, Long>>>, paidCents: Long, receiveNow: Boolean, notes: String) {
         val shop = activeShop.value ?: return
         viewModelScope.launch {
@@ -594,6 +609,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 notify("Refund ${Money.format(refund, shop.currency)} processed")
             }
+        }
+    }
+
+    fun cancelSale(sale: SaleEntity, reason: String) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repo.cancelSaleAtomic(shop, sale, reason, activeCashierName.value)
+            notify("${sale.invoiceNumber} cancelled & stock restored")
         }
     }
 

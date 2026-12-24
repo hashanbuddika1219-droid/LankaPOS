@@ -372,6 +372,78 @@ class LankaPosRepository(val db: LankaPosDatabase) {
         }
     }
 
+    suspend fun paySupplierDebtAtomic(shop: ShopEntity, supplier: SupplierEntity, amountCents: Long, method: String, notes: String, actorName: String) {
+        if (amountCents <= 0L) return
+        val now = System.currentTimeMillis()
+        db.withTransaction {
+            db.partyDao().updateSupplierTotals(supplier.id, 0L, amountCents, -amountCents, now)
+            val newBal = (supplier.outstandingCents - amountCents).coerceAtLeast(0L)
+            db.partyDao().insertLedger(
+                LedgerEntryEntity(id("led"), shop.id, "SUPPLIER", supplier.id, supplier.name, "PAYMENT", amountCents, newBal, method, notes, now)
+            )
+            db.saleDao().insertPayment(PaymentEntity(id("pay"), shop.id, "", "SUPPLIER", supplier.id, method, amountCents, notes, actorName, now))
+            if (method == "CASH") {
+                val openShift = db.expenseAndDrawerDao().getOpenSession(shop.id)
+                if (openShift != null) {
+                    db.expenseAndDrawerDao().upsertSession(openShift.copy(cashOutCents = openShift.cashOutCents + amountCents))
+                    db.expenseAndDrawerDao().insertEntry(CashDrawerEntryEntity(id("cde"), shop.id, openShift.id, "CASH_OUT", amountCents, "Paid supplier: ${supplier.name}", actorName, now))
+                }
+            }
+            db.auditAndSyncDao().insertAudit(
+                AuditLogEntity(id("aud"), shop.id, actorName, "SUPPLIER_PAY", "${supplier.name} • ${Money.format(amountCents, shop.currency)} ($method)", now)
+            )
+        }
+    }
+
+    suspend fun cancelSaleAtomic(shop: ShopEntity, sale: SaleEntity, reason: String, actorName: String) {
+        if (sale.status == "CANCELLED" || sale.status == "RETURNED") return
+        val now = System.currentTimeMillis()
+        db.withTransaction {
+            val items = db.saleDao().getSaleItems(sale.id)
+            for (item in items) {
+                val remaining = (item.qty - item.returnedQty).coerceAtLeast(0.0)
+                if (remaining <= 0.0001) continue
+                db.saleDao().addReturnedQty(item.id, remaining)
+                if (item.productId.isNotBlank()) {
+                    db.productDao().adjustStock(item.productId, remaining, -remaining, now)
+                    db.stockDao().insertMovement(
+                        StockMovementEntity(
+                            id = id("mov"), shopId = shop.id, branchId = sale.branchId,
+                            productId = item.productId, productName = item.name, type = "CANCEL",
+                            qtyDelta = remaining, reason = "Cancelled ${sale.invoiceNumber}: $reason",
+                            referenceId = sale.id, actorName = actorName, createdAt = now
+                        )
+                    )
+                }
+            }
+            val refundCents = (sale.grandTotalCents - sale.returnedTotalCents).coerceAtLeast(0L)
+            db.saleDao().updateSale(sale.copy(status = "CANCELLED", returnedTotalCents = sale.grandTotalCents, updatedAt = now, syncStatus = SyncStatus.PENDING))
+            db.saleDao().insertReturn(ReturnEntity(id("ret"), shop.id, sale.id, sale.invoiceNumber, refundCents, false, "CANCELLED: $reason", actorName, now))
+            if (sale.customerId.isNotBlank() && sale.creditAmountCents > 0L) {
+                val reduceDue = refundCents.coerceAtMost(sale.creditAmountCents)
+                val cust = db.partyDao().getCustomer(sale.customerId)
+                if (cust != null) {
+                    db.partyDao().updateCustomerTotals(cust.id, 0L, 0L, -reduceDue, now)
+                    db.partyDao().insertLedger(
+                        LedgerEntryEntity(id("led"), shop.id, "CUSTOMER", cust.id, cust.name, "CANCEL", reduceDue, (cust.outstandingCents - reduceDue).coerceAtLeast(0L), sale.invoiceNumber, reason, now)
+                    )
+                }
+            }
+            val netCashPaid = (sale.cashPaidCents - sale.changeAmountCents).coerceAtLeast(0L)
+            if (netCashPaid > 0L) {
+                val openShift = db.expenseAndDrawerDao().getOpenSession(shop.id)
+                if (openShift != null) {
+                    val drawerRefund = netCashPaid.coerceAtMost(refundCents)
+                    db.expenseAndDrawerDao().upsertSession(openShift.copy(refundCents = openShift.refundCents + drawerRefund))
+                    db.expenseAndDrawerDao().insertEntry(CashDrawerEntryEntity(id("cde"), shop.id, openShift.id, "REFUND", drawerRefund, "Cancelled ${sale.invoiceNumber}", actorName, now))
+                }
+            }
+            db.auditAndSyncDao().insertAudit(
+                AuditLogEntity(id("aud"), shop.id, actorName, "SALE_CANCEL", "${sale.invoiceNumber} • $reason", now)
+            )
+        }
+    }
+
     suspend fun createPurchaseAtomic(
         shop: ShopEntity,
         supplier: SupplierEntity,

@@ -4,10 +4,13 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
+import com.lankapos.app.core.BarcodeUtils
 import com.lankapos.app.core.CsvCodec
+import com.lankapos.app.core.MediaStoreHelper
 import com.lankapos.app.core.Money
 import com.lankapos.app.data.local.*
 import org.json.JSONArray
@@ -27,6 +30,33 @@ object ReceiptAndReportExporter {
         context.startActivity(Intent.createChooser(intent, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    fun shareReceiptText(context: Context, shop: ShopEntity, sale: SaleEntity, items: List<SaleItemEntity>): Result<Unit> = runCatching {
+        val cur = shop.currency
+        val txt = buildString {
+            appendLine("*${shop.name}*")
+            if (shop.headerNote.isNotBlank()) appendLine(shop.headerNote)
+            if (shop.showAddress && shop.address.isNotBlank()) appendLine(shop.address)
+            if (shop.showPhone && shop.phone.isNotBlank()) appendLine("Tel: ${shop.phone}")
+            appendLine("Invoice: ${sale.invoiceNumber}")
+            if (shop.showDateTime) appendLine("Date: ${Money.formatDateTime(sale.createdAt, shop.timeZone)}")
+            appendLine("------------------------")
+            items.forEach {
+                appendLine("${it.name} (${Money.formatQty(it.qty)} ${it.unit}) — ${Money.format(it.totalCents, cur)}")
+            }
+            appendLine("------------------------")
+            appendLine("*TOTAL: ${Money.format(sale.grandTotalCents, cur)}*")
+            if (sale.changeAmountCents > 0L) appendLine("Change: ${Money.format(sale.changeAmountCents, cur)}")
+            if (sale.creditAmountCents > 0L) appendLine("Balance Due: ${Money.format(sale.creditAmountCents, cur)}")
+            if (shop.receiptFooter.isNotBlank()) appendLine(shop.receiptFooter)
+            if (shop.showAppBranding) appendLine("Powered by LankaPOS")
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, txt)
+        }
+        context.startActivity(Intent.createChooser(intent, "Share Receipt").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
     fun exportInventoryExcelCsv(context: Context, products: List<ProductEntity>): Result<Unit> = runCatching {
         val headers = listOf("Name", "Barcode", "SKU", "Category", "Brand", "Purchase Price", "Selling Price", "Wholesale Price", "Stock", "Min Stock", "Unit", "Supplier")
         val rows = products.map {
@@ -44,8 +74,7 @@ object ReceiptAndReportExporter {
 
     fun exportPdfReport(context: Context, title: String, subtitle: String, rows: List<Pair<String, String>>): Result<Unit> = runCatching {
         val doc = PdfDocument()
-        val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
-        val page = doc.startPage(pageInfo)
+        val page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
         val c = page.canvas
         val pTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1D4ED8"); textSize = 18f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
         val pSub = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.DKGRAY; textSize = 11f }
@@ -67,37 +96,108 @@ object ReceiptAndReportExporter {
         shareFile(context, file, "application/pdf", "Share PDF Report").getOrThrow()
     }
 
-    fun exportInvoicePdf(context: Context, shop: ShopEntity, sale: SaleEntity, items: List<SaleItemEntity>): Result<Unit> {
-        val rows = buildList {
-            if (shop.brn.isNotBlank()) add("BRN" to shop.brn)
-            if (shop.tin.isNotBlank()) add("TIN" to shop.tin)
-            add("Date" to Money.formatDateTime(sale.createdAt, shop.timeZone))
-            add("Cashier" to sale.cashierName)
-            if (sale.customerName.isNotBlank()) add("Customer" to sale.customerName)
-            add("----------------" to "----------------")
-            items.forEach { i ->
-                add("${i.name} (${Money.formatQty(i.qty)} ${i.unit} × ${Money.formatPlain(i.unitPriceCents)})" to Money.format(i.totalCents, shop.currency))
+    fun exportInvoicePdf(context: Context, shop: ShopEntity, sale: SaleEntity, items: List<SaleItemEntity>): Result<Unit> = runCatching {
+        val cur = shop.currency
+        val pageW = 595
+        val pageH = 842
+        val doc = PdfDocument()
+        val page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, 1).create())
+        val c = page.canvas
+        val align = if (shop.headerAlign == "LEFT") Paint.Align.LEFT else Paint.Align.CENTER
+        val xHeader = if (shop.headerAlign == "LEFT") 40f else pageW / 2f
+        val pTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1D4ED8"); textSize = 20f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD); textAlign = align }
+        val pMeta = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.DKGRAY; textSize = 11f; textAlign = align }
+        val pText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 11.5f }
+        val pRight = Paint(pText).apply { textAlign = Paint.Align.RIGHT }
+        val pBoldR = Paint(pRight).apply { typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
+        val pLine = Paint().apply { color = Color.LTGRAY; strokeWidth = 1f }
+        var y = 40f
+
+        if (shop.showLogo && shop.logoPath.isNotBlank()) {
+            MediaStoreHelper.loadBitmap(shop.logoPath)?.let { bmp ->
+                val lh = when (shop.logoSize) { "SMALL" -> 48; "LARGE" -> 92; else -> 68 }
+                val lw = ((bmp.width.toFloat() / bmp.height.coerceAtLeast(1)) * lh).toInt().coerceIn(48, 220)
+                val left = if (shop.headerAlign == "LEFT") 40 else (pageW - lw) / 2
+                c.drawBitmap(bmp, null, Rect(left, y.toInt(), left + lw, y.toInt() + lh), null)
+                bmp.recycle()
+                y += lh + 16f
             }
-            add("----------------" to "----------------")
-            add("Subtotal" to Money.format(sale.subtotalCents, shop.currency))
-            val disc = sale.itemDiscountCents + sale.billDiscountCents
-            if (disc > 0L) add("Discount" to "-${Money.format(disc, shop.currency)}")
-            if (sale.taxCents > 0L) add("Tax" to Money.format(sale.taxCents, shop.currency))
-            add("GRAND TOTAL" to Money.format(sale.grandTotalCents, shop.currency))
-            add("Payment (${sale.paymentMethod})" to Money.format(sale.paidAmountCents, shop.currency))
-            if (sale.changeAmountCents > 0L) add("Change" to Money.format(sale.changeAmountCents, shop.currency))
-            if (sale.creditAmountCents > 0L) add("Balance Due" to Money.format(sale.creditAmountCents, shop.currency))
         }
-        return exportPdfReport(context, "${shop.name} — ${sale.invoiceNumber}", shop.address.ifBlank { shop.phone }, rows)
+        c.drawText(shop.name, xHeader, y, pTitle); y += 18f
+        if (shop.headerNote.isNotBlank()) { c.drawText(shop.headerNote, xHeader, y, pMeta); y += 14f }
+        if (shop.showAddress && shop.address.isNotBlank()) { c.drawText(shop.address, xHeader, y, pMeta); y += 14f }
+        if (shop.showPhone && shop.phone.isNotBlank()) { c.drawText("Tel: ${shop.phone}", xHeader, y, pMeta); y += 14f }
+        val reg = buildList {
+            if (shop.showBrn && shop.brn.isNotBlank()) add("BRN: ${shop.brn}")
+            if (shop.showTin && shop.tin.isNotBlank()) add("TIN: ${shop.tin}")
+        }.joinToString("  •  ")
+        if (reg.isNotBlank()) { c.drawText(reg, xHeader, y, pMeta); y += 14f }
+        y += 8f; c.drawLine(40f, y, 555f, y, pLine); y += 18f
+
+        c.drawText("Invoice: ${sale.invoiceNumber}", 40f, y, pText)
+        if (shop.showDateTime) c.drawText(Money.formatDateTime(sale.createdAt, shop.timeZone), 555f, y, pRight)
+        y += 16f
+        if (shop.showCashier) { c.drawText("Cashier: ${sale.cashierName}", 40f, y, pText); y += 16f }
+        if (shop.showCustomer && sale.customerName.isNotBlank()) { c.drawText("Customer: ${sale.customerName}", 40f, y, pText); y += 16f }
+        c.drawLine(40f, y, 555f, y, pLine); y += 18f
+
+        items.take(28).forEach { it ->
+            c.drawText("${it.name} (${Money.formatQty(it.qty)} ${it.unit} × ${Money.formatPlain(it.unitPriceCents)})".take(54), 40f, y, pText)
+            c.drawText(Money.format(it.totalCents, cur), 555f, y, pBoldR)
+            y += 18f
+        }
+        c.drawLine(40f, y, 555f, y, pLine); y += 20f
+        c.drawText("Subtotal", 40f, y, pText); c.drawText(Money.format(sale.subtotalCents, cur), 555f, y, pRight); y += 16f
+        val disc = sale.itemDiscountCents + sale.billDiscountCents
+        if (shop.showDiscounts && disc > 0L) { c.drawText("Discount", 40f, y, pText); c.drawText("-${Money.format(disc, cur)}", 555f, y, pRight); y += 16f }
+        if (sale.taxCents > 0L) { c.drawText("Tax (${shop.taxRate}%)", 40f, y, pText); c.drawText(Money.format(sale.taxCents, cur), 555f, y, pRight); y += 16f }
+        val pTot = Paint(pBoldR).apply { textSize = 15f; color = Color.parseColor("#1D4ED8") }
+        val pTotL = Paint(pText).apply { textSize = 15f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
+        c.drawText("GRAND TOTAL", 40f, y + 4f, pTotL); c.drawText(Money.format(sale.grandTotalCents, cur), 555f, y + 4f, pTot); y += 26f
+        if (shop.showPaymentBreakdown) {
+            c.drawText("Paid (${sale.paymentMethod})", 40f, y, pText); c.drawText(Money.format(sale.paidAmountCents, cur), 555f, y, pRight); y += 16f
+            if (sale.changeAmountCents > 0L) { c.drawText("Change", 40f, y, pText); c.drawText(Money.format(sale.changeAmountCents, cur), 555f, y, pRight); y += 16f }
+            if (sale.creditAmountCents > 0L) { c.drawText("Balance Due", 40f, y, pText); c.drawText(Money.format(sale.creditAmountCents, cur), 555f, y, pRight); y += 16f }
+        }
+        if (shop.showBarcode) {
+            BarcodeUtils.generateBarcodeBitmap(sale.invoiceNumber, 260, 56)?.let { bar ->
+                y += 10f
+                c.drawBitmap(bar, (pageW - 260) / 2f, y, null)
+                bar.recycle()
+                y += 66f
+            }
+        }
+        val pCenter = Paint(pMeta).apply { textAlign = Paint.Align.CENTER }
+        if (shop.receiptFooter.isNotBlank()) { c.drawText(shop.receiptFooter, pageW / 2f, y + 8f, pCenter); y += 18f }
+        if (shop.showAppBranding) c.drawText("Powered by LankaPOS", pageW / 2f, y + 8f, pCenter)
+
+        doc.finishPage(page)
+        val file = File(cacheDir(context), "lankapos_inv_${sale.invoiceNumber.replace(Regex("[^a-zA-Z0-9_-]"), "_")}.pdf")
+        file.outputStream().use { doc.writeTo(it) }
+        doc.close()
+        shareFile(context, file, "application/pdf", "Share Invoice PDF").getOrThrow()
+    }
+
+    fun exportCustomerStatementPdf(context: Context, shop: ShopEntity, customer: CustomerEntity, ledger: List<LedgerEntryEntity>): Result<Unit> {
+        val rows = buildList {
+            add("Customer" to customer.name)
+            if (customer.phone.isNotBlank()) add("Phone" to customer.phone)
+            add("Total Purchases" to Money.format(customer.totalPurchasesCents, shop.currency))
+            add("Total Paid" to Money.format(customer.totalPaidCents, shop.currency))
+            add("Balance Due" to Money.format(customer.outstandingCents, shop.currency))
+            add("----" to "----")
+            ledger.take(28).forEach { e ->
+                add("${Money.formatDate(e.createdAt)} • ${e.entryType}" to Money.format(e.amountCents, shop.currency))
+            }
+        }
+        return exportPdfReport(context, "${shop.name} — Customer Statement", customer.name, rows)
     }
 
     suspend fun exportJsonBackup(context: Context, db: LankaPosDatabase, shopId: String): Result<Unit> = runCatching {
         val shop = db.shopDao().getShop(shopId)
         val products = db.productDao().getAllNow(shopId)
         val root = JSONObject().apply {
-            put("app", "LankaPOS")
-            put("version", 1)
-            put("exportedAt", System.currentTimeMillis())
+            put("app", "LankaPOS"); put("version", 2); put("exportedAt", System.currentTimeMillis())
             put("shopName", shop?.name ?: "")
             put("products", JSONArray().apply {
                 products.forEach { p ->

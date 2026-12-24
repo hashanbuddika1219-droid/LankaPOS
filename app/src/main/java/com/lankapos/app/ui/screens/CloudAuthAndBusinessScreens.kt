@@ -71,7 +71,11 @@ fun CloudSyncScreen(
                         Text("Firebase Account", fontWeight = FontWeight.Bold)
                         if (!isFirebaseConfigured) {
                             Text(
-                                "To enable cloud backup across phones:\n1. Create a Firebase project and register package com.lankapos.app.\n2. Enable Email/Password Auth & Cloud Firestore.\n3. Add GOOGLE_SERVICES_JSON to GitHub Secrets (or place app/google-services.json locally).\n\nUntil then, LankaPOS works 100% fast & offline using Room SQLite!",
+                                "To activate Firebase Auth & Cloud Firestore for LankaPOS:\n" +
+                                    "1. In Firebase Console, add Android app with exact package name: com.lankapos.app (do NOT reuse bill-softwere's google-services.json).\n" +
+                                    "2. Enable Authentication → Email/Password and Cloud Firestore Database.\n" +
+                                    "3. Save the downloaded google-services.json as GitHub Secret GOOGLE_SERVICES_JSON in hashanbuddika1219-droid/LankaPOS (or place at app/google-services.json) and deploy firestore.rules.\n\n" +
+                                    "Note: Until then, LankaPOS runs 100% fast & offline using Room SQLite with zero data loss!",
                                 style = MaterialTheme.typography.bodySmall, color = InkMuted
                             )
                         } else if (currentEmail.isNotBlank()) {

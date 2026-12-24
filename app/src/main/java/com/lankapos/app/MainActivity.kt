@@ -90,6 +90,7 @@ private fun LankaPosRoot(vm: MainViewModel) {
     val snackbar = remember { SnackbarHostState() }
     var tab by remember { mutableIntStateOf(0) } // 0=Dashboard, 1=POS, 2=Inventory, 3=Customers, 4=More
     var moreRoute by remember { mutableStateOf(MoreRoute.HUB) }
+    var drawerInitialTab by remember { mutableIntStateOf(0) }
     var showScanner by remember { mutableStateOf(false) }
     var scanTarget by remember { mutableStateOf<((String) -> Unit)?>(null) }
     var prefillBarcode by remember { mutableStateOf<String?>(null) }
@@ -170,8 +171,8 @@ private fun LankaPosRoot(vm: MainViewModel) {
                         onStartBilling = { tab = 1 },
                         onOpenScanner = { tab = 1; scanTarget = vm::handleBarcodeScan; showScanner = true },
                         onOpenInventory = { tab = 2 },
-                        onOpenDrawer = { tab = 4; moreRoute = MoreRoute.DRAWER },
-                        onOpenExpenses = { tab = 4; moreRoute = MoreRoute.DRAWER },
+                        onOpenDrawer = { drawerInitialTab = 0; tab = 4; moreRoute = MoreRoute.DRAWER },
+                        onOpenExpenses = { drawerInitialTab = 1; tab = 4; moreRoute = MoreRoute.DRAWER },
                         onOpenReports = { tab = 4; moreRoute = MoreRoute.REPORTS },
                         onOpenLock = vm::lockNow,
                         onOpenSync = { tab = 4; moreRoute = MoreRoute.CLOUD }
@@ -206,25 +207,61 @@ private fun LankaPosRoot(vm: MainViewModel) {
                     )
                     3 -> CustomersScreen(
                         shop = curShop, customers = customers, ledger = ledger, sales = sales,
-                        onSave = vm::saveCustomer, onDelete = vm::deleteCustomer, onPayDebt = vm::payCustomerDebt
+                        onSave = vm::saveCustomer, onDelete = vm::deleteCustomer, onPayDebt = vm::payCustomerDebt,
+                        onNotify = vm::notify
                     )
                     4 -> when (moreRoute) {
-                        MoreRoute.HUB -> MoreHubScreen(curShop.name, activeCashier, openSession != null, pendingSync, { moreRoute = it }, vm::lockNow)
-                        MoreRoute.BILLS -> BillsAndReturnsScreen(curShop, sales, saleItems, vm.canRefundCancel, { moreRoute = MoreRoute.HUB }, { sl, q, r, ex ->
-                            vm.returnOrExchange(sl, q, r, ex) { moreRoute = MoreRoute.HUB; tab = 1 }
-                        }, vm::notify)
-                        MoreRoute.SUPPLIERS -> SuppliersAndPurchasesScreen(curShop, suppliers, purchases, products, { moreRoute = MoreRoute.HUB }, vm::saveSupplier, vm::createPurchase, vm::receivePo)
-                        MoreRoute.DRAWER -> ExpensesAndDrawerScreen(curShop, expenses, openSession, sessions, drawerEntries, { moreRoute = MoreRoute.HUB }, vm::addExpense, vm::deleteExpense, vm::openDrawerSession, vm::drawerCashMove, vm::closeDrawerSession)
+                        MoreRoute.HUB -> MoreHubScreen(curShop.name, activeCashier, openSession != null, pendingSync, {
+                            if (it == MoreRoute.DRAWER) drawerInitialTab = 0
+                            moreRoute = it
+                        }, vm::lockNow)
+                        MoreRoute.BILLS -> BillsAndReturnsScreen(
+                            shop = curShop, sales = sales, allItems = saleItems, canRefund = vm.canRefundCancel,
+                            onBack = { moreRoute = MoreRoute.HUB },
+                            onReturnOrExchange = { sl, q, r, ex ->
+                                vm.returnOrExchange(sl, q, r, ex) { moreRoute = MoreRoute.HUB; tab = 1 }
+                            },
+                            onCancelSale = vm::cancelSale,
+                            onNotify = vm::notify
+                        )
+                        MoreRoute.SUPPLIERS -> SuppliersAndPurchasesScreen(
+                            shop = curShop, suppliers = suppliers, purchases = purchases, products = products,
+                            onBack = { moreRoute = MoreRoute.HUB },
+                            onSaveSupplier = vm::saveSupplier,
+                            onDeleteSupplier = vm::deleteSupplier,
+                            onPaySupplier = vm::paySupplierDebt,
+                            onCreatePurchase = vm::createPurchase,
+                            onReceivePo = vm::receivePo
+                        )
+                        MoreRoute.DRAWER -> ExpensesAndDrawerScreen(
+                            shop = curShop, expenses = expenses, openSession = openSession,
+                            sessions = sessions, entries = drawerEntries, initialTab = drawerInitialTab,
+                            onBack = { moreRoute = MoreRoute.HUB },
+                            onAddExpense = vm::addExpense, onDeleteExpense = vm::deleteExpense,
+                            onOpenSession = vm::openDrawerSession, onCashMove = vm::drawerCashMove,
+                            onCloseSession = vm::closeDrawerSession
+                        )
                         MoreRoute.REPORTS -> ReportsScreen(curShop, products, sales, expenses, customers, suppliers, { moreRoute = MoreRoute.HUB }, vm::notify)
                         MoreRoute.BRANCHES -> BranchesScreen(curShop, branches, products, transfers, { moreRoute = MoreRoute.HUB }, vm::selectBranch, vm::saveBranch, vm::transferStock)
                         MoreRoute.BATCHES -> BatchesScreen(curShop, products, batches, { moreRoute = MoreRoute.HUB }, vm::saveBatch, vm::deleteBatch)
-                        MoreRoute.PRINTER -> PrinterSetupScreen(curShop, { moreRoute = MoreRoute.HUB }, vm::updateShop, vm::notify)
+                        MoreRoute.RECEIPT_DESIGN -> ReceiptCustomizerScreen(curShop, vm::updateShop, { moreRoute = MoreRoute.HUB }, vm::notify)
+                        MoreRoute.PRINTER -> PrinterSetupScreen(
+                            shop = curShop,
+                            onBack = { moreRoute = MoreRoute.HUB },
+                            onOpenReceiptDesigner = { moreRoute = MoreRoute.RECEIPT_DESIGN },
+                            onSaveShop = vm::updateShop,
+                            onNotify = vm::notify
+                        )
                         MoreRoute.STAFF -> StaffAndRolesScreen(curShop, staff, auditLogs, { moreRoute = MoreRoute.HUB }, vm::saveStaff)
                         MoreRoute.BUSINESSES -> BusinessProfilesScreen(allShops, curShop.id, vm::switchShop, vm::createNewShop) { moreRoute = MoreRoute.HUB }
                         MoreRoute.CLOUD -> CloudSyncScreen(vm.isFirebaseConfigured, syncState, pendingSync, lastSyncMs, vm::syncCloudNow, { moreRoute = MoreRoute.HUB }, vm::notify)
                         MoreRoute.SETTINGS -> {
                             val appDb = (androidx.compose.ui.platform.LocalContext.current.applicationContext as LankaPosApp).database
-                            AppSettingsScreen(curShop, appDb, language, darkMode, lockEnabled, ownerPinHash.isNotBlank(), vm::setLanguage, vm::setDarkMode, vm::setLockEnabled, vm::setOwnerPin, vm::updateShop, { moreRoute = MoreRoute.HUB }, vm::notify)
+                            AppSettingsScreen(
+                                curShop, appDb, language, darkMode, lockEnabled, ownerPinHash.isNotBlank(),
+                                vm::setLanguage, vm::setDarkMode, vm::setLockEnabled, vm::setOwnerPin,
+                                vm::updateShop, { moreRoute = MoreRoute.RECEIPT_DESIGN }, { moreRoute = MoreRoute.HUB }, vm::notify
+                            )
                         }
                         MoreRoute.STATUS -> SystemStatusScreen(curShop, vm.isFirebaseConfigured, lastSyncMs, pendingSync, products.size, sales.size, customers.size) { moreRoute = MoreRoute.HUB }
                     }

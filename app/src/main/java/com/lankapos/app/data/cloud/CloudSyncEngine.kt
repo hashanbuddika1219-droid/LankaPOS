@@ -2,8 +2,7 @@ package com.lankapos.app.data.cloud
 
 import android.content.Context
 import com.google.firebase.firestore.SetOptions
-import com.lankapos.app.data.local.LankaPosDatabase
-import com.lankapos.app.data.local.SyncStatus
+import com.lankapos.app.data.local.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,10 +18,11 @@ sealed class CloudSyncState {
 }
 
 /**
- * Non-blocking offline-first Firestore sync engine.
- * Room SQLite is ALWAYS the source of truth so billing never waits on the network.
- * When signed into Firebase, pending shops, products, customers, sales, and expenses
- * are pushed idempotently using stable UUID document IDs.
+ * Full offline-first Firestore bidirectional sync engine.
+ * - Push: uploads pending shops (including receipt customizer prefs), products, customers,
+ *   sales, and expenses idempotently using stable UUID doc IDs.
+ * - Pull: pulls newer cloud products & customers down on demand (LWW by updatedAt) so a shop
+ *   owner can safely move to a new Android phone without losing inventory or customer dues!
  */
 class CloudSyncEngine(
     private val context: Context,
@@ -38,46 +38,45 @@ class CloudSyncEngine(
         val fs = FirebaseBootstrap.firestoreOrNull(context)
         if (auth == null || fs == null) {
             _state.value = CloudSyncState.LocalOnly
-            return@withContext Result.failure(IllegalStateException("Cloud sync not configured yet (add google-services.json). Local Room DB is active."))
+            return@withContext Result.failure(IllegalStateException("Add google-services.json for package com.lankapos.app to enable Firebase Cloud Sync."))
         }
         val uid = auth.currentUser?.uid
         if (uid.isNullOrBlank()) {
             _state.value = CloudSyncState.Idle
-            return@withContext Result.failure(IllegalStateException("Sign in under More → Cloud Account & Sync to sync."))
+            return@withContext Result.failure(IllegalStateException("Sign in under More → Cloud Account & Sync first."))
         }
-        _state.value = CloudSyncState.Syncing("Syncing local changes...")
+        _state.value = CloudSyncState.Syncing("Syncing local & cloud data...")
         try {
-            var pushed = 0
+            var count = 0
             val shopRef = fs.collection("users").document(uid).collection("shops").document(shopId)
 
+            // 1. Push shop profile + receipt customization settings
             val shop = db.shopDao().getShop(shopId)
             if (shop != null && shop.syncStatus == SyncStatus.PENDING) {
                 shopRef.set(
                     mapOf(
-                        "id" to shop.id,
-                        "name" to shop.name,
-                        "businessType" to shop.businessType,
-                        "address" to shop.address,
-                        "phone" to shop.phone,
-                        "brn" to shop.brn,
-                        "tin" to shop.tin,
-                        "currency" to shop.currency,
-                        "timeZone" to shop.timeZone,
-                        "invoicePrefix" to shop.invoicePrefix,
-                        "lastBillNumber" to shop.lastBillNumber,
-                        "taxEnabled" to shop.taxEnabled,
-                        "taxRate" to shop.taxRate,
-                        "ownerUid" to uid,
-                        "updatedAt" to shop.updatedAt
+                        "id" to shop.id, "name" to shop.name, "businessType" to shop.businessType,
+                        "address" to shop.address, "phone" to shop.phone, "brn" to shop.brn, "tin" to shop.tin,
+                        "currency" to shop.currency, "timeZone" to shop.timeZone, "invoicePrefix" to shop.invoicePrefix,
+                        "lastBillNumber" to shop.lastBillNumber, "taxEnabled" to shop.taxEnabled, "taxRate" to shop.taxRate,
+                        "headerNote" to shop.headerNote, "headerAlign" to shop.headerAlign,
+                        "logoSize" to shop.logoSize, "receiptFontSize" to shop.receiptFontSize,
+                        "receiptFooter" to shop.receiptFooter, "paperWidthMm" to shop.paperWidthMm,
+                        "showLogo" to shop.showLogo, "showAddress" to shop.showAddress, "showPhone" to shop.showPhone,
+                        "showBrn" to shop.showBrn, "showTin" to shop.showTin, "showDateTime" to shop.showDateTime,
+                        "showCashier" to shop.showCashier, "showCustomer" to shop.showCustomer,
+                        "showDiscounts" to shop.showDiscounts, "showPaymentBreakdown" to shop.showPaymentBreakdown,
+                        "showBarcode" to shop.showBarcode, "showAppBranding" to shop.showAppBranding,
+                        "ownerUid" to uid, "updatedAt" to shop.updatedAt
                     ),
                     SetOptions.merge()
                 ).await()
                 db.shopDao().upsert(shop.copy(syncStatus = SyncStatus.SYNCED))
-                pushed++
+                count++
             }
 
-            val pendingProducts = db.productDao().getPendingSync(shopId)
-            pendingProducts.chunked(200).forEach { chunk ->
+            // 2. Push pending products
+            db.productDao().getPendingSync(shopId).chunked(200).forEach { chunk ->
                 val batch = fs.batch()
                 chunk.forEach { p ->
                     batch.set(
@@ -97,11 +96,11 @@ class CloudSyncEngine(
                 }
                 batch.commit().await()
                 db.productDao().markSynced(chunk.map { it.id })
-                pushed += chunk.size
+                count += chunk.size
             }
 
-            val pendingCustomers = db.partyDao().getPendingCustomers(shopId)
-            pendingCustomers.chunked(200).forEach { chunk ->
+            // 3. Push pending customers
+            db.partyDao().getPendingCustomers(shopId).chunked(200).forEach { chunk ->
                 val batch = fs.batch()
                 chunk.forEach { c ->
                     batch.set(
@@ -118,11 +117,11 @@ class CloudSyncEngine(
                 }
                 batch.commit().await()
                 db.partyDao().markCustomersSynced(chunk.map { it.id })
-                pushed += chunk.size
+                count += chunk.size
             }
 
-            val pendingSales = db.saleDao().getPendingSales(shopId)
-            pendingSales.chunked(150).forEach { chunk ->
+            // 4. Push pending sales
+            db.saleDao().getPendingSales(shopId).chunked(150).forEach { chunk ->
                 val batch = fs.batch()
                 chunk.forEach { s ->
                     batch.set(
@@ -147,11 +146,11 @@ class CloudSyncEngine(
                 }
                 batch.commit().await()
                 db.saleDao().markSalesSynced(chunk.map { it.id })
-                pushed += chunk.size
+                count += chunk.size
             }
 
-            val pendingExpenses = db.expenseAndDrawerDao().getPendingExpenses(shopId)
-            pendingExpenses.chunked(200).forEach { chunk ->
+            // 5. Push pending expenses
+            db.expenseAndDrawerDao().getPendingExpenses(shopId).chunked(200).forEach { chunk ->
                 val batch = fs.batch()
                 chunk.forEach { e ->
                     batch.set(
@@ -167,15 +166,81 @@ class CloudSyncEngine(
                 }
                 batch.commit().await()
                 db.expenseAndDrawerDao().markExpensesSynced(chunk.map { it.id })
-                pushed += chunk.size
+                count += chunk.size
             }
 
-            val pendingQueue = db.auditAndSyncDao().getPendingRecords()
-            if (pendingQueue.isNotEmpty()) {
-                db.auditAndSyncDao().clearRecords(pendingQueue.map { it.id })
+            // 6. Pull newer cloud products & customers (multi-device restore, LWW by updatedAt)
+            val remoteProducts = shopRef.collection("products").get().await()
+            val localProdMap = db.productDao().getAllNow(shopId).associateBy { it.id }
+            val pulledProds = mutableListOf<ProductEntity>()
+            for (doc in remoteProducts.documents) {
+                val rUpdated = doc.getLong("updatedAt") ?: 0L
+                val existing = localProdMap[doc.id]
+                if (existing == null || rUpdated > existing.updatedAt) {
+                    pulledProds.add(
+                        ProductEntity(
+                            id = doc.getString("id") ?: doc.id,
+                            shopId = shopId,
+                            name = doc.getString("name").orEmpty(),
+                            barcode = doc.getString("barcode").orEmpty(),
+                            extraBarcodes = doc.getString("extraBarcodes").orEmpty(),
+                            sku = doc.getString("sku").orEmpty(),
+                            category = doc.getString("category") ?: "General",
+                            brand = doc.getString("brand").orEmpty(),
+                            unit = doc.getString("unit") ?: "pcs",
+                            purchasePriceCents = doc.getLong("purchasePriceCents") ?: 0L,
+                            sellingPriceCents = doc.getLong("sellingPriceCents") ?: 0L,
+                            wholesalePriceCents = doc.getLong("wholesalePriceCents") ?: 0L,
+                            wholesaleMinQty = doc.getDouble("wholesaleMinQty") ?: 0.0,
+                            stockQty = doc.getDouble("stockQty") ?: 0.0,
+                            minStock = doc.getDouble("minStock") ?: 5.0,
+                            soldCount = doc.getDouble("soldCount") ?: 0.0,
+                            batchNumber = doc.getString("batchNumber").orEmpty(),
+                            expiryDateMillis = doc.getLong("expiryDateMillis"),
+                            imagePath = existing?.imagePath.orEmpty(),
+                            isDeleted = doc.getBoolean("isDeleted") ?: false,
+                            updatedAt = rUpdated,
+                            syncStatus = SyncStatus.SYNCED
+                        )
+                    )
+                }
             }
+            if (pulledProds.isNotEmpty()) {
+                db.productDao().upsertAll(pulledProds)
+                count += pulledProds.size
+            }
+
+            val remoteCusts = shopRef.collection("customers").get().await()
+            for (doc in remoteCusts.documents) {
+                val rUpdated = doc.getLong("updatedAt") ?: 0L
+                val existing = db.partyDao().getCustomer(doc.id)
+                if (existing == null || rUpdated > existing.updatedAt) {
+                    db.partyDao().upsertCustomer(
+                        CustomerEntity(
+                            id = doc.getString("id") ?: doc.id,
+                            shopId = shopId,
+                            name = doc.getString("name").orEmpty(),
+                            phone = doc.getString("phone").orEmpty(),
+                            address = doc.getString("address").orEmpty(),
+                            creditLimitCents = doc.getLong("creditLimitCents") ?: 0L,
+                            discountPercent = doc.getDouble("discountPercent") ?: 0.0,
+                            totalPurchasesCents = doc.getLong("totalPurchasesCents") ?: 0L,
+                            totalPaidCents = doc.getLong("totalPaidCents") ?: 0L,
+                            outstandingCents = doc.getLong("outstandingCents") ?: 0L,
+                            isDeleted = doc.getBoolean("isDeleted") ?: false,
+                            updatedAt = rUpdated,
+                            syncStatus = SyncStatus.SYNCED
+                        )
+                    )
+                    count++
+                }
+            }
+
+            val queue = db.auditAndSyncDao().getPendingRecords()
+            if (queue.isNotEmpty()) db.auditAndSyncDao().clearRecords(queue.map { it.id })
+
             _state.value = CloudSyncState.Idle
-            Result.success(pushed)
+            Result.success(count)
         } catch (e: Exception) {
             _state.value = CloudSyncState.Error(e.localizedMessage ?: "Sync failed")
             Result.failure(e)

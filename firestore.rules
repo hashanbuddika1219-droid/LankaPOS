@@ -42,7 +42,7 @@ rules_version = '2';
 // ===============================================================
 //
 // Path: /users/{uid}/shops/{shopId}  [SYNCED by CloudSyncEngine]
-//   Exact fields (15):
+//   Required base fields (15):
 //   - id: string (required, 1..128, == shopId, immutable)
 //   - name: string (required, 1..160)
 //   - businessType: string (required, 0..100)
@@ -58,6 +58,25 @@ rules_version = '2';
 //   - taxRate: number (required, 0..100)
 //   - ownerUid: string (required, == uid, immutable)
 //   - updatedAt: int (required, epoch millis 0..9999999999999)
+//   Optional receipt customizer fields added in v1.1.0 (18; total 33):
+//   - headerNote: string (optional, 0..200)
+//   - headerAlign: string (optional, enum CENTER|LEFT)
+//   - logoSize: string (optional, enum SMALL|MEDIUM|LARGE)
+//   - receiptFontSize: string (optional, enum COMPACT|NORMAL|LARGE)
+//   - receiptFooter: string (optional, 0..500)
+//   - paperWidthMm: int (optional, 58 or 80)
+//   - showLogo: bool (optional)
+//   - showAddress: bool (optional)
+//   - showPhone: bool (optional)
+//   - showBrn: bool (optional)
+//   - showTin: bool (optional)
+//   - showDateTime: bool (optional)
+//   - showCashier: bool (optional)
+//   - showCustomer: bool (optional)
+//   - showDiscounts: bool (optional)
+//   - showPaymentBreakdown: bool (optional)
+//   - showBarcode: bool (optional)
+//   - showAppBranding: bool (optional)
 //
 // Path: /users/{uid}/shops/{shopId}/products/{productId}  [SYNCED]
 //   Exact fields (21):
@@ -190,6 +209,10 @@ service cloud.firestore {
       return !(field in data) || data[field] is bool;
     }
 
+    function isOptionalEnum(data, field, allowedValues) {
+      return !(field in data) || (data[field] is string && data[field] in allowedValues);
+    }
+
     function isValidEmail(email) {
       return email is string &&
         email.size() <= 160 &&
@@ -255,11 +278,24 @@ service cloud.firestore {
     // ===============================================================
 
     function isValidShop(data, uid, shopId) {
-      return hasExactFields(data, [
-          'id', 'name', 'businessType', 'address', 'phone', 'brn', 'tin',
-          'currency', 'timeZone', 'invoicePrefix', 'lastBillNumber',
-          'taxEnabled', 'taxRate', 'ownerUid', 'updatedAt'
-        ]) &&
+      return hasRequiredAndAllowedFields(
+          data,
+          [
+            'id', 'name', 'businessType', 'address', 'phone', 'brn', 'tin',
+            'currency', 'timeZone', 'invoicePrefix', 'lastBillNumber',
+            'taxEnabled', 'taxRate', 'ownerUid', 'updatedAt'
+          ],
+          [
+            'id', 'name', 'businessType', 'address', 'phone', 'brn', 'tin',
+            'currency', 'timeZone', 'invoicePrefix', 'lastBillNumber',
+            'taxEnabled', 'taxRate', 'ownerUid', 'updatedAt',
+            'headerNote', 'headerAlign', 'logoSize', 'receiptFontSize',
+            'receiptFooter', 'paperWidthMm',
+            'showLogo', 'showAddress', 'showPhone', 'showBrn', 'showTin',
+            'showDateTime', 'showCashier', 'showCustomer', 'showDiscounts',
+            'showPaymentBreakdown', 'showBarcode', 'showAppBranding'
+          ]
+        ) &&
         data.id == shopId &&
         isBoundedString(data.id, 1, 128) &&
         data.ownerUid == uid &&
@@ -275,7 +311,25 @@ service cloud.firestore {
         data.lastBillNumber is int && data.lastBillNumber >= 0 && data.lastBillNumber <= 999999999999 &&
         data.taxEnabled is bool &&
         isNonNegNumber(data.taxRate, 100) &&
-        isEpochMillis(data.updatedAt);
+        isEpochMillis(data.updatedAt) &&
+        isOptionalBoundedString(data, 'headerNote', 0, 200) &&
+        isOptionalEnum(data, 'headerAlign', ['CENTER', 'LEFT']) &&
+        isOptionalEnum(data, 'logoSize', ['SMALL', 'MEDIUM', 'LARGE']) &&
+        isOptionalEnum(data, 'receiptFontSize', ['COMPACT', 'NORMAL', 'LARGE']) &&
+        isOptionalBoundedString(data, 'receiptFooter', 0, 500) &&
+        (!('paperWidthMm' in data) || (data.paperWidthMm is int && data.paperWidthMm in [58, 80])) &&
+        isOptionalBool(data, 'showLogo') &&
+        isOptionalBool(data, 'showAddress') &&
+        isOptionalBool(data, 'showPhone') &&
+        isOptionalBool(data, 'showBrn') &&
+        isOptionalBool(data, 'showTin') &&
+        isOptionalBool(data, 'showDateTime') &&
+        isOptionalBool(data, 'showCashier') &&
+        isOptionalBool(data, 'showCustomer') &&
+        isOptionalBool(data, 'showDiscounts') &&
+        isOptionalBool(data, 'showPaymentBreakdown') &&
+        isOptionalBool(data, 'showBarcode') &&
+        isOptionalBool(data, 'showAppBranding');
     }
 
     function isValidProduct(data, uid, shopId, productId) {

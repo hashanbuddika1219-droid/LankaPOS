@@ -1,5 +1,7 @@
 package com.lankapos.app.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -20,6 +23,7 @@ import com.lankapos.app.core.Money
 import com.lankapos.app.data.local.*
 import com.lankapos.app.ui.components.EmptyBox
 import com.lankapos.app.ui.components.PosCard
+import com.lankapos.app.ui.components.PosChip
 import com.lankapos.app.ui.components.StatusBadge
 import com.lankapos.app.ui.components.TopBarHeader
 import com.lankapos.app.ui.theme.*
@@ -32,39 +36,61 @@ fun SuppliersAndPurchasesScreen(
     products: List<ProductEntity>,
     onBack: () -> Unit,
     onSaveSupplier: (SupplierEntity) -> Unit,
+    onDeleteSupplier: (String) -> Unit,
+    onPaySupplier: (SupplierEntity, Long, String, String) -> Unit,
     onCreatePurchase: (SupplierEntity, List<Pair<ProductEntity, Pair<Double, Long>>>, Long, Boolean, String) -> Unit,
     onReceivePo: (PurchaseEntity) -> Unit
 ) {
+    val context = LocalContext.current
     val cur = shop.currency
     var tab by remember { mutableIntStateOf(0) }
-    var showAddSup by remember { mutableStateOf(false) }
+    var editingSup by remember { mutableStateOf<SupplierEntity?>(null) }
+    var showSupDialog by remember { mutableStateOf(false) }
+    var payingSup by remember { mutableStateOf<SupplierEntity?>(null) }
+    var deleteSupTarget by remember { mutableStateOf<SupplierEntity?>(null) }
     var showAddPo by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(Modifier.fillMaxSize()) {
             TopBarHeader("Suppliers & Purchases", onBack)
             Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = tab == 0, onClick = { tab = 0 }, label = { Text("Suppliers (${suppliers.size})") })
-                FilterChip(selected = tab == 1, onClick = { tab = 1 }, label = { Text("Purchases (${purchases.size})") })
+                PosChip("Suppliers (${suppliers.size})", tab == 0, { tab = 0 })
+                PosChip("Purchases (${purchases.size})", tab == 1, { tab = 1 })
             }
             if (tab == 0) {
                 if (suppliers.isEmpty()) EmptyBox(Icons.Default.LocalShipping, "No suppliers yet", "Add suppliers to create POs and receive stock.")
-                else LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                else LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 84.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(suppliers, key = { it.id }) { s ->
                         PosCard {
-                            Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Column {
-                                    Text(s.name, fontWeight = FontWeight.Bold)
-                                    Text(s.phone.ifBlank { s.address }, style = MaterialTheme.typography.labelSmall, color = InkSubtle)
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(s.name, fontWeight = FontWeight.Bold)
+                                        Text(listOf(s.phone, s.address).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "No phone" }, style = MaterialTheme.typography.labelSmall, color = InkSubtle)
+                                    }
+                                    StatusBadge("Due ${Money.format(s.outstandingCents, cur)}", if (s.outstandingCents > 0) AmberWarn else EmeraldPay, if (s.outstandingCents > 0) AmberBg else EmeraldBg)
                                 }
-                                StatusBadge("Due ${Money.format(s.outstandingCents, cur)}", if (s.outstandingCents > 0) AmberWarn else EmeraldPay, if (s.outstandingCents > 0) AmberBg else EmeraldBg)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedButton(onClick = { payingSup = s }) { Text("Pay Due") }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (s.phone.isNotBlank()) {
+                                            IconButton(onClick = {
+                                                runCatching {
+                                                    context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${s.phone.trim()}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                                }
+                                            }) { Icon(Icons.Default.Call, "Call", tint = EmeraldPay) }
+                                        }
+                                        IconButton(onClick = { editingSup = s; showSupDialog = true }) { Icon(Icons.Default.Edit, "Edit") }
+                                        IconButton(onClick = { deleteSupTarget = s }) { Icon(Icons.Default.DeleteOutline, "Delete", tint = RoseDanger) }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             } else {
                 if (purchases.isEmpty()) EmptyBox(Icons.Default.ShoppingCart, "No purchases yet", "Tap + to create a Purchase Order or receive stock.")
-                else LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                else LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 84.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(purchases, key = { it.id }) { po ->
                         PosCard {
                             Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -82,18 +108,19 @@ fun SuppliersAndPurchasesScreen(
             }
         }
         FloatingActionButton(
-            onClick = { if (tab == 0) showAddSup = true else showAddPo = true },
+            onClick = { if (tab == 0) { editingSup = null; showSupDialog = true } else showAddPo = true },
             containerColor = BrandBlue, contentColor = Color.White,
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
         ) { Icon(Icons.Default.Add, "Add") }
     }
 
-    if (showAddSup) {
-        var name by remember { mutableStateOf("") }
-        var phone by remember { mutableStateOf("") }
-        var addr by remember { mutableStateOf("") }
+    if (showSupDialog) {
+        var name by remember { mutableStateOf(editingSup?.name.orEmpty()) }
+        var phone by remember { mutableStateOf(editingSup?.phone.orEmpty()) }
+        var addr by remember { mutableStateOf(editingSup?.address.orEmpty()) }
         AlertDialog(
-            onDismissRequest = { showAddSup = false }, title = { Text("Add Supplier") },
+            onDismissRequest = { showSupDialog = false },
+            title = { Text(if (editingSup == null) "Add Supplier" else "Edit Supplier") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Supplier Name*") }, singleLine = true)
@@ -101,8 +128,54 @@ fun SuppliersAndPurchasesScreen(
                     OutlinedTextField(value = addr, onValueChange = { addr = it }, label = { Text("Address") })
                 }
             },
-            confirmButton = { Button(enabled = name.isNotBlank(), onClick = { onSaveSupplier(SupplierEntity("", shop.id, name.trim(), phone.trim(), addr.trim())); showAddSup = false }) { Text("Save") } },
-            dismissButton = { TextButton(onClick = { showAddSup = false }) { Text("Cancel") } }
+            confirmButton = {
+                Button(enabled = name.isNotBlank(), onClick = {
+                    onSaveSupplier((editingSup ?: SupplierEntity("", shop.id, name.trim())).copy(name = name.trim(), phone = phone.trim(), address = addr.trim()))
+                    showSupDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showSupDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    payingSup?.let { s ->
+        var amt by remember { mutableStateOf(Money.formatInput(s.outstandingCents)) }
+        var method by remember { mutableStateOf("CASH") }
+        var note by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { payingSup = null },
+            title = { Text("Pay ${s.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Outstanding: ${Money.format(s.outstandingCents, cur)}", color = AmberWarn, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("CASH", "BANK", "CARD").forEach { m -> PosChip(m, method == m, { method = m }) }
+                    }
+                    OutlinedTextField(value = amt, onValueChange = { amt = it }, label = { Text("Amount ($cur)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Note") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                Button(enabled = Money.parseToCents(amt) > 0L, onClick = {
+                    onPaySupplier(s, Money.parseToCents(amt), method, note)
+                    payingSup = null
+                }) { Text("Record Payment") }
+            },
+            dismissButton = { TextButton(onClick = { payingSup = null }) { Text("Cancel") } }
+        )
+    }
+
+    deleteSupTarget?.let { s ->
+        AlertDialog(
+            onDismissRequest = { deleteSupTarget = null },
+            title = { Text("Delete ${s.name}?") },
+            text = { Text("Past purchase history remains intact.") },
+            confirmButton = {
+                Button(colors = ButtonDefaults.buttonColors(containerColor = RoseDanger), onClick = {
+                    onDeleteSupplier(s.id); deleteSupTarget = null
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { deleteSupTarget = null }) { Text("Cancel") } }
         )
     }
 
@@ -119,10 +192,10 @@ fun SuppliersAndPurchasesScreen(
                     if (suppliers.isEmpty() || products.isEmpty()) Text("Add at least 1 supplier and 1 product first.", color = RoseDanger)
                     else {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(suppliers) { s -> FilterChip(selected = sup?.id == s.id, onClick = { sup = s }, label = { Text(s.name) }) }
+                            items(suppliers) { s -> PosChip(s.name, sup?.id == s.id, { sup = s }) }
                         }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(products.take(30)) { p -> FilterChip(selected = prod?.id == p.id, onClick = { prod = p; costStr = Money.formatInput(p.purchasePriceCents) }, label = { Text(p.name.take(16)) }) }
+                            items(products.take(30)) { p -> PosChip(p.name.take(16), prod?.id == p.id, { prod = p; costStr = Money.formatInput(p.purchasePriceCents) }) }
                         }
                         OutlinedTextField(value = qtyStr, onValueChange = { qtyStr = it }, label = { Text("Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
                         OutlinedTextField(value = costStr, onValueChange = { costStr = it }, label = { Text("Unit Cost ($cur)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
@@ -151,6 +224,7 @@ fun ExpensesAndDrawerScreen(
     openSession: CashDrawerSessionEntity?,
     sessions: List<CashDrawerSessionEntity>,
     entries: List<CashDrawerEntryEntity>,
+    initialTab: Int = 0,
     onBack: () -> Unit,
     onAddExpense: (String, String, Long, Boolean) -> Unit,
     onDeleteExpense: (String) -> Unit,
@@ -159,7 +233,7 @@ fun ExpensesAndDrawerScreen(
     onCloseSession: (CashDrawerSessionEntity, Long) -> Unit
 ) {
     val cur = shop.currency
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by remember(initialTab) { mutableIntStateOf(initialTab) }
     var showExpDialog by remember { mutableStateOf(false) }
     var moveType by remember { mutableStateOf<String?>(null) }
 
@@ -167,8 +241,8 @@ fun ExpensesAndDrawerScreen(
         Column(Modifier.fillMaxSize()) {
             TopBarHeader("Expenses & Cash Drawer", onBack)
             Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = tab == 0, onClick = { tab = 0 }, label = { Text("Cash Drawer") })
-                FilterChip(selected = tab == 1, onClick = { tab = 1 }, label = { Text("Expenses (${expenses.size})") })
+                PosChip("Cash Drawer", tab == 0, { tab = 0 })
+                PosChip("Expenses (${expenses.size})", tab == 1, { tab = 1 })
             }
             if (tab == 0) {
                 LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -230,7 +304,7 @@ fun ExpensesAndDrawerScreen(
                     }
                 }
             } else {
-                LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 84.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(expenses, key = { it.id }) { exp ->
                         PosCard {
                             Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -266,7 +340,7 @@ fun ExpensesAndDrawerScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("SUPPLIES", "RENT", "UTILITIES", "SALARY", "TRANSPORT", "OTHER").forEach { c ->
-                            item { FilterChip(selected = cat == c, onClick = { cat = c }, label = { Text(c) }) }
+                            item { PosChip(c, cat == c, { cat = c }) }
                         }
                     }
                     OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Description") }, singleLine = true)

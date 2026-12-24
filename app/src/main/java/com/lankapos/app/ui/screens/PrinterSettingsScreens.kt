@@ -30,6 +30,7 @@ import com.lankapos.app.hardware.PrinterConnState
 import com.lankapos.app.hardware.ThermalPrinter
 import com.lankapos.app.i18n.AppLanguage
 import com.lankapos.app.ui.components.PosCard
+import com.lankapos.app.ui.components.PosChip
 import com.lankapos.app.ui.components.StatusBadge
 import com.lankapos.app.ui.components.TopBarHeader
 import com.lankapos.app.ui.theme.*
@@ -39,6 +40,7 @@ import kotlinx.coroutines.launch
 fun PrinterSetupScreen(
     shop: ShopEntity,
     onBack: () -> Unit,
+    onOpenReceiptDesigner: () -> Unit,
     onSaveShop: (ShopEntity) -> Unit,
     onNotify: (String) -> Unit
 ) {
@@ -101,17 +103,22 @@ fun PrinterSetupScreen(
                         Text("Connection Type", fontWeight = FontWeight.Bold)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf("BLUETOOTH", "BLE", "WIFI", "USB", "NONE").forEach { t ->
-                                item { FilterChip(selected = type == t, onClick = { type = t }, label = { Text(t) }) }
+                                item { PosChip(t, type == t, { type = t }) }
                             }
                         }
                         Text("Paper Width", fontWeight = FontWeight.Bold)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(selected = paperMm == 58, onClick = { paperMm = 58 }, label = { Text("58mm (Standard)") })
-                            FilterChip(selected = paperMm == 80, onClick = { paperMm = 80 }, label = { Text("80mm (Wide)") })
+                            PosChip("58mm (Standard)", paperMm == 58, { paperMm = 58 })
+                            PosChip("80mm (Wide)", paperMm == 80, { paperMm = 80 })
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("Auto-print receipt after checkout")
                             Switch(checked = autoPrint, onCheckedChange = { autoPrint = it })
+                        }
+                        OutlinedButton(onClick = onOpenReceiptDesigner, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.Palette, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Customize Receipt & Logo")
                         }
                     }
                 }
@@ -218,6 +225,7 @@ fun AppSettingsScreen(
     onLockEnabled: (Boolean) -> Unit,
     onSetOwnerPin: (String) -> Boolean,
     onSaveShop: (ShopEntity) -> Unit,
+    onOpenReceiptDesigner: () -> Unit,
     onBack: () -> Unit,
     onNotify: (String) -> Unit
 ) {
@@ -231,6 +239,7 @@ fun AppSettingsScreen(
     var prefix by remember(shop.invoicePrefix) { mutableStateOf(shop.invoicePrefix) }
     var taxEnabled by remember(shop.taxEnabled) { mutableStateOf(shop.taxEnabled) }
     var taxRate by remember(shop.taxRate) { mutableStateOf(shop.taxRate.toString()) }
+    var autoSync by remember(shop.autoSyncEnabled) { mutableStateOf(shop.autoSyncEnabled) }
     var footer by remember(shop.receiptFooter) { mutableStateOf(shop.receiptFooter) }
     var pinInput by remember { mutableStateOf("") }
 
@@ -243,12 +252,19 @@ fun AppSettingsScreen(
                         Text("Language (English / සිංහල / தமிழ்)", fontWeight = FontWeight.Bold)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             AppLanguage.entries.forEach { l ->
-                                FilterChip(selected = language == l, onClick = { onLanguage(l) }, label = { Text(l.label) })
+                                PosChip(l.label, language == l, { onLanguage(l) })
                             }
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("Dark Mode (Optional)")
                             Switch(checked = darkMode, onCheckedChange = onDarkMode)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Auto Cloud Sync (when online)")
+                            Switch(checked = autoSync, onCheckedChange = {
+                                autoSync = it
+                                onSaveShop(shop.copy(autoSyncEnabled = it))
+                            })
                         }
                     }
                 }
@@ -273,8 +289,13 @@ fun AppSettingsScreen(
                             OutlinedTextField(value = taxRate, onValueChange = { taxRate = it }, label = { Text("Tax Rate (%)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                         }
                         OutlinedTextField(value = footer, onValueChange = { footer = it }, label = { Text("Receipt Footer") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedButton(onClick = onOpenReceiptDesigner, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.Palette, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Customize Receipt & Shop Logo")
+                        }
                         Button(onClick = {
-                            onSaveShop(shop.copy(name = shopName.trim(), address = addr.trim(), phone = phone.trim(), brn = brn.trim(), tin = tin.trim(), invoicePrefix = prefix.trim().ifBlank { "INV" }, taxEnabled = taxEnabled, taxRate = (taxRate.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0), receiptFooter = footer.trim()))
+                            onSaveShop(shop.copy(name = shopName.trim(), address = addr.trim(), phone = phone.trim(), brn = brn.trim(), tin = tin.trim(), invoicePrefix = prefix.trim().ifBlank { "INV" }, taxEnabled = taxEnabled, taxRate = (taxRate.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0), receiptFooter = footer.trim(), autoSyncEnabled = autoSync))
                         }, modifier = Modifier.fillMaxWidth()) { Text("Save Business Settings") }
                     }
                 }

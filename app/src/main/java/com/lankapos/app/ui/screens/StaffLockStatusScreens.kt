@@ -33,6 +33,7 @@ import com.lankapos.app.hardware.PrinterConnState
 import com.lankapos.app.hardware.ThermalPrinter
 import com.lankapos.app.ui.components.EmptyBox
 import com.lankapos.app.ui.components.PosCard
+import com.lankapos.app.ui.components.PosChip
 import com.lankapos.app.ui.components.StatusBadge
 import com.lankapos.app.ui.components.TopBarHeader
 import com.lankapos.app.ui.theme.*
@@ -53,8 +54,8 @@ fun StaffAndRolesScreen(
         Column(Modifier.fillMaxSize()) {
             TopBarHeader("Staff, PIN Roles & Audit", onBack)
             Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = tab == 0, onClick = { tab = 0 }, label = { Text("Staff (${staff.size})") })
-                FilterChip(selected = tab == 1, onClick = { tab = 1 }, label = { Text("Audit Log (${auditLogs.size})") })
+                PosChip("Staff (${staff.size})", tab == 0, { tab = 0 })
+                PosChip("Audit Log (${auditLogs.size})", tab == 1, { tab = 1 })
             }
             if (tab == 0) {
                 if (staff.isEmpty()) EmptyBox(Icons.Default.Group, "Owner only mode", "Add Manager, Cashier, Inventory or Custom roles with PIN login.")
@@ -105,7 +106,7 @@ fun StaffAndRolesScreen(
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name*") }, singleLine = true)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("MANAGER", "CASHIER", "INVENTORY", "CUSTOM").forEach { r ->
-                        item { FilterChip(selected = role == r, onClick = { role = r }, label = { Text(r) }) }
+                        item { PosChip(r, role == r, { role = r }) }
                     }
                 }
                 OutlinedTextField(value = pin, onValueChange = { pin = it.filter { c -> c.isDigit() }.take(8) }, label = { Text("4–8 Digit PIN (hashed)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), singleLine = true)

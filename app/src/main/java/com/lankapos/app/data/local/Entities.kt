@@ -35,6 +35,24 @@ data class ShopEntity(
     val printerPort: Int = 9100,
     val autoPrint: Boolean = false,
     val logoPath: String = "",
+    // Receipt Customizer settings
+    val headerNote: String = "",
+    val headerAlign: String = "CENTER", // CENTER, LEFT
+    val logoSize: String = "MEDIUM", // SMALL, MEDIUM, LARGE
+    val receiptFontSize: String = "NORMAL", // COMPACT, NORMAL, LARGE
+    val showLogo: Boolean = true,
+    val showAddress: Boolean = true,
+    val showPhone: Boolean = true,
+    val showBrn: Boolean = true,
+    val showTin: Boolean = true,
+    val showDateTime: Boolean = true,
+    val showCashier: Boolean = true,
+    val showCustomer: Boolean = true,
+    val showDiscounts: Boolean = true,
+    val showPaymentBreakdown: Boolean = true,
+    val showBarcode: Boolean = true,
+    val showAppBranding: Boolean = true,
+    val autoSyncEnabled: Boolean = true,
     val ownerUid: String = "",
     val activeBranchId: String = "main",
     val updatedAt: Long = System.currentTimeMillis(),

@@ -1,5 +1,7 @@
 package com.lankapos.app.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,14 +17,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.lankapos.app.core.Money
 import com.lankapos.app.data.local.*
+import com.lankapos.app.export.ReceiptAndReportExporter
 import com.lankapos.app.i18n.LocalAppStrings
 import com.lankapos.app.ui.components.EmptyBox
 import com.lankapos.app.ui.components.PosCard
+import com.lankapos.app.ui.components.PosChip
 import com.lankapos.app.ui.components.StatusBadge
 import com.lankapos.app.ui.theme.*
 
@@ -34,9 +39,11 @@ fun CustomersScreen(
     sales: List<SaleEntity>,
     onSave: (CustomerEntity) -> Unit,
     onDelete: (String) -> Unit,
-    onPayDebt: (CustomerEntity, Long, String, String) -> Unit
+    onPayDebt: (CustomerEntity, Long, String, String) -> Unit,
+    onNotify: (String) -> Unit
 ) {
     val s = LocalAppStrings.current
+    val context = LocalContext.current
     val cur = shop.currency
     var search by remember { mutableStateOf("") }
     var onlyDue by remember { mutableStateOf(false) }
@@ -64,13 +71,16 @@ fun CustomersScreen(
                     }
                     OutlinedTextField(
                         value = search, onValueChange = { search = it },
-                        placeholder = { Text("Search name or phone...") },
+                        placeholder = { Text("Search name or phone") },
                         leadingIcon = { Icon(Icons.Default.Search, null, tint = BrandBlue) },
+                        trailingIcon = {
+                            if (search.isNotEmpty()) IconButton(onClick = { search = "" }) { Icon(Icons.Default.Close, "Clear") }
+                        },
                         singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = !onlyDue, onClick = { onlyDue = false }, label = { Text(s.all) })
-                        FilterChip(selected = onlyDue, onClick = { onlyDue = true }, label = { Text("Has Credit Due") })
+                        PosChip(s.all, !onlyDue, { onlyDue = false })
+                        PosChip("Has Credit Due", onlyDue, { onlyDue = true })
                     }
                 }
             }
@@ -95,9 +105,16 @@ fun CustomersScreen(
                                         if (c.discountPercent > 0) " • Disc ${c.discountPercent}%" else "",
                                     style = MaterialTheme.typography.labelSmall, color = InkMuted
                                 )
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     OutlinedButton(onClick = { paying = c }) { Text("Collect Pay") }
-                                    Row {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (c.phone.isNotBlank()) {
+                                            IconButton(onClick = {
+                                                runCatching {
+                                                    context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${c.phone.trim()}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                                }.onFailure { onNotify("Cannot open dialer") }
+                                            }) { Icon(Icons.Default.Call, "Call", tint = EmeraldPay) }
+                                        }
                                         TextButton(onClick = { viewingLedger = c }) { Text("Ledger") }
                                         IconButton(onClick = { editing = c; showEditor = true }) { Icon(Icons.Default.Edit, s.edit) }
                                         IconButton(onClick = { onDelete(c.id) }) { Icon(Icons.Default.DeleteOutline, s.delete, tint = RoseDanger) }
@@ -166,7 +183,7 @@ fun CustomersScreen(
                     Text("Outstanding: ${Money.format(c.outstandingCents, cur)}", color = RoseDanger, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("CASH", "CARD", "BANK").forEach { m ->
-                            FilterChip(selected = method == m, onClick = { method = m }, label = { Text(m) })
+                            PosChip(m, method == m, { method = m })
                         }
                     }
                     OutlinedTextField(value = amt, onValueChange = { amt = it }, label = { Text("Amount ($cur)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
@@ -212,7 +229,19 @@ fun CustomersScreen(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { viewingLedger = null }) { Text(s.close) } }
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        ReceiptAndReportExporter.exportCustomerStatementPdf(context, shop, c, entries)
+                            .onFailure { onNotify("Statement PDF failed") }
+                    }) {
+                        Icon(Icons.Default.PictureAsPdf, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("PDF")
+                    }
+                    TextButton(onClick = { viewingLedger = null }) { Text(s.close) }
+                }
+            }
         )
     }
 }

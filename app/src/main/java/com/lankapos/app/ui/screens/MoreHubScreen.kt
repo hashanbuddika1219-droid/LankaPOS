@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -22,7 +23,7 @@ import com.lankapos.app.ui.theme.*
 
 enum class MoreRoute {
     HUB, BILLS, SUPPLIERS, DRAWER, REPORTS, BRANCHES, BATCHES,
-    PRINTER, STAFF, BUSINESSES, CLOUD, SETTINGS, STATUS
+    RECEIPT_DESIGN, PRINTER, STAFF, BUSINESSES, CLOUD, SETTINGS, STATUS
 }
 
 @Composable
@@ -49,7 +50,7 @@ fun MoreHubScreen(
         item {
             PosCard {
                 Column {
-                    HubRow(Icons.Default.ReceiptLong, s.invoices, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.BILLS) }
+                    HubRow(Icons.AutoMirrored.Filled.ReceiptLong, s.invoices, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.BILLS) }
                     HubRow(Icons.Default.LocalShipping, s.suppliers, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.SUPPLIERS) }
                     HubRow(Icons.Default.AccountBalanceWallet, s.cashDrawer, if (openShiftActive) EmeraldPay else BrandBlue, if (openShiftActive) EmeraldBg else BrandBlueSoft) { onNavigate(MoreRoute.DRAWER) }
                     HubRow(Icons.Default.Assessment, s.reports, BrandBlue, BrandBlueSoft, showDivider = false) { onNavigate(MoreRoute.REPORTS) }
@@ -61,6 +62,7 @@ fun MoreHubScreen(
                 Column {
                     HubRow(Icons.Default.Store, s.branches, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.BRANCHES) }
                     HubRow(Icons.Default.EventAvailable, s.batches, AmberWarn, AmberBg) { onNavigate(MoreRoute.BATCHES) }
+                    HubRow(Icons.Default.Palette, "Receipt & Logo Design", BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.RECEIPT_DESIGN) }
                     HubRow(Icons.Default.Print, s.printerSetup, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.PRINTER) }
                     HubRow(Icons.Default.Group, s.staffRoles, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.STAFF) }
                     HubRow(Icons.Default.Business, s.businessProfiles, BrandBlue, BrandBlueSoft, showDivider = false) { onNavigate(MoreRoute.BUSINESSES) }

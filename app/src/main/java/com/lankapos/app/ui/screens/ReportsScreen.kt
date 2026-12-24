@@ -129,10 +129,10 @@ fun ReportsScreen(
             }) { Icon(Icons.Default.PictureAsPdf, "PDF", tint = BrandBlue) }
         })
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(periods.indices.toList()) { i -> FilterChip(selected = period == i, onClick = { period = i }, label = { Text(periods[i]) }) }
+            items(periods.indices.toList()) { i -> com.lankapos.app.ui.components.PosChip(periods[i], period == i, { period = i }) }
         }
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(reportNames.indices.toList()) { i -> FilterChip(selected = activeReport == i, onClick = { activeReport = i }, label = { Text(reportNames[i]) }) }
+            items(reportNames.indices.toList()) { i -> com.lankapos.app.ui.components.PosChip(reportNames[i], activeReport == i, { activeReport = i }) }
         }
         LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(rows) { (k, v) ->

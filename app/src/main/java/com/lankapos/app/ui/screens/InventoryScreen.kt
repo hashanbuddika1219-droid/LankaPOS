@@ -1,6 +1,7 @@
 package com.lankapos.app.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -18,25 +19,32 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lankapos.app.core.BarcodeUtils
+import com.lankapos.app.core.MediaStoreHelper
 import com.lankapos.app.core.Money
 import com.lankapos.app.data.local.ProductEntity
 import com.lankapos.app.data.local.ShopEntity
 import com.lankapos.app.data.local.StockMovementEntity
 import com.lankapos.app.export.ReceiptAndReportExporter
+import com.lankapos.app.hardware.ThermalPrinter
 import com.lankapos.app.i18n.LocalAppStrings
 import com.lankapos.app.ui.components.EmptyBox
 import com.lankapos.app.ui.components.PosCard
+import com.lankapos.app.ui.components.PosChip
 import com.lankapos.app.ui.components.StatusBadge
 import com.lankapos.app.ui.theme.*
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Locale
+import java.util.UUID
 
 @Composable
 fun InventoryScreen(
@@ -54,6 +62,7 @@ fun InventoryScreen(
 ) {
     val s = LocalAppStrings.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val cur = shop.currency
     var search by remember { mutableStateOf("") }
     var tab by remember { mutableIntStateOf(0) } // 0=All, 1=Low, 2=Out, 3=Expiring, 4=Expired, 5=Movements
@@ -125,15 +134,20 @@ fun InventoryScreen(
                     OutlinedTextField(
                         value = search,
                         onValueChange = { search = it },
-                        placeholder = { Text("Search name, SKU, barcode...") },
+                        placeholder = { Text("Search name, SKU, barcode") },
                         leadingIcon = { Icon(Icons.Default.Search, null, tint = BrandBlue) },
+                        trailingIcon = {
+                            if (search.isNotEmpty()) {
+                                IconButton(onClick = { search = "" }) { Icon(Icons.Default.Close, "Clear") }
+                            }
+                        },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(s.all, s.lowStock, s.outOfStock, s.expiringSoon, s.expired, "Movements").forEachIndexed { i, label ->
-                            item { FilterChip(selected = tab == i, onClick = { tab = i }, label = { Text(label) }) }
+                            item { PosChip(label = label, selected = tab == i, onClick = { tab = i }) }
                         }
                     }
                 }
@@ -162,17 +176,18 @@ fun InventoryScreen(
                 LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 92.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(visible, key = { it.id }) { p ->
                         PosCard(onClick = { editing = p; showEditor = true }) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    ProductAvatar(p, sizeDp = 42)
                                     Column(Modifier.weight(1f)) {
-                                        Text(p.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(p.name, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(
                                             listOf(p.category, p.barcode, if (p.expiryDateMillis != null) "Exp ${Money.formatDate(p.expiryDateMillis)}" else "").filter { it.isNotBlank() }.joinToString(" • "),
                                             style = MaterialTheme.typography.labelSmall, color = InkSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
-                                        Text(Money.format(p.sellingPriceCents, cur), color = BrandBlue, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold, fontFeatureSettings = "tnum"))
+                                        Text(Money.format(p.sellingPriceCents, cur), color = BrandBlue, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold, fontFeatureSettings = "tnum"))
                                         StatusBadge(
                                             "${Money.formatQty(p.stockQty)} ${p.unit}",
                                             if (p.stockQty <= 0) RoseDanger else if (p.stockQty <= p.minStock) AmberWarn else EmeraldPay,
@@ -215,6 +230,7 @@ fun InventoryScreen(
             existing = editing,
             shopId = shop.id,
             onScanBarcode = onOpenScannerForBarcode,
+            onNotify = onNotify,
             onDismiss = { showEditor = false },
             onSave = { onSaveProduct(it); showEditor = false }
         )
@@ -254,7 +270,22 @@ fun InventoryScreen(
             text = {
                 Image(bitmap = bmp.asImageBitmap(), contentDescription = "Barcode", modifier = Modifier.fillMaxWidth().height(170.dp))
             },
-            confirmButton = { TextButton(onClick = { labelTarget = null }) { Text(s.close) } }
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        scope.launch {
+                            ThermalPrinter.printBitmap(context, shop, bmp)
+                                .onSuccess { onNotify("Thermal label printed!") }
+                                .onFailure { onNotify(it.localizedMessage ?: "Printer not connected") }
+                        }
+                    }) {
+                        Icon(Icons.Default.Print, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Print Label")
+                    }
+                    TextButton(onClick = { labelTarget = null }) { Text(s.close) }
+                }
+            }
         )
     }
 
@@ -277,9 +308,12 @@ private fun ProductEditorDialog(
     existing: ProductEntity?,
     shopId: String,
     onScanBarcode: ((String) -> Unit) -> Unit,
+    onNotify: (String) -> Unit,
     onDismiss: () -> Unit,
     onSave: (ProductEntity) -> Unit
 ) {
+    val context = LocalContext.current
+    val draftId = remember(existing?.id) { existing?.id?.takeIf { it.isNotBlank() } ?: "prd_${UUID.randomUUID().toString().replace("-", "").take(16)}" }
     var name by remember { mutableStateOf(existing?.name.orEmpty()) }
     var barcode by remember { mutableStateOf(existing?.barcode.orEmpty()) }
     var sku by remember { mutableStateOf(existing?.sku.orEmpty()) }
@@ -295,13 +329,60 @@ private fun ProductEditorDialog(
     var minStr by remember { mutableStateOf(existing?.minStock?.let { Money.formatQty(it) } ?: "5") }
     var expStr by remember { mutableStateOf(existing?.expiryDateMillis?.let { Money.formatDate(it) }.orEmpty()) }
     var supplier by remember { mutableStateOf(existing?.supplierName.orEmpty()) }
+    var imagePath by remember { mutableStateOf(existing?.imagePath.orEmpty()) }
     val df = remember { SimpleDateFormat("dd/MM/yyyy", Locale.US) }
+
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            MediaStoreHelper.saveProductImage(context, uri, draftId)
+                .onSuccess { path ->
+                    imagePath = path
+                    onNotify("Product photo attached")
+                }
+                .onFailure { onNotify(it.localizedMessage ?: "Could not load photo") }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (existing == null || existing.id.isBlank()) "Add Product" else "Edit Product") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val bmp = remember(imagePath) { if (imagePath.isNotBlank()) MediaStoreHelper.loadBitmap(imagePath) else null }
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "Product photo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp))
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier.size(54.dp).background(BrandBlueSoft, RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Image, null, tint = BrandBlue)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.AddPhotoAlternate, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (imagePath.isBlank()) "Add Photo" else "Change Photo")
+                    }
+                    if (imagePath.isNotBlank()) {
+                        IconButton(onClick = { imagePath = "" }) {
+                            Icon(Icons.Default.DeleteOutline, "Remove photo", tint = RoseDanger)
+                        }
+                    }
+                }
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Product Name*") }, singleLine = true)
                 OutlinedTextField(
                     value = barcode, onValueChange = { barcode = it }, label = { Text("Barcode") }, singleLine = true,
@@ -342,7 +423,7 @@ private fun ProductEditorDialog(
                     val expMs = if (expStr.isBlank() || expStr == "-") null else runCatching { df.parse(expStr.trim())?.time }.getOrNull()
                     onSave(
                         ProductEntity(
-                            id = existing?.id.orEmpty(), shopId = shopId, branchId = existing?.branchId ?: "main",
+                            id = draftId, shopId = shopId, branchId = existing?.branchId ?: "main",
                             name = name.trim(), barcode = barcode.trim(), sku = sku.trim(), extraBarcodes = extraBarcodes.trim(),
                             category = category.trim().ifBlank { "General" }, brand = brand.trim(), unit = unit.trim().ifBlank { "pcs" },
                             purchasePriceCents = Money.parseToCents(costStr),
@@ -353,7 +434,8 @@ private fun ProductEditorDialog(
                             minStock = minStr.toDoubleOrNull() ?: 5.0,
                             soldCount = existing?.soldCount ?: 0.0,
                             expiryDateMillis = expMs,
-                            supplierName = supplier.trim()
+                            supplierName = supplier.trim(),
+                            imagePath = imagePath
                         )
                     )
                 }

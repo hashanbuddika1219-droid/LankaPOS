@@ -23,6 +23,7 @@ import com.lankapos.app.core.Money
 import com.lankapos.app.data.local.*
 import com.lankapos.app.ui.components.EmptyBox
 import com.lankapos.app.ui.components.PosCard
+import com.lankapos.app.ui.components.PosChip
 import com.lankapos.app.ui.components.StatusBadge
 import com.lankapos.app.ui.components.TopBarHeader
 import com.lankapos.app.ui.theme.*
@@ -48,8 +49,8 @@ fun BranchesScreen(
         Column(Modifier.fillMaxSize()) {
             TopBarHeader("Branches & Transfers", onBack)
             Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = tab == 0, onClick = { tab = 0 }, label = { Text("Branches (${branches.size})") })
-                FilterChip(selected = tab == 1, onClick = { tab = 1 }, label = { Text("Transfers (${transfers.size})") })
+                PosChip("Branches (${branches.size})", tab == 0, { tab = 0 })
+                PosChip("Transfers (${transfers.size})", tab == 1, { tab = 1 })
             }
             if (tab == 0) {
                 LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -114,11 +115,11 @@ fun BranchesScreen(
                 if (branches.size < 2 || products.isEmpty()) Text("Need at least 2 branches and 1 product.", color = RoseDanger)
                 else {
                     Text("From", style = MaterialTheme.typography.labelLarge)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { items(branches) { b -> FilterChip(selected = fromB?.id == b.id, onClick = { fromB = b }, label = { Text(b.name) }) } }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { items(branches) { b -> PosChip(b.name, fromB?.id == b.id, { fromB = b }) } }
                     Text("To", style = MaterialTheme.typography.labelLarge)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { items(branches) { b -> FilterChip(selected = toB?.id == b.id, onClick = { toB = b }, label = { Text(b.name) }) } }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { items(branches) { b -> PosChip(b.name, toB?.id == b.id, { toB = b }) } }
                     Text("Product", style = MaterialTheme.typography.labelLarge)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { items(products.take(20)) { p -> FilterChip(selected = prod?.id == p.id, onClick = { prod = p }, label = { Text(p.name.take(14)) }) } }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { items(products.take(20)) { p -> PosChip(p.name.take(14), prod?.id == p.id, { prod = p }) } }
                     OutlinedTextField(value = qtyStr, onValueChange = { qtyStr = it }, label = { Text("Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
                 }
             } },
@@ -182,7 +183,7 @@ fun BatchesScreen(
         AlertDialog(
             onDismissRequest = { showAdd = false }, title = { Text("Add Batch") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { items(products.take(25)) { p -> FilterChip(selected = prod?.id == p.id, onClick = { prod = p }, label = { Text(p.name.take(14)) }) } }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { items(products.take(25)) { p -> PosChip(p.name.take(14), prod?.id == p.id, { prod = p }) } }
                 OutlinedTextField(value = batchNo, onValueChange = { batchNo = it }, label = { Text("Batch #*") }, singleLine = true)
                 OutlinedTextField(value = qtyStr, onValueChange = { qtyStr = it }, label = { Text("Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
                 OutlinedTextField(value = expStr, onValueChange = { expStr = it }, label = { Text("EXP Date (DD/MM/YYYY)") }, singleLine = true)
