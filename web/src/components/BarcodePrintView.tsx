@@ -3,12 +3,12 @@ import { Printer, Sparkles, Plus, Minus, Search, Trash2, CheckSquare, ArrowLeftR
 import type { BarcodeLabelPreset, ProductDoc, ShopDoc } from '../types';
 import { formatMoney, formatQty, generateEan13 } from '../utils';
 import {
-  printBarcodeLabelsAutoSize,
   renderBarcodeSvgDataUrl,
   type BarcodePrintJob,
   type BarcodePrintOptions,
   type PrinterWorkMode,
 } from '../printEngine';
+import { smartPrintBarcodeLabels } from '../webThermalPrinter';
 
 interface Props {
   shop: ShopDoc;
@@ -104,8 +104,12 @@ export const BarcodePrintView: React.FC<Props> = ({
         await onSaveProduct({ ...j.product, barcode: j.barcodeValue });
       }
     }
-    printBarcodeLabelsAutoSize(shop, jobs, opts, printerWorkMode);
-    onNotify(`Ready to print ${totalLabels} barcode labels!`);
+    const mode = await smartPrintBarcodeLabels(shop, jobs, opts, printerWorkMode);
+    onNotify(
+      mode === 'direct'
+        ? `Printed ${totalLabels} barcode labels directly to thermal printer ✓`
+        : `Ready to print ${totalLabels} barcode labels!`
+    );
   };
 
   const autoResolvedLabel =

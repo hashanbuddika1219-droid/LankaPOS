@@ -20,8 +20,10 @@ import {
   ScanBarcode,
   Star,
   ArrowLeftRight,
+  PauseCircle,
+  Tag,
 } from 'lucide-react';
-import type { CartItem, CustomerDoc, ProductDoc, SaleDoc, ShopDoc } from '../types';
+import type { CartItem, CustomerDoc, HeldBillLocal, ProductDoc, SaleDoc, ShopDoc } from '../types';
 import type { Strings } from '../i18n';
 import type { PrinterWorkMode } from '../printEngine';
 import {
@@ -31,6 +33,7 @@ import {
   formatQty,
   getUnitQuickPresets,
   isFractionalUnit,
+  makeId,
   toCents,
 } from '../utils';
 import { LiveScannerBox, type WebScanFeedback } from './LiveScannerBox';
@@ -96,6 +99,49 @@ export const PosView: React.FC<Props> = ({
   const [lastScan, setLastScan] = useState<WebScanFeedback | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [completedSale, setCompletedSale] = useState<{ sale: SaleDoc; items: CartItem[] } | null>(null);
+  const [wholesaleMode, setWholesaleMode] = useState(false);
+  const [heldBills, setHeldBills] = useState<HeldBillLocal[]>(() => {
+    try {
+      const raw = localStorage.getItem(`zelvo_held_${shop.id}`);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [showHeldModal, setShowHeldModal] = useState(false);
+  const [showManualModal, setShowManualModal] = useState(false);
+  const [manualName, setManualName] = useState('');
+  const [manualPrice, setManualPrice] = useState('');
+  const [manualQty, setManualQty] = useState('1');
+
+  const persistHeld = (next: HeldBillLocal[]) => {
+    setHeldBills(next);
+    try {
+      localStorage.setItem(`zelvo_held_${shop.id}`, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  const holdCurrentBill = () => {
+    if (cart.length === 0) return;
+    const cust = customers.find((c) => c.id === selectedCustomerId);
+    const entry: HeldBillLocal = {
+      id: makeId('hld'),
+      label: cust?.name || `Bill #${heldBills.length + 1} (${cart.length} items)`,
+      customerId: selectedCustomerId,
+      customerName: cust?.name || '',
+      cart,
+      billDiscount: billDiscountStr,
+      createdAt: Date.now(),
+    };
+    persistHeld([entry, ...heldBills]);
+    setCart([]);
+    setSelectedCustomerId('');
+    setBillDiscountStr('');
+    setLastScan(null);
+    onNotify('Bill held! Tap Held Bills anytime to resume ✓');
+  };
 
   const itemRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
@@ -136,13 +182,19 @@ export const PosView: React.FC<Props> = ({
   const addToCart = (p: ProductDoc, qty = 1, fromScan = false) => {
     const cleanQty = Math.round(qty * 1000) / 1000;
     if (cleanQty <= 0) return;
+    const unitRate = wholesaleMode && p.wholesalePriceCents > 0 ? p.wholesalePriceCents : p.sellingPriceCents;
 
     let nextQtyForFeedback = cleanQty;
     setCart((prev) => {
       const idx = prev.findIndex((l) => l.productId === p.id);
       if (idx >= 0) {
         nextQtyForFeedback = Math.round((prev[idx].qty + cleanQty) * 1000) / 1000;
-        return prev.map((l, i) => (i === idx ? { ...l, qty: nextQtyForFeedback } : l));
+        const rate =
+          (wholesaleMode || (p.wholesaleMinQty > 0 && nextQtyForFeedback >= p.wholesaleMinQty)) &&
+          p.wholesalePriceCents > 0
+            ? p.wholesalePriceCents
+            : p.sellingPriceCents;
+        return prev.map((l, i) => (i === idx ? { ...l, qty: nextQtyForFeedback, unitPriceCents: rate } : l));
       }
       return [
         ...prev,
@@ -153,7 +205,7 @@ export const PosView: React.FC<Props> = ({
           unit: p.unit || 'pcs',
           qty: cleanQty,
           purchasePriceCents: p.purchasePriceCents,
-          unitPriceCents: p.sellingPriceCents,
+          unitPriceCents: unitRate,
           discountCents: 0,
         },
       ];
@@ -794,6 +846,53 @@ export const PosView: React.FC<Props> = ({
         </div>
       </div>
 
+      {/* Quick POS Controls: Wholesale, Custom Item, Hold / Resume Bill */}
+      <div className="chip-bar">
+        <button
+          className={`chip ${wholesaleMode ? 'active' : ''}`}
+          style={{ padding: '4px 10px', fontSize: 11.5 }}
+          onClick={() => {
+            setWholesaleMode((w) => !w);
+            onNotify(!wholesaleMode ? 'Wholesale Price Mode ON ✓' : 'Retail Price Mode ON');
+          }}
+        >
+          <Tag size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+          {wholesaleMode ? 'Wholesale ON' : 'Wholesale'}
+        </button>
+        <button
+          className="chip"
+          style={{ padding: '4px 10px', fontSize: 11.5 }}
+          onClick={() => {
+            setManualName('');
+            setManualPrice('');
+            setManualQty('1');
+            setShowManualModal(true);
+          }}
+        >
+          <Plus size={12} style={{ verticalAlign: 'middle', marginRight: 3 }} />
+          Custom Item
+        </button>
+        {cart.length > 0 && (
+          <button
+            className="chip"
+            style={{ padding: '4px 10px', fontSize: 11.5, borderColor: 'var(--amber)', color: 'var(--amber)' }}
+            onClick={holdCurrentBill}
+          >
+            <PauseCircle size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+            Hold Bill
+          </button>
+        )}
+        {heldBills.length > 0 && (
+          <button
+            className="chip active"
+            style={{ padding: '4px 10px', fontSize: 11.5, background: '#f59e0b', borderColor: '#f59e0b' }}
+            onClick={() => setShowHeldModal(true)}
+          >
+            Held ({heldBills.length})
+          </button>
+        )}
+      </div>
+
       {/* ⭐ Pinned Fast-Moving Items Strip — 1-tap add even while live scanning! */}
       {pinnedProducts.length > 0 && (
         <div className="pinned-strip">
@@ -1226,6 +1325,111 @@ export const PosView: React.FC<Props> = ({
                 </button>
               );
             })()}
+          </div>
+        </div>
+      )}
+
+      {/* HELD BILLS RESUME MODAL */}
+      {showHeldModal && (
+        <div className="modal-backdrop" onClick={() => setShowHeldModal(false)}>
+          <div className="modal-sheet col" onClick={(e) => e.stopPropagation()}>
+            <div className="row-between">
+              <div style={{ fontWeight: 800, fontSize: 17 }}>Held Bills ({heldBills.length})</div>
+              <button className="btn btn-outline btn-sm" onClick={() => setShowHeldModal(false)}><X size={16} /></button>
+            </div>
+            {heldBills.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: 20, color: 'var(--text-subtle)' }}>No held bills.</div>
+            ) : (
+              heldBills.map((hb) => {
+                const hbTotal = hb.cart.reduce((s, l) => s + Math.round(l.qty * l.unitPriceCents - l.discountCents), 0);
+                return (
+                  <div key={hb.id} className="card row-between">
+                    <div>
+                      <div style={{ fontWeight: 800 }}>{hb.label}</div>
+                      <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>
+                        {hb.cart.length} items • {formatMoney(hbTotal, cur)} • {formatDateTime(hb.createdAt)}
+                      </div>
+                    </div>
+                    <div className="row" style={{ gap: 6 }}>
+                      <button
+                        className="btn btn-primary btn-sm"
+                        onClick={() => {
+                          setCart(hb.cart);
+                          setSelectedCustomerId(hb.customerId);
+                          setBillDiscountStr(hb.billDiscount);
+                          persistHeld(heldBills.filter((x) => x.id !== hb.id));
+                          setShowHeldModal(false);
+                          onNotify('Resumed held bill ✓');
+                        }}
+                      >
+                        Resume
+                      </button>
+                      <button
+                        className="btn btn-outline btn-sm"
+                        style={{ color: 'var(--rose)' }}
+                        onClick={() => persistHeld(heldBills.filter((x) => x.id !== hb.id))}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MANUAL / CUSTOM ITEM MODAL */}
+      {showManualModal && (
+        <div className="modal-backdrop" onClick={() => setShowManualModal(false)}>
+          <div className="modal-sheet col" onClick={(e) => e.stopPropagation()}>
+            <div className="row-between">
+              <div style={{ fontWeight: 800, fontSize: 17 }}>Add Custom / Manual Item</div>
+              <button className="btn btn-outline btn-sm" onClick={() => setShowManualModal(false)}><X size={16} /></button>
+            </div>
+            <div>
+              <label className="label">Item Name *</label>
+              <input className="input" placeholder="e.g. Delivery / Loose Item" value={manualName} onChange={(e) => setManualName(e.target.value)} />
+            </div>
+            <div className="grid-2">
+              <div>
+                <label className="label">Unit Price ({cur}) *</label>
+                <input className="input tnum" type="number" step="0.01" placeholder="250" value={manualPrice} onChange={(e) => setManualPrice(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">Qty</label>
+                <input className="input tnum" type="number" step="0.01" value={manualQty} onChange={(e) => setManualQty(e.target.value)} />
+              </div>
+            </div>
+            <button
+              className="btn btn-primary"
+              onClick={() => {
+                const priceCents = toCents(manualPrice);
+                const qty = Math.max(0.01, parseFloat(manualQty) || 1);
+                if (!manualName.trim() || priceCents <= 0) {
+                  onNotify('Enter item name and price');
+                  return;
+                }
+                setCart((prev) => [
+                  ...prev,
+                  {
+                    productId: makeId('man'),
+                    name: manualName.trim(),
+                    barcode: '',
+                    unit: 'pcs',
+                    qty,
+                    purchasePriceCents: 0,
+                    unitPriceCents: priceCents,
+                    discountCents: 0,
+                  },
+                ]);
+                setShowManualModal(false);
+                onNotify(`Added ${manualName.trim()} ✓`);
+              }}
+            >
+              Add to Bill
+            </button>
           </div>
         </div>
       )}

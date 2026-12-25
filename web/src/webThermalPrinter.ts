@@ -1,0 +1,848 @@
+import JsBarcode from 'jsbarcode';
+import type { BarcodeLabelPreset, CartItem, ProductDoc, SaleDoc, ShopDoc } from './types';
+import { formatDateTime, formatMoney, formatPlain, formatQty } from './utils';
+import {
+  getStoredPrinterWorkMode,
+  printBarcodeLabelsAutoSize,
+  printReceiptAutoSize,
+  type BarcodePrintJob,
+  type BarcodePrintOptions,
+  type PrinterWorkMode,
+} from './printEngine';
+
+export type WebPrinterConnType = 'BLUETOOTH' | 'USB' | 'AIRPRINT' | 'WIFI';
+
+export interface SavedWebPrinterConfig {
+  type: WebPrinterConnType;
+  name: string;
+  address: string; // BLE device id, USB label, or Wi-Fi IP
+  port: number;
+  paperWidthMm: 0 | 58 | 80; // 0 = Auto
+  autoPrint: boolean;
+}
+
+export interface WebPrinterAutoSpec {
+  paperWidthMm: 58 | 80;
+  dotWidthPx: 384 | 576;
+  isLabelPrinter: boolean;
+  isDualMode: boolean;
+  suggestedLabelPreset: Exclude<BarcodeLabelPreset, 'AUTO'>;
+  summary: string;
+}
+
+export interface LivePrinterState {
+  status: 'disconnected' | 'connecting' | 'connected' | 'error';
+  label: string;
+  transport: WebPrinterConnType | null;
+  errorMessage?: string;
+}
+
+const PRINTER_CFG_KEY = 'zelvo_web_printer_cfg_v1';
+const CUSTOM_LOGO_KEY = 'zelvo_custom_shop_logo_dataurl';
+
+const BLE_PRINTER_SERVICES: string[] = [
+  '000018f0-0000-1000-8000-00805f9b34fb',
+  '0000ffe0-0000-1000-8000-00805f9b34fb',
+  '6e400001-b5a3-f393-e0a9-e50e24dcca9e',
+  'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+  '49535343-fe7d-4ae5-8fa9-9fafd205e455',
+  '0000ff00-0000-1000-8000-00805f9b34fb',
+  '0000ae30-0000-1000-8000-00805f9b34fb',
+];
+
+const MAX_TSPL_CHUNK_DOTS = 1040;
+
+export function getCustomLogoDataUrl(): string {
+  try {
+    return localStorage.getItem(CUSTOM_LOGO_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setCustomLogoDataUrl(dataUrl: string) {
+  try {
+    if (!dataUrl) localStorage.removeItem(CUSTOM_LOGO_KEY);
+    else localStorage.setItem(CUSTOM_LOGO_KEY, dataUrl);
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function loadSavedPrinterConfig(): SavedWebPrinterConfig {
+  try {
+    const raw = localStorage.getItem(PRINTER_CFG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        type: ['BLUETOOTH', 'USB', 'AIRPRINT', 'WIFI'].includes(parsed.type) ? parsed.type : 'AIRPRINT',
+        name: String(parsed.name || ''),
+        address: String(parsed.address || ''),
+        port: Number(parsed.port) || 9100,
+        paperWidthMm: parsed.paperWidthMm === 80 ? 80 : parsed.paperWidthMm === 58 ? 58 : 0,
+        autoPrint: Boolean(parsed.autoPrint),
+      };
+    }
+  } catch {
+    // fallback
+  }
+  const hasBle = typeof navigator !== 'undefined' && 'bluetooth' in navigator;
+  return {
+    type: hasBle ? 'BLUETOOTH' : 'AIRPRINT',
+    name: '',
+    address: '',
+    port: 9100,
+    paperWidthMm: 0,
+    autoPrint: false,
+  };
+}
+
+export function savePrinterConfig(cfg: SavedWebPrinterConfig) {
+  try {
+    localStorage.setItem(PRINTER_CFG_KEY, JSON.stringify(cfg));
+  } catch {
+    // ignore
+  }
+}
+
+export function isWebBluetoothSupported(): boolean {
+  return typeof navigator !== 'undefined' && Boolean((navigator as unknown as { bluetooth?: unknown }).bluetooth);
+}
+
+export function isWebUsbSupported(): boolean {
+  return typeof navigator !== 'undefined' && Boolean((navigator as unknown as { usb?: unknown }).usb);
+}
+
+export function isIosDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+}
+
+export function detectWebPrinterSpec(printerName: string, type: WebPrinterConnType = 'BLUETOOTH'): WebPrinterAutoSpec {
+  const up = (printerName || '').toUpperCase().trim();
+  const dualMode80 = ['XP-365', 'XP365', 'XP-370', 'XP370', 'XP-350', 'XP350', 'XP-Q301', 'GP-3120', '365B', '370B', '350B'];
+  if (dualMode80.some((t) => up.includes(t))) {
+    return {
+      paperWidthMm: 80,
+      dotWidthPx: 576,
+      isLabelPrinter: true,
+      isDualMode: true,
+      suggestedLabelPreset: '40x30',
+      summary: 'Auto: Dual-Mode 80mm (Label TSPL + Bill)',
+    };
+  }
+  const labelTokens = ['XP-236', 'XP-420', 'XP-470', '4BARCODE', 'TSC', 'TSPL', 'NIIMBOT', 'LABEL', 'BARCODE', 'ZEBRA', 'GODEX'];
+  if (labelTokens.some((t) => up.includes(t))) {
+    const wide = up.includes('50') || up.includes('420') || up.includes('470');
+    return {
+      paperWidthMm: wide ? 80 : 58,
+      dotWidthPx: wide ? 576 : 384,
+      isLabelPrinter: true,
+      isDualMode: false,
+      suggestedLabelPreset: wide ? '50x30' : '40x30',
+      summary: `Auto: Label Printer (${wide ? '50×30mm' : '40×30mm'} TSPL)`,
+    };
+  }
+  const wide80 = ['80MM', 'XP-80', 'XP80', 'POS-80', 'RP80', 'GP-80', 'TM-T82', 'TM-T88', 'EPSON', 'BIXOLON', 'MTP-3', 'STAR TSP'];
+  if (wide80.some((t) => up.includes(t)) || (type === 'WIFI' && !up.includes('58'))) {
+    return {
+      paperWidthMm: 80,
+      dotWidthPx: 576,
+      isLabelPrinter: false,
+      isDualMode: false,
+      suggestedLabelPreset: '80MM_2UP',
+      summary: 'Auto: 80mm Wide (576 dots • 2-Up Barcodes)',
+    };
+  }
+  return {
+    paperWidthMm: 58,
+    dotWidthPx: 384,
+    isLabelPrinter: false,
+    isDualMode: false,
+    suggestedLabelPreset: '58MM',
+    summary: up ? `Auto: 58mm Standard (${printerName.slice(0, 18)})` : 'Auto: 58mm / AirPrint Ready',
+  };
+}
+
+// Active live BLE & USB handles (module-scoped so they stay connected across tabs!)
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let activeBleDevice: any = null;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let activeBleChar: any = null;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let activeUsbDevice: any = null;
+let activeUsbEndpoint = 1;
+let activeUsbInterface = 0;
+
+let liveState: LivePrinterState = { status: 'disconnected', label: '', transport: null };
+const listeners = new Set<(s: LivePrinterState) => void>();
+
+function emitState(next: LivePrinterState) {
+  liveState = next;
+  listeners.forEach((fn) => fn(next));
+}
+
+export function getLivePrinterState(): LivePrinterState {
+  return liveState;
+}
+
+export function subscribeLivePrinter(fn: (s: LivePrinterState) => void): () => void {
+  listeners.add(fn);
+  fn(liveState);
+  return () => listeners.delete(fn);
+}
+
+export function disconnectHardwarePrinter() {
+  try {
+    if (activeBleDevice?.gatt?.connected) activeBleDevice.gatt.disconnect();
+  } catch {
+    // ignore
+  }
+  try {
+    if (activeUsbDevice?.opened) activeUsbDevice.close();
+  } catch {
+    // ignore
+  }
+  activeBleDevice = null;
+  activeBleChar = null;
+  activeUsbDevice = null;
+  emitState({ status: 'disconnected', label: '', transport: null });
+}
+
+export function hasActiveDirectHardware(): boolean {
+  const bleOk = Boolean(activeBleDevice?.gatt?.connected && activeBleChar);
+  const usbOk = Boolean(activeUsbDevice?.opened);
+  return bleOk || usbOk;
+}
+
+/**
+ * Opens the browser's live Bluetooth LE device scanner to search & connect thermal printers
+ * (XP-365B BLE, MTP-2, RPP02, POS-58, POS-80, GOOJPRT, Niimbot, etc.).
+ */
+export async function searchAndConnectBluetoothPrinter(): Promise<{ name: string; id: string; spec: WebPrinterAutoSpec }> {
+  if (!isWebBluetoothSupported()) {
+    throw new Error(
+      isIosDevice()
+        ? 'Apple Safari blocks direct Web Bluetooth. Use AirPrint right now, OR open this ZELVO link in Bluefy (free iOS browser) to search Bluetooth printers directly!'
+        : 'Web Bluetooth is not supported in this browser. Open ZELVO in Chrome or Edge to search Bluetooth printers.'
+    );
+  }
+  emitState({ status: 'connecting', label: 'Searching Bluetooth printers...', transport: 'BLUETOOTH' });
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const bt = (navigator as any).bluetooth;
+    const device = await bt.requestDevice({
+      acceptAllDevices: true,
+      optionalServices: BLE_PRINTER_SERVICES,
+    });
+    const devName = device.name || 'Bluetooth Thermal Printer';
+    emitState({ status: 'connecting', label: `Connecting to ${devName}...`, transport: 'BLUETOOTH' });
+
+    const server = await device.gatt.connect();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let writableChar: any = null;
+
+    // Try known thermal printer services first, then scan all primary services
+    for (const uuid of BLE_PRINTER_SERVICES) {
+      try {
+        const svc = await server.getPrimaryService(uuid);
+        const chars = await svc.getCharacteristics();
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        writableChar = chars.find((c: any) => c.properties.writeWithoutResponse || c.properties.write);
+        if (writableChar) break;
+      } catch {
+        // service not present on this printer
+      }
+    }
+    if (!writableChar) {
+      try {
+        const services = await server.getPrimaryServices();
+        for (const svc of services) {
+          const chars = await svc.getCharacteristics();
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          writableChar = chars.find((c: any) => c.properties.writeWithoutResponse || c.properties.write);
+          if (writableChar) break;
+        }
+      } catch {
+        // fallback failed
+      }
+    }
+
+    if (!writableChar) {
+      try {
+        device.gatt.disconnect();
+      } catch {
+        // ignore
+      }
+      throw new Error(`Connected to "${devName}" but no writable BLE print characteristic was found. Make sure it is a BLE thermal printer (not Classic-only SPP).`);
+    }
+
+    activeBleDevice = device;
+    activeBleChar = writableChar;
+    device.addEventListener?.('gattserverdisconnected', () => {
+      activeBleChar = null;
+      emitState({ status: 'disconnected', label: devName, transport: null });
+    });
+
+    const spec = detectWebPrinterSpec(devName, 'BLUETOOTH');
+    emitState({ status: 'connected', label: devName, transport: 'BLUETOOTH' });
+    return { name: devName, id: device.id || devName, spec };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Bluetooth search cancelled';
+    emitState({ status: 'error', label: '', transport: null, errorMessage: msg });
+    throw err;
+  }
+}
+
+/**
+ * Opens the browser's live USB device chooser to search & connect USB thermal printers (Chrome/Edge/Android OTG).
+ */
+export async function searchAndConnectUsbPrinter(): Promise<{ name: string; id: string; spec: WebPrinterAutoSpec }> {
+  if (!isWebUsbSupported()) {
+    throw new Error(
+      isIosDevice()
+        ? 'Apple iOS Safari does not expose WebUSB. Use AirPrint/System Print or connect via Bluefy BLE.'
+        : 'WebUSB is not supported in this browser. Open ZELVO in Chrome or Edge.'
+    );
+  }
+  emitState({ status: 'connecting', label: 'Searching USB printers...', transport: 'USB' });
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const usb = (navigator as any).usb;
+    const device = await usb.requestDevice({ filters: [] });
+    const devName = device.productName || `USB Thermal Printer (${device.vendorId}:${device.productId})`;
+    await device.open();
+    if (device.configuration === null) await device.selectConfiguration(1);
+
+    let foundIntf = -1;
+    let foundEp = -1;
+    for (const intf of device.configuration.interfaces) {
+      const alt = intf.alternate;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const ep = alt.endpoints.find((e: any) => e.direction === 'out' && e.type === 'bulk');
+      if (ep) {
+        foundIntf = intf.interfaceNumber;
+        foundEp = ep.endpointNumber;
+        break;
+      }
+    }
+    if (foundIntf < 0 || foundEp < 0) {
+      await device.close();
+      throw new Error(`"${devName}" has no writable USB bulk endpoint.`);
+    }
+    await device.claimInterface(foundIntf);
+    activeUsbDevice = device;
+    activeUsbInterface = foundIntf;
+    activeUsbEndpoint = foundEp;
+
+    const spec = detectWebPrinterSpec(devName, 'USB');
+    emitState({ status: 'connected', label: devName, transport: 'USB' });
+    return { name: devName, id: `usb:${device.vendorId}:${device.productId}`, spec };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'USB search cancelled';
+    emitState({ status: 'error', label: '', transport: null, errorMessage: msg });
+    throw err;
+  }
+}
+
+async function sendRawBytesDirect(payload: Uint8Array): Promise<void> {
+  if (activeBleDevice?.gatt?.connected && activeBleChar) {
+    const chunkSize = 180;
+    const useNoResp = Boolean(activeBleChar.properties?.writeWithoutResponse);
+    for (let off = 0; off < payload.length; off += chunkSize) {
+      const slice = payload.slice(off, Math.min(payload.length, off + chunkSize));
+      if (useNoResp && activeBleChar.writeValueWithoutResponse) {
+        await activeBleChar.writeValueWithoutResponse(slice);
+      } else {
+        await activeBleChar.writeValue(slice);
+      }
+      await new Promise((r) => setTimeout(r, 14));
+    }
+    return;
+  }
+  if (activeUsbDevice?.opened) {
+    const chunkSize = 4096;
+    for (let off = 0; off < payload.length; off += chunkSize) {
+      const slice = payload.slice(off, Math.min(payload.length, off + chunkSize));
+      await activeUsbDevice.transferOut(activeUsbEndpoint, slice);
+    }
+    void activeUsbInterface;
+    return;
+  }
+  throw new Error('No direct Bluetooth or USB printer connected.');
+}
+
+function asciiBytes(str: string): Uint8Array {
+  const out = new Uint8Array(str.length);
+  for (let i = 0; i < str.length; i++) out[i] = str.charCodeAt(i) & 0x7f;
+  return out;
+}
+
+function concatUint8(chunks: Uint8Array[]): Uint8Array {
+  const total = chunks.reduce((s, c) => s + c.length, 0);
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (const c of chunks) {
+    out.set(c, pos);
+    pos += c.length;
+  }
+  return out;
+}
+
+function canvasToEscPos(canvas: HTMLCanvasElement): Uint8Array {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return new Uint8Array([0x1b, 0x40]);
+  const w = canvas.width;
+  const h = canvas.height;
+  const rowBytes = Math.ceil(w / 8);
+  const imgData = ctx.getImageData(0, 0, w, h).data;
+  const header = new Uint8Array([
+    0x1b, 0x40,
+    0x1d, 0x76, 0x30, 0x00,
+    rowBytes & 0xff, (rowBytes >> 8) & 0xff,
+    h & 0xff, (h >> 8) & 0xff,
+  ]);
+  const body = new Uint8Array(rowBytes * h);
+  for (let y = 0; y < h; y++) {
+    for (let bx = 0; bx < rowBytes; bx++) {
+      let byteVal = 0;
+      for (let bit = 0; bit < 8; bit++) {
+        const x = bx * 8 + bit;
+        if (x < w) {
+          const idx = (y * w + x) * 4;
+          const lum = (imgData[idx] * 299 + imgData[idx + 1] * 587 + imgData[idx + 2] * 114) / 1000;
+          if (lum < 155) byteVal |= 1 << (7 - bit);
+        }
+      }
+      body[y * rowBytes + bx] = byteVal;
+    }
+  }
+  const footer = new Uint8Array([0x1b, 0x64, 0x04, 0x1d, 0x56, 0x42, 0x00]);
+  return concatUint8([header, body, footer]);
+}
+
+function canvasToTsplContinuous(canvas: HTMLCanvasElement, paperWidthMm: number, tailMarginMm = 14): Uint8Array {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return asciiBytes('CLS\r\n');
+  const w = canvas.width;
+  const totalH = canvas.height;
+  const rowBytes = Math.ceil(w / 8);
+  const widthMm = paperWidthMm >= 80 || w >= 576 ? 76 : 52;
+  const xOffset = widthMm === 76 && w <= 576 ? Math.max(0, Math.floor((608 - w) / 2)) : 0;
+  const imgData = ctx.getImageData(0, 0, w, totalH).data;
+  const parts: Uint8Array[] = [];
+
+  for (let yStart = 0; yStart < totalH; yStart += MAX_TSPL_CHUNK_DOTS) {
+    const chunkH = Math.min(MAX_TSPL_CHUNK_DOTS, totalH - yStart);
+    const isLast = yStart + chunkH >= totalH;
+    const heightMm = Math.max(4, Math.ceil(chunkH / 8)) + (isLast ? tailMarginMm : 0);
+    const hdr =
+      `SIZE ${widthMm} mm, ${heightMm} mm\r\n` +
+      `GAP 0 mm, 0 mm\r\n` +
+      `OFFSET 0 mm\r\n` +
+      `DIRECTION 1,0\r\n` +
+      `REFERENCE 0,0\r\n` +
+      `CLS\r\n` +
+      `BITMAP ${xOffset},0,${rowBytes},${chunkH},0,`;
+    parts.push(asciiBytes(hdr));
+
+    const body = new Uint8Array(rowBytes * chunkH);
+    for (let dy = 0; dy < chunkH; dy++) {
+      const y = yStart + dy;
+      for (let bx = 0; bx < rowBytes; bx++) {
+        let byteVal = 0xff; // 1 = white in TSPL
+        for (let bit = 0; bit < 8; bit++) {
+          const x = bx * 8 + bit;
+          if (x < w) {
+            const idx = (y * w + x) * 4;
+            const lum = (imgData[idx] * 299 + imgData[idx + 1] * 587 + imgData[idx + 2] * 114) / 1000;
+            if (lum < 155) byteVal &= ~(1 << (7 - bit)); // 0 = black dot
+          }
+        }
+        body[dy * rowBytes + bx] = byteVal;
+      }
+    }
+    parts.push(body);
+    parts.push(asciiBytes('\r\nPRINT 1,1\r\n'));
+  }
+  return concatUint8(parts);
+}
+
+function canvasToTsplGapLabel(canvas: HTMLCanvasElement, widthMm: number, heightMm: number, copies: number): Uint8Array {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return asciiBytes('CLS\r\n');
+  const w = canvas.width;
+  const h = canvas.height;
+  const rowBytes = Math.ceil(w / 8);
+  const imgData = ctx.getImageData(0, 0, w, h).data;
+  const hdr =
+    `SIZE ${widthMm} mm, ${heightMm} mm\r\n` +
+    `GAP 2 mm, 0 mm\r\n` +
+    `OFFSET 0 mm\r\n` +
+    `DIRECTION 1,0\r\n` +
+    `REFERENCE 0,0\r\n` +
+    `CLS\r\n` +
+    `BITMAP 0,0,${rowBytes},${h},0,`;
+  const body = new Uint8Array(rowBytes * h);
+  for (let y = 0; y < h; y++) {
+    for (let bx = 0; bx < rowBytes; bx++) {
+      let byteVal = 0xff;
+      for (let bit = 0; bit < 8; bit++) {
+        const x = bx * 8 + bit;
+        if (x < w) {
+          const idx = (y * w + x) * 4;
+          const lum = (imgData[idx] * 299 + imgData[idx + 1] * 587 + imgData[idx + 2] * 114) / 1000;
+          if (lum < 155) byteVal &= ~(1 << (7 - bit));
+        }
+      }
+      body[y * rowBytes + bx] = byteVal;
+    }
+  }
+  const safeCopies = Math.min(500, Math.max(1, Math.round(copies)));
+  return concatUint8([asciiBytes(hdr), body, asciiBytes(`\r\nPRINT ${safeCopies},1\r\n`)]);
+}
+
+function renderReceiptCanvas(shop: ShopDoc, sale: SaleDoc, items: CartItem[], paperMm: 58 | 80): HTMLCanvasElement {
+  const w = paperMm === 80 ? 576 : 384;
+  const pad = w >= 576 ? 14 : 10;
+  const innerW = w - pad * 2;
+  const basePx = shop.receiptFontSize === 'COMPACT' ? (w >= 576 ? 19 : 16) : shop.receiptFontSize === 'LARGE' ? (w >= 576 ? 25 : 21) : w >= 576 ? 22 : 18.5;
+  const cur = shop.currency || 'LKR';
+
+  type LineCmd = { kind: 'text'; txt: string; size: number; bold?: boolean; align?: 'left' | 'center' } | { kind: 'row'; left: string; right: string; size: number; bold?: boolean } | { kind: 'rule' };
+  const cmds: LineCmd[] = [];
+
+  const align: 'left' | 'center' = shop.headerAlign === 'LEFT' ? 'left' : 'center';
+  cmds.push({ kind: 'text', txt: shop.name || 'ZELVO', size: basePx + 6, bold: true, align });
+  if (shop.headerNote) cmds.push({ kind: 'text', txt: shop.headerNote, size: basePx - 2, align });
+  if (shop.showAddress && shop.address) cmds.push({ kind: 'text', txt: shop.address, size: basePx - 2, align });
+  if (shop.showPhone && shop.phone) cmds.push({ kind: 'text', txt: `Tel: ${shop.phone}`, size: basePx - 2, align });
+  const reg = [shop.showBrn && shop.brn ? `BRN: ${shop.brn}` : '', shop.showTin && shop.tin ? `TIN: ${shop.tin}` : ''].filter(Boolean).join('  ');
+  if (reg) cmds.push({ kind: 'text', txt: reg, size: basePx - 3, align });
+
+  cmds.push({ kind: 'rule' });
+  cmds.push({ kind: 'text', txt: `Invoice: ${sale.invoiceNumber}`, size: basePx - 1, bold: true, align: 'left' });
+  if (shop.showDateTime) cmds.push({ kind: 'text', txt: `Date: ${formatDateTime(sale.createdAt)}`, size: basePx - 2, align: 'left' });
+  if (shop.showCashier && sale.cashierName) cmds.push({ kind: 'text', txt: `Cashier: ${sale.cashierName}`, size: basePx - 2, align: 'left' });
+  if (shop.showCustomer && sale.customerName) cmds.push({ kind: 'text', txt: `Customer: ${sale.customerName}`, size: basePx - 2, align: 'left' });
+  cmds.push({ kind: 'rule' });
+
+  if (items.length > 0) {
+    for (const it of items) {
+      const lineTotal = Math.round(it.qty * it.unitPriceCents - it.discountCents);
+      cmds.push({ kind: 'row', left: it.name, right: formatPlain(lineTotal), size: basePx, bold: true });
+      cmds.push({
+        kind: 'text',
+        txt: `  ${formatQty(it.qty)} ${it.unit} x ${formatPlain(it.unitPriceCents)}`,
+        size: basePx - 2.5,
+        align: 'left',
+      });
+    }
+  } else if (sale.notes) {
+    cmds.push({ kind: 'text', txt: sale.notes, size: basePx - 1, align: 'left' });
+  }
+
+  cmds.push({ kind: 'rule' });
+  cmds.push({ kind: 'row', left: 'Subtotal', right: formatMoney(sale.subtotalCents, cur), size: basePx });
+  const totDisc = sale.itemDiscountCents + sale.billDiscountCents;
+  if (shop.showDiscounts && totDisc > 0) cmds.push({ kind: 'row', left: 'Discount', right: `-${formatMoney(totDisc, cur)}`, size: basePx });
+  if (sale.taxCents > 0) cmds.push({ kind: 'row', left: `Tax (${shop.taxRate}%)`, right: formatMoney(sale.taxCents, cur), size: basePx });
+  cmds.push({ kind: 'row', left: 'TOTAL', right: formatMoney(sale.grandTotalCents, cur), size: basePx + 3, bold: true });
+
+  if (shop.showPaymentBreakdown) {
+    cmds.push({ kind: 'rule' });
+    cmds.push({ kind: 'row', left: `Paid (${sale.paymentMethod})`, right: formatMoney(sale.paidAmountCents, cur), size: basePx - 1 });
+    if (sale.changeAmountCents > 0) cmds.push({ kind: 'row', left: 'Change', right: formatMoney(sale.changeAmountCents, cur), size: basePx + 1, bold: true });
+    if (sale.creditAmountCents > 0) cmds.push({ kind: 'row', left: 'Balance Due', right: formatMoney(sale.creditAmountCents, cur), size: basePx + 1, bold: true });
+  }
+  if (shop.receiptFooter) cmds.push({ kind: 'text', txt: shop.receiptFooter, size: basePx - 1, align: 'center' });
+  if (shop.showAppBranding) cmds.push({ kind: 'text', txt: 'Powered by ZELVO', size: basePx - 4, align: 'center' });
+
+  // Measure height with wrapping
+  const temp = document.createElement('canvas');
+  const mctx = temp.getContext('2d')!;
+  const wrapText = (txt: string, maxW: number, font: string): string[] => {
+    mctx.font = font;
+    const words = txt.split(/\s+/);
+    const out: string[] = [];
+    let curLine = '';
+    for (const word of words) {
+      const test = curLine ? `${curLine} ${word}` : word;
+      if (mctx.measureText(test).width <= maxW || !curLine) {
+        curLine = test;
+      } else {
+        out.push(curLine);
+        curLine = word;
+      }
+    }
+    if (curLine) out.push(curLine);
+    return out.length ? out : [''];
+  };
+
+  let totalH = 24;
+  for (const c of cmds) {
+    if (c.kind === 'rule') totalH += 16;
+    else if (c.kind === 'row') {
+      const f = `${c.bold ? '700' : '500'} ${c.size}px 'Noto Sans Sinhala', 'Inter', sans-serif`;
+      mctx.font = f;
+      const rw = mctx.measureText(c.right).width + 10;
+      const lines = wrapText(c.left, Math.max(innerW * 0.45, innerW - rw), f);
+      totalH += lines.length * (c.size * 1.32) + 4;
+    } else {
+      const f = `${c.bold ? '700' : '500'} ${c.size}px 'Noto Sans Sinhala', 'Inter', sans-serif`;
+      const lines = wrapText(c.txt, innerW, f);
+      totalH += lines.length * (c.size * 1.32) + 4;
+    }
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = Math.ceil(totalH + 20);
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#000000';
+  ctx.textBaseline = 'top';
+
+  let y = 12;
+  for (const c of cmds) {
+    if (c.kind === 'rule') {
+      ctx.save();
+      ctx.setLineDash([6, 5]);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(pad, y + 7);
+      ctx.lineTo(w - pad, y + 7);
+      ctx.stroke();
+      ctx.restore();
+      y += 16;
+    } else if (c.kind === 'row') {
+      const f = `${c.bold ? '700' : '500'} ${c.size}px 'Noto Sans Sinhala', 'Inter', sans-serif`;
+      ctx.font = f;
+      const rw = ctx.measureText(c.right).width + 10;
+      const lines = wrapText(c.left, Math.max(innerW * 0.45, innerW - rw), f);
+      ctx.textAlign = 'right';
+      ctx.fillText(c.right, w - pad, y);
+      ctx.textAlign = 'left';
+      for (const ln of lines) {
+        ctx.fillText(ln, pad, y);
+        y += c.size * 1.32;
+      }
+      y += 4;
+    } else {
+      const f = `${c.bold ? '700' : '500'} ${c.size}px 'Noto Sans Sinhala', 'Inter', sans-serif`;
+      ctx.font = f;
+      const lines = wrapText(c.txt, innerW, f);
+      ctx.textAlign = c.align === 'center' ? 'center' : 'left';
+      const x = c.align === 'center' ? w / 2 : pad;
+      for (const ln of lines) {
+        ctx.fillText(ln, x, y);
+        y += c.size * 1.32;
+      }
+      y += 4;
+    }
+  }
+  return canvas;
+}
+
+function renderBarcodeLabelCanvas(shop: ShopDoc, job: BarcodePrintJob, opts: BarcodePrintOptions, wPx: number, hPx: number): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = wPx;
+  canvas.height = hPx;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, wPx, hPx);
+  ctx.fillStyle = '#000000';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+
+  let y = 6;
+  if (opts.showShopName && shop.name) {
+    ctx.font = '700 16px Inter, sans-serif';
+    ctx.fillText(shop.name.slice(0, 26), wPx / 2, y);
+    y += 20;
+  }
+  ctx.font = '800 18px "Noto Sans Sinhala", Inter, sans-serif';
+  ctx.fillText(job.product.name.slice(0, 24), wPx / 2, y);
+  y += 24;
+
+  // Render barcode onto a scratch canvas via JsBarcode
+  const barCanvas = document.createElement('canvas');
+  const clean = (job.barcodeValue || '').trim() || '2001234567893';
+  try {
+    JsBarcode(barCanvas, clean, {
+      format: /^\d{13}$/.test(clean) ? 'EAN13' : 'CODE128',
+      width: 2,
+      height: Math.max(48, hPx - y - 58),
+      displayValue: false,
+      margin: 4,
+      background: '#ffffff',
+      lineColor: '#000000',
+    });
+  } catch {
+    JsBarcode(barCanvas, clean, {
+      format: 'CODE128',
+      width: 2,
+      height: Math.max(48, hPx - y - 58),
+      displayValue: false,
+      margin: 4,
+      background: '#ffffff',
+      lineColor: '#000000',
+    });
+  }
+  const drawW = Math.min(wPx - 16, barCanvas.width);
+  const drawH = Math.min(hPx - y - 48, barCanvas.height);
+  ctx.drawImage(barCanvas, (wPx - drawW) / 2, y, drawW, Math.max(36, drawH));
+  y += Math.max(36, drawH) + 3;
+
+  if (opts.showCodeText) {
+    ctx.font = '600 15px monospace';
+    ctx.fillText(clean, wPx / 2, y);
+    y += 18;
+  }
+  if (opts.showPrice) {
+    const priceStr = `${formatMoney(job.product.sellingPriceCents, shop.currency || 'LKR')}${opts.showUnit && job.product.unit ? ` / ${job.product.unit}` : ''}`;
+    ctx.font = '800 20px Inter, sans-serif';
+    ctx.fillText(priceStr, wPx / 2, y);
+  }
+  return canvas;
+}
+
+/**
+ * Smart receipt print: sends raw TSPL (GAP 0 continuous) or ESC/POS directly over connected
+ * Bluetooth BLE / USB thermal printer, OR seamlessly triggers AirPrint / System Print on iOS Safari!
+ */
+export async function smartPrintReceipt(
+  shop: ShopDoc,
+  sale: SaleDoc,
+  items: CartItem[],
+  workMode: PrinterWorkMode = getStoredPrinterWorkMode()
+): Promise<'direct' | 'airprint'> {
+  const cfg = loadSavedPrinterConfig();
+  const spec = detectWebPrinterSpec(cfg.name, cfg.type);
+  const effMm: 58 | 80 = cfg.paperWidthMm === 80 ? 80 : cfg.paperWidthMm === 58 ? 58 : spec.paperWidthMm;
+
+  if (hasActiveDirectHardware()) {
+    const canvas = renderReceiptCanvas(shop, sale, items, effMm);
+    const payload = workMode === 'LABEL' ? canvasToTsplContinuous(canvas, effMm) : canvasToEscPos(canvas);
+    await sendRawBytesDirect(payload);
+    return 'direct';
+  }
+  printReceiptAutoSize(shop, sale, items, cfg.paperWidthMm === 80 ? '80MM' : cfg.paperWidthMm === 58 ? '58MM' : 'AUTO', workMode);
+  return 'airprint';
+}
+
+export async function smartPrintBarcodeLabels(
+  shop: ShopDoc,
+  jobs: BarcodePrintJob[],
+  opts: BarcodePrintOptions,
+  workMode: PrinterWorkMode = getStoredPrinterWorkMode()
+): Promise<'direct' | 'airprint'> {
+  if (hasActiveDirectHardware()) {
+    const chunks: Uint8Array[] = [];
+    for (const job of jobs) {
+      if (job.copies <= 0) continue;
+      if (workMode === 'LABEL') {
+        const is50 = opts.preset === '50x30';
+        const wMm = is50 ? 50 : 40;
+        const hMm = 30;
+        const canvas = renderBarcodeLabelCanvas(shop, job, opts, wMm * 8, hMm * 8);
+        chunks.push(canvasToTsplGapLabel(canvas, wMm, hMm, job.copies));
+      } else {
+        const canvas = renderBarcodeLabelCanvas(shop, job, opts, 384, 224);
+        const raw = canvasToEscPos(canvas);
+        for (let i = 0; i < Math.min(200, job.copies); i++) chunks.push(raw);
+      }
+    }
+    if (chunks.length > 0) await sendRawBytesDirect(concatUint8(chunks));
+    return 'direct';
+  }
+  printBarcodeLabelsAutoSize(shop, jobs, opts, workMode);
+  return 'airprint';
+}
+
+export async function sendStopEndlessFeedDirect(): Promise<void> {
+  const cfg = loadSavedPrinterConfig();
+  const spec = detectWebPrinterSpec(cfg.name, cfg.type);
+  const wMm = cfg.paperWidthMm === 58 ? 52 : spec.paperWidthMm >= 80 ? 76 : 52;
+  const cmd = `SIZE ${wMm} mm, 40 mm\r\nGAP 0 mm, 0 mm\r\nOFFSET 0 mm\r\nDIRECTION 1,0\r\nREFERENCE 0,0\r\nCLS\r\n`;
+  await sendRawBytesDirect(asciiBytes(cmd));
+}
+
+export async function sendCalibrateGapDirect(): Promise<void> {
+  await sendRawBytesDirect(asciiBytes('GAPDETECT\r\n'));
+}
+
+export async function sendKickCashDrawerDirect(workMode: PrinterWorkMode): Promise<void> {
+  const bytes = workMode === 'LABEL' ? asciiBytes('CASHDRAWER 0,100,100\r\n') : new Uint8Array([0x1b, 0x70, 0x00, 0x19, 0xfa]);
+  await sendRawBytesDirect(bytes);
+}
+
+export async function printTestBillSmart(shop: ShopDoc, workMode: PrinterWorkMode): Promise<'direct' | 'airprint'> {
+  const sampleSale: SaleDoc = {
+    id: 'test',
+    shopId: shop.id,
+    ownerUid: shop.ownerUid,
+    invoiceNumber: `${shop.invoicePrefix || 'INV'}-TEST-001`,
+    status: 'COMPLETED',
+    customerId: '',
+    customerName: workMode === 'LABEL' ? 'TSPL Label (GAP 0)' : 'ESC/POS Receipt',
+    cashierName: 'Admin',
+    branchName: 'Main',
+    subtotalCents: 150000,
+    itemDiscountCents: 0,
+    billDiscountCents: 0,
+    taxCents: 0,
+    grandTotalCents: 150000,
+    totalCostCents: 100000,
+    profitCents: 50000,
+    returnedTotalCents: 0,
+    paymentMethod: 'CASH',
+    cashPaidCents: 200000,
+    cardPaidCents: 0,
+    bankPaidCents: 0,
+    paidAmountCents: 150000,
+    creditAmountCents: 0,
+    changeAmountCents: 50000,
+    notes: 'සිංහල පරීක්ෂාව ✓, தமிழ் சோதனை ✓',
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+  const items: CartItem[] = [
+    { productId: 't1', name: 'සිංහල පරීක්ෂාව ✓', barcode: '', unit: 'pcs', qty: 1, purchasePriceCents: 60000, unitPriceCents: 100000, discountCents: 0 },
+    { productId: 't2', name: 'தமிழ் சோதனை ✓', barcode: '', unit: 'pcs', qty: 1, purchasePriceCents: 30000, unitPriceCents: 50000, discountCents: 0 },
+  ];
+  return smartPrintReceipt(shop, sampleSale, items, workMode);
+}
+
+export async function printTestBarcodeSmart(shop: ShopDoc, workMode: PrinterWorkMode): Promise<'direct' | 'airprint'> {
+  const sampleProd: ProductDoc = {
+    id: 'test_bc',
+    shopId: shop.id,
+    ownerUid: shop.ownerUid,
+    name: 'ZELVO Test Item (සාම්පල්)',
+    barcode: '2001234567893',
+    extraBarcodes: '',
+    sku: '',
+    category: 'General',
+    brand: '',
+    unit: 'pcs',
+    purchasePriceCents: 30000,
+    sellingPriceCents: 45000,
+    wholesalePriceCents: 0,
+    wholesaleMinQty: 0,
+    stockQty: 10,
+    minStock: 2,
+    soldCount: 0,
+    batchNumber: '',
+    expiryDateMillis: null,
+    isDeleted: false,
+    updatedAt: Date.now(),
+  };
+  return smartPrintBarcodeLabels(
+    shop,
+    [{ product: sampleProd, barcodeValue: sampleProd.barcode, copies: 1 }],
+    { preset: 'AUTO', showShopName: true, showPrice: true, showUnit: true, showCodeText: true },
+    workMode
+  );
+}

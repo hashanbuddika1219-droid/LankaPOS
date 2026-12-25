@@ -122,10 +122,18 @@ export function printReceiptAutoSize(
           .join('')
       : `<div style="margin:6px 0;font-size:0.95em;">${escapeHtml(sale.notes || 'Sale items')}</div>`;
 
+  let customLogo = '/zelvo-logo.png';
+  try {
+    const storedLogo = localStorage.getItem('zelvo_custom_shop_logo_dataurl');
+    if (storedLogo) customLogo = storedLogo;
+  } catch {
+    // ignore
+  }
+
   const html = `
     <div style="width:${effectiveMm}mm;margin:0 auto;padding:2.5mm;font-family:'Inter','Noto Sans Sinhala',sans-serif;font-size:${fontSize};line-height:1.32;color:#000;">
       <div style="text-align:${align};">
-        ${shop.showLogo ? `<img src="/zelvo-logo.png" alt="Logo" style="height:${shop.logoSize === 'SMALL' ? 32 : shop.logoSize === 'LARGE' ? 60 : 44}px;object-fit:contain;margin-bottom:4px;" />` : ''}
+        ${shop.showLogo ? `<img src="${customLogo}" alt="Logo" style="height:${shop.logoSize === 'SMALL' ? 32 : shop.logoSize === 'LARGE' ? 60 : 44}px;object-fit:contain;margin-bottom:4px;" />` : ''}
         <div style="font-size:1.28em;font-weight:800;">${escapeHtml(shop.name || 'ZELVO')}</div>
         ${shop.headerNote ? `<div>${escapeHtml(shop.headerNote)}</div>` : ''}
         ${shop.showAddress && shop.address ? `<div>${escapeHtml(shop.address)}</div>` : ''}

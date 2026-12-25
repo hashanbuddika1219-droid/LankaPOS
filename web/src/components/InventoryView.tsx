@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Search, QrCode, Edit3, Trash2, Sparkles, X, Star } from 'lucide-react';
+import { Plus, Search, QrCode, Edit3, Trash2, Sparkles, X, Star, Camera, Download } from 'lucide-react';
 import type { ProductDoc, ShopDoc } from '../types';
 import {
   DEFAULT_CATEGORIES,
@@ -11,7 +11,8 @@ import {
   toCents,
   unitBreakdownSummary,
 } from '../utils';
-import { printBarcodeLabelsAutoSize } from '../printEngine';
+import { smartPrintBarcodeLabels } from '../webThermalPrinter';
+import { LiveScannerBox } from './LiveScannerBox';
 
 interface Props {
   shop: ShopDoc;
@@ -36,16 +37,23 @@ export const InventoryView: React.FC<Props> = ({
   const [filter, setFilter] = useState<'ALL' | 'PINNED' | 'LOW' | 'OUT'>('ALL');
   const [editing, setEditing] = useState<ProductDoc | null>(null);
   const [showEditor, setShowEditor] = useState(false);
+  const [showCamScan, setShowCamScan] = useState(false);
 
-  // Editor fields
+  // Editor fields (full Android parity)
   const [name, setName] = useState('');
   const [barcode, setBarcode] = useState('');
+  const [sku, setSku] = useState('');
+  const [brand, setBrand] = useState('');
   const [category, setCategory] = useState('General');
   const [unit, setUnit] = useState('pcs');
   const [sellStr, setSellStr] = useState('');
   const [costStr, setCostStr] = useState('');
+  const [wsPriceStr, setWsPriceStr] = useState('');
+  const [wsMinStr, setWsMinStr] = useState('');
   const [stockStr, setStockStr] = useState('');
   const [minStockStr, setMinStockStr] = useState('5');
+  const [batchNo, setBatchNo] = useState('');
+  const [expiryDate, setExpiryDate] = useState('');
   const [quickPrintTarget, setQuickPrintTarget] = useState<ProductDoc | null>(null);
   const [quickCopies, setQuickCopies] = useState(5);
 
@@ -65,6 +73,7 @@ export const InventoryView: React.FC<Props> = ({
           !q ||
           p.name.toLowerCase().includes(q) ||
           p.barcode.toLowerCase().includes(q) ||
+          p.sku.toLowerCase().includes(q) ||
           p.category.toLowerCase().includes(q);
         return fOk && qOk;
       })
@@ -80,12 +89,19 @@ export const InventoryView: React.FC<Props> = ({
     setEditing(null);
     setName('');
     setBarcode('');
+    setSku('');
+    setBrand('');
     setCategory('General');
     setUnit('pcs');
     setSellStr('');
     setCostStr('');
+    setWsPriceStr('');
+    setWsMinStr('');
     setStockStr('');
     setMinStockStr('5');
+    setBatchNo('');
+    setExpiryDate('');
+    setShowCamScan(false);
     setShowEditor(true);
   };
 
@@ -93,12 +109,19 @@ export const InventoryView: React.FC<Props> = ({
     setEditing(p);
     setName(p.name);
     setBarcode(p.barcode);
+    setSku(p.sku || '');
+    setBrand(p.brand || '');
     setCategory(p.category || 'General');
     setUnit(p.unit || 'pcs');
     setSellStr((p.sellingPriceCents / 100).toString());
     setCostStr(p.purchasePriceCents > 0 ? (p.purchasePriceCents / 100).toString() : '');
+    setWsPriceStr(p.wholesalePriceCents > 0 ? (p.wholesalePriceCents / 100).toString() : '');
+    setWsMinStr(p.wholesaleMinQty > 0 ? p.wholesaleMinQty.toString() : '');
     setStockStr(p.stockQty.toString());
     setMinStockStr(p.minStock.toString());
+    setBatchNo(p.batchNumber || '');
+    setExpiryDate(p.expiryDateMillis ? new Date(p.expiryDateMillis).toISOString().slice(0, 10) : '');
+    setShowCamScan(false);
     setShowEditor(true);
   };
 
@@ -108,6 +131,7 @@ export const InventoryView: React.FC<Props> = ({
       return;
     }
     const sellCents = toCents(sellStr);
+    const expMs = expiryDate ? new Date(expiryDate).getTime() : null;
     const doc: ProductDoc = {
       id: editing?.id || makeId('prd'),
       shopId: shop.id,
@@ -115,19 +139,19 @@ export const InventoryView: React.FC<Props> = ({
       name: name.trim(),
       barcode: barcode.trim(),
       extraBarcodes: editing?.extraBarcodes || '',
-      sku: editing?.sku || '',
+      sku: sku.trim(),
       category: category.trim() || 'General',
-      brand: editing?.brand || '',
+      brand: brand.trim(),
       unit: unit.trim() || 'pcs',
       purchasePriceCents: toCents(costStr),
       sellingPriceCents: sellCents,
-      wholesalePriceCents: editing?.wholesalePriceCents || 0,
-      wholesaleMinQty: editing?.wholesaleMinQty || 0,
+      wholesalePriceCents: toCents(wsPriceStr),
+      wholesaleMinQty: Math.max(0, parseFloat(wsMinStr) || 0),
       stockQty: parseFloat(stockStr) || 0,
       minStock: Math.max(0, parseFloat(minStockStr) || 5),
       soldCount: editing?.soldCount || 0,
-      batchNumber: editing?.batchNumber || '',
-      expiryDateMillis: editing?.expiryDateMillis ?? null,
+      batchNumber: batchNo.trim(),
+      expiryDateMillis: Number.isFinite(expMs as number) ? expMs : null,
       isFavorite: Boolean(editing?.isFavorite),
       isDeleted: false,
       updatedAt: Date.now(),
@@ -137,12 +161,47 @@ export const InventoryView: React.FC<Props> = ({
       setEditing(null);
       setName('');
       setBarcode('');
+      setSku('');
       setSellStr('');
       setCostStr('');
+      setWsPriceStr('');
       setStockStr('');
+      setBatchNo('');
+      setExpiryDate('');
+      onNotify('Saved! Ready for next item ✓');
     } else {
+      setShowCamScan(false);
       setShowEditor(false);
     }
+  };
+
+  const exportInventoryCsv = () => {
+    const rows = [
+      ['Name', 'Barcode', 'SKU', 'Category', 'Brand', 'Unit', 'Cost', 'SellingPrice', 'WholesalePrice', 'StockQty', 'MinStock', 'Batch'],
+      ...active.map((p) => [
+        p.name,
+        p.barcode,
+        p.sku,
+        p.category,
+        p.brand,
+        p.unit,
+        (p.purchasePriceCents / 100).toFixed(2),
+        (p.sellingPriceCents / 100).toFixed(2),
+        (p.wholesalePriceCents / 100).toFixed(2),
+        p.stockQty,
+        p.minStock,
+        p.batchNumber,
+      ]),
+    ];
+    const csv = rows.map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ZELVO-Inventory-${active.length}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    onNotify(`Exported ${active.length} items to CSV ✓`);
   };
 
   const breakdown = unitBreakdownSummary(unit, toCents(sellStr), cur);
@@ -156,9 +215,12 @@ export const InventoryView: React.FC<Props> = ({
             Live synced across Android, iPhone, iPad &amp; Desktop
           </div>
         </div>
-        <div className="row">
-          <button className="btn btn-outline" onClick={onOpenBarcodeStudio}>
-            <QrCode size={16} /> Barcodes
+        <div className="row" style={{ flexWrap: 'wrap' }}>
+          <button className="btn btn-outline btn-sm" onClick={exportInventoryCsv}>
+            <Download size={14} /> CSV
+          </button>
+          <button className="btn btn-outline btn-sm" onClick={onOpenBarcodeStudio}>
+            <QrCode size={14} /> Barcodes
           </button>
           <button className="btn btn-primary" onClick={openNew}>
             <Plus size={16} /> Add Item
@@ -172,7 +234,7 @@ export const InventoryView: React.FC<Props> = ({
           <input
             className="input"
             style={{ paddingLeft: 36 }}
-            placeholder="Search name, category, or barcode..."
+            placeholder="Search name, category, SKU, or barcode..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -207,8 +269,13 @@ export const InventoryView: React.FC<Props> = ({
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontWeight: 800, fontSize: 15 }}>{p.name}</div>
                     <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>
-                      {p.category} {p.barcode ? `• ${p.barcode}` : ''}
+                      {p.category} {p.barcode ? `• ${p.barcode}` : ''} {p.brand ? `• ${p.brand}` : ''}
                     </div>
+                    {p.wholesalePriceCents > 0 && (
+                      <div style={{ fontSize: 11.5, color: 'var(--emerald)', fontWeight: 700 }}>
+                        Wholesale: {formatMoney(p.wholesalePriceCents, cur)} {p.wholesaleMinQty > 0 ? `(min ${p.wholesaleMinQty})` : ''}
+                      </div>
+                    )}
                     {bd && <div style={{ fontSize: 11.5, color: 'var(--blue)', fontWeight: 600, marginTop: 2 }}>{bd}</div>}
                   </div>
                   <div style={{ textAlign: 'right' }}>
@@ -224,19 +291,27 @@ export const InventoryView: React.FC<Props> = ({
                     </span>
                   </div>
                 </div>
-                <div className="row-between" style={{ marginTop: 8 }}>
-                  <button
-                    className="btn btn-outline btn-sm"
-                    style={{
-                      color: p.isFavorite ? '#d97706' : 'var(--text-muted)',
-                      borderColor: p.isFavorite ? '#fde68a' : undefined,
-                      background: p.isFavorite ? '#fffbeb' : undefined,
-                    }}
-                    onClick={() => onSaveProduct({ ...p, isFavorite: !p.isFavorite })}
-                  >
-                    <Star size={14} fill={p.isFavorite ? '#f59e0b' : 'none'} color={p.isFavorite ? '#f59e0b' : 'currentColor'} />
-                    {p.isFavorite ? 'Pinned' : 'Pin'}
-                  </button>
+                <div className="row-between" style={{ marginTop: 8, flexWrap: 'wrap', gap: 6 }}>
+                  <div className="row" style={{ gap: 5 }}>
+                    <button
+                      className="btn btn-outline btn-sm"
+                      style={{
+                        color: p.isFavorite ? '#d97706' : 'var(--text-muted)',
+                        borderColor: p.isFavorite ? '#fde68a' : undefined,
+                        background: p.isFavorite ? '#fffbeb' : undefined,
+                      }}
+                      onClick={() => onSaveProduct({ ...p, isFavorite: !p.isFavorite })}
+                    >
+                      <Star size={14} fill={p.isFavorite ? '#f59e0b' : 'none'} color={p.isFavorite ? '#f59e0b' : 'currentColor'} />
+                      {p.isFavorite ? 'Pinned' : 'Pin'}
+                    </button>
+                    <button
+                      className="btn btn-outline btn-sm"
+                      onClick={() => onSaveProduct({ ...p, stockQty: Math.round((p.stockQty + 10) * 1000) / 1000 })}
+                    >
+                      +10 Stock
+                    </button>
+                  </div>
                   <div className="row" style={{ gap: 6 }}>
                     <button
                       className="btn btn-outline btn-sm"
@@ -265,17 +340,43 @@ export const InventoryView: React.FC<Props> = ({
         )}
       </div>
 
-      {/* Add / Edit Product Modal */}
+      {/* Add / Edit Product Modal (with Built-In Live Camera Barcode Scan!) */}
       {showEditor && (
-        <div className="modal-backdrop" onClick={() => setShowEditor(false)}>
-          <div className="modal-sheet col" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-backdrop" onClick={() => { setShowCamScan(false); setShowEditor(false); }}>
+          <div className="modal-sheet col" style={{ maxHeight: '92dvh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
             <div className="row-between">
               <div style={{ fontWeight: 800, fontSize: 18 }}>
-                {editing ? 'Edit Product' : 'Add Product'}
+                {editing ? 'Edit Product' : 'Add Product (Scan & Add)'}
               </div>
-              <button className="btn btn-outline btn-sm" onClick={() => setShowEditor(false)}>
+              <button className="btn btn-outline btn-sm" onClick={() => { setShowCamScan(false); setShowEditor(false); }}>
                 <X size={16} />
               </button>
+            </div>
+
+            {showCamScan && (
+              <LiveScannerBox
+                isPaused={!showCamScan}
+                feedback={null}
+                showCatalogToggle={false}
+                onDetected={(code) => {
+                  setBarcode(code);
+                  setShowCamScan(false);
+                  onNotify(`Scanned barcode: ${code} ✓`);
+                }}
+              />
+            )}
+
+            <div>
+              <label className="label">Barcode (EAN-13 / Code-128)</label>
+              <div className="row" style={{ gap: 6 }}>
+                <input className="input" placeholder="Scan or auto-generate" value={barcode} onChange={(e) => setBarcode(e.target.value)} />
+                <button className="btn btn-primary btn-sm" onClick={() => setShowCamScan((v) => !v)}>
+                  <Camera size={14} /> {showCamScan ? 'Hide' : 'Scan'}
+                </button>
+                <button className="btn btn-outline btn-sm" onClick={() => setBarcode(generateEan13())}>
+                  <Sparkles size={14} /> Auto
+                </button>
+              </div>
             </div>
 
             <div>
@@ -317,6 +418,17 @@ export const InventoryView: React.FC<Props> = ({
 
             <div className="grid-2">
               <div>
+                <label className="label">Wholesale Price ({cur})</label>
+                <input className="input tnum" type="number" step="0.01" placeholder="Optional" value={wsPriceStr} onChange={(e) => setWsPriceStr(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">Wholesale Min Qty</label>
+                <input className="input tnum" type="number" placeholder="e.g. 5" value={wsMinStr} onChange={(e) => setWsMinStr(e.target.value)} />
+              </div>
+            </div>
+
+            <div className="grid-2">
+              <div>
                 <label className="label">Category</label>
                 <select className="select" value={category} onChange={(e) => setCategory(e.target.value)}>
                   {allCategoryChoices.map((c) => (
@@ -330,13 +442,25 @@ export const InventoryView: React.FC<Props> = ({
               </div>
             </div>
 
-            <div>
-              <label className="label">Barcode (EAN-13 / Code-128)</label>
-              <div className="row">
-                <input className="input" placeholder="Scan or auto-generate" value={barcode} onChange={(e) => setBarcode(e.target.value)} />
-                <button className="btn btn-outline btn-sm" onClick={() => setBarcode(generateEan13())}>
-                  <Sparkles size={14} /> Auto
-                </button>
+            <div className="grid-2">
+              <div>
+                <label className="label">Brand</label>
+                <input className="input" placeholder="Optional" value={brand} onChange={(e) => setBrand(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">SKU Code</label>
+                <input className="input" placeholder="Optional" value={sku} onChange={(e) => setSku(e.target.value)} />
+              </div>
+            </div>
+
+            <div className="grid-2">
+              <div>
+                <label className="label">Batch Number</label>
+                <input className="input" placeholder="Optional" value={batchNo} onChange={(e) => setBatchNo(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">Expiry Date</label>
+                <input className="input" type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} />
               </div>
             </div>
 
@@ -395,7 +519,7 @@ export const InventoryView: React.FC<Props> = ({
                     code = generateEan13();
                     await onSaveProduct({ ...quickPrintTarget, barcode: code });
                   }
-                  printBarcodeLabelsAutoSize(
+                  await smartPrintBarcodeLabels(
                     shop,
                     [{ product: quickPrintTarget, barcodeValue: code, copies: quickCopies }],
                     { preset: 'AUTO', showShopName: true, showPrice: true, showUnit: true, showCodeText: true }

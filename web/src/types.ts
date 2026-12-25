@@ -117,6 +117,134 @@ export interface ExpenseDoc {
   createdAt: number;
 }
 
+export interface SupplierDoc {
+  id: string;
+  shopId: string;
+  ownerUid: string;
+  name: string;
+  phone: string;
+  address: string;
+  totalPurchasedCents: number;
+  totalPaidCents: number;
+  outstandingCents: number;
+  isDeleted: boolean;
+  updatedAt: number;
+}
+
+export interface PurchaseDoc {
+  id: string;
+  shopId: string;
+  ownerUid: string;
+  branchId: string;
+  purchaseNumber: string;
+  supplierId: string;
+  supplierName: string;
+  status: 'DRAFT' | 'ORDERED' | 'CONFIRMED' | 'RETURNED';
+  totalCents: number;
+  discountCents: number;
+  paidCents: number;
+  outstandingCents: number;
+  notes: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CashDrawerEntryDoc {
+  id: string;
+  shopId: string;
+  ownerUid: string;
+  sessionId: string;
+  type: 'CASH_IN' | 'CASH_OUT' | 'EXPENSE' | 'REFUND';
+  amountCents: number;
+  reason: string;
+  actorName: string;
+  createdAt: number;
+}
+
+export interface BranchDoc {
+  id: string;
+  shopId: string;
+  ownerUid: string;
+  name: string;
+  address: string;
+  phone: string;
+  isDefault: boolean;
+  updatedAt: number;
+}
+
+export interface BatchDoc {
+  id: string;
+  shopId: string;
+  ownerUid: string;
+  branchId: string;
+  productId: string;
+  productName: string;
+  batchNumber: string;
+  qty: number;
+  purchasePriceCents: number;
+  manufacturingDateMillis: number | null;
+  expiryDateMillis: number | null;
+  updatedAt: number;
+}
+
+export interface StockTransferDoc {
+  id: string;
+  shopId: string;
+  ownerUid: string;
+  fromBranchId: string;
+  fromBranchName: string;
+  toBranchId: string;
+  toBranchName: string;
+  productId: string;
+  productName: string;
+  qty: number;
+  notes: string;
+  actorName: string;
+  createdAt: number;
+}
+
+export interface StaffDoc {
+  id: string;
+  shopId: string;
+  ownerUid: string;
+  name: string;
+  email: string;
+  role: 'OWNER' | 'MANAGER' | 'CASHIER' | 'INVENTORY' | 'CUSTOM';
+  canApplyDiscount: boolean;
+  maxDiscountPercent: number;
+  canOverridePrice: boolean;
+  canRefundCancel: boolean;
+  canManageStock: boolean;
+  canViewReports: boolean;
+  canManageExpenses: boolean;
+  canManageSettings: boolean;
+  active: boolean;
+  updatedAt: number;
+}
+
+export interface AuditLogDoc {
+  id: string;
+  shopId: string;
+  ownerUid: string;
+  actorName: string;
+  action: string;
+  details: string;
+  createdAt: number;
+}
+
+export interface ReturnDoc {
+  id: string;
+  shopId: string;
+  ownerUid: string;
+  saleId: string;
+  invoiceNumber: string;
+  refundCents: number;
+  isExchange: boolean;
+  reason: string;
+  actorName: string;
+  createdAt: number;
+}
+
 export interface RegisteredShopDoc {
   uid: string;
   email: string;
@@ -168,6 +296,30 @@ export interface CartItem {
   discountCents: number;
 }
 
+export interface HeldBillLocal {
+  id: string;
+  label: string;
+  customerId: string;
+  customerName: string;
+  cart: CartItem[];
+  billDiscount: string;
+  createdAt: number;
+}
+
 export type BarcodeLabelPreset = 'AUTO' | '58MM' | '80MM_2UP' | '40x30' | '50x30' | 'A4_SHEET';
 export type NavTab = 'dashboard' | 'pos' | 'inventory' | 'barcodes' | 'customers' | 'more';
-export type MoreView = 'hub' | 'bills' | 'expenses' | 'settings' | 'admin';
+export type MoreView =
+  | 'hub'
+  | 'bills'
+  | 'suppliers'
+  | 'drawer'
+  | 'reports'
+  | 'branches'
+  | 'batches'
+  | 'receipt_design'
+  | 'printer'
+  | 'staff'
+  | 'businesses'
+  | 'status'
+  | 'settings'
+  | 'admin';

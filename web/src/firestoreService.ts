@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   setDoc,
@@ -15,21 +16,30 @@ import {
   OperationType,
 } from './firebase';
 import type {
+  AuditLogDoc,
+  BatchDoc,
+  BranchDoc,
   CartItem,
+  CashDrawerEntryDoc,
   CustomerDoc,
   ExpenseDoc,
   GlobalAppConfigDoc,
   ProductDoc,
+  PurchaseDoc,
   RegisteredShopDoc,
+  ReturnDoc,
   SaleDoc,
   ShopDoc,
+  StaffDoc,
+  StockTransferDoc,
+  SupplierDoc,
 } from './types';
 import { detectDeviceLabel, generateEan13, makeId } from './utils';
 
-export function buildDefaultShop(uid: string, label?: string | null): ShopDoc {
+export function buildDefaultShop(uid: string, label?: string | null, shopId = 'default_shop'): ShopDoc {
   const now = Date.now();
   return {
-    id: 'default_shop',
+    id: shopId,
     name: label ? `${label}'s Shop` : 'My ZELVO Shop',
     businessType: 'Grocery / Retail',
     address: '',
@@ -209,7 +219,8 @@ export async function recordSaleAtomic(
   cardPaidCents: number,
   bankPaidCents: number,
   billDiscountCents: number,
-  cashierName: string
+  cashierName: string,
+  branchName = 'Main'
 ): Promise<SaleDoc> {
   const now = Date.now();
   const nextBillNo = Math.max(0, Math.round(shop.lastBillNumber || 0)) + 1;
@@ -249,7 +260,7 @@ export async function recordSaleAtomic(
     customerId: customer?.id ?? '',
     customerName: customer?.name ?? '',
     cashierName: (cashierName || 'Owner').slice(0, 120),
-    branchName: 'Main',
+    branchName: (branchName || 'Main').slice(0, 120),
     subtotalCents,
     itemDiscountCents,
     billDiscountCents: safeBillDisc,
@@ -273,11 +284,9 @@ export async function recordSaleAtomic(
   const batch = writeBatch(db);
   batch.set(doc(db, 'users', uid, 'shops', shop.id, 'sales', saleId), sale);
 
-  // Update shop lastBillNumber cleanly
   const updatedShop: ShopDoc = { ...shop, lastBillNumber: nextBillNo, ownerUid: uid, updatedAt: now };
   batch.set(doc(db, 'users', uid, 'shops', shop.id), updatedShop);
 
-  // Deduct stock & increment soldCount for inventory items
   for (const line of cart) {
     const existing = productsMap.get(line.productId);
     if (existing) {
@@ -293,7 +302,6 @@ export async function recordSaleAtomic(
     }
   }
 
-  // Update customer purchases & credit balance
   if (customer) {
     const updatedCustomer: CustomerDoc = {
       ...customer,
@@ -315,13 +323,67 @@ export async function recordSaleAtomic(
   }
 }
 
+export async function recordReturnForSale(
+  uid: string,
+  shopId: string,
+  sale: SaleDoc,
+  refundCents: number,
+  reason: string,
+  actorName: string,
+  cancelBill: boolean
+): Promise<void> {
+  const now = Math.max(Date.now(), sale.createdAt);
+  const safeRefund = Math.min(sale.grandTotalCents, Math.max(0, Math.round(refundCents)));
+  const newReturnedTotal = Math.min(sale.grandTotalCents, sale.returnedTotalCents + safeRefund);
+  const nextStatus: SaleDoc['status'] = cancelBill
+    ? 'CANCELLED'
+    : newReturnedTotal >= sale.grandTotalCents
+    ? 'RETURNED'
+    : 'PARTIAL_RETURN';
+
+  const retId = makeId('ret');
+  const retDoc: ReturnDoc = {
+    id: retId,
+    shopId,
+    ownerUid: uid,
+    saleId: sale.id,
+    invoiceNumber: sale.invoiceNumber,
+    refundCents: safeRefund,
+    isExchange: false,
+    reason: (reason || 'Customer return').trim().slice(0, 500),
+    actorName: (actorName || 'Owner').slice(0, 120),
+    createdAt: now,
+  };
+
+  const updatedSale: SaleDoc = {
+    ...sale,
+    ownerUid: uid,
+    shopId,
+    status: nextStatus,
+    returnedTotalCents: cancelBill ? sale.grandTotalCents : newReturnedTotal,
+    updatedAt: now,
+  };
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'users', uid, 'shops', shopId, 'returns', retId), retDoc);
+  batch.set(doc(db, 'users', uid, 'shops', shopId, 'sales', sale.id), updatedSale);
+
+  try {
+    await batch.commit();
+    await appendAuditLogDoc(uid, shopId, actorName, cancelBill ? 'CANCEL_BILL' : 'RETURN_BILL', `${sale.invoiceNumber}: ${reason || 'Return'}`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${uid}/shops/${shopId}/returns/${retId}`);
+  }
+}
+
 export async function addExpenseDoc(
   uid: string,
   shopId: string,
   category: ExpenseDoc['category'],
   description: string,
   amountCents: number,
-  actorName: string
+  actorName: string,
+  deductFromDrawer = true
 ): Promise<void> {
   const id = makeId('exp');
   const path = `users/${uid}/shops/${shopId}/expenses/${id}`;
@@ -332,7 +394,7 @@ export async function addExpenseDoc(
     category,
     description: description.trim().slice(0, 500),
     amountCents: Math.max(0, Math.round(amountCents)),
-    deductFromDrawer: true,
+    deductFromDrawer: Boolean(deductFromDrawer),
     actorName: (actorName || 'Owner').slice(0, 120),
     createdAt: Date.now(),
   };
@@ -340,6 +402,277 @@ export async function addExpenseDoc(
     await setDoc(doc(db, 'users', uid, 'shops', shopId, 'expenses', id), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteExpenseDoc(uid: string, shopId: string, expenseId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'shops', shopId, 'expenses', expenseId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `users/${uid}/shops/${shopId}/expenses/${expenseId}`);
+  }
+}
+
+export async function addCashDrawerEntryDoc(
+  uid: string,
+  shopId: string,
+  sessionId: string,
+  type: CashDrawerEntryDoc['type'],
+  amountCents: number,
+  reason: string,
+  actorName: string
+): Promise<void> {
+  const id = makeId('drw');
+  const payload: CashDrawerEntryDoc = {
+    id,
+    shopId,
+    ownerUid: uid,
+    sessionId: sessionId.slice(0, 128),
+    type,
+    amountCents: Math.max(0, Math.round(amountCents)),
+    reason: (reason || type).trim().slice(0, 500),
+    actorName: (actorName || 'Owner').slice(0, 120),
+    createdAt: Date.now(),
+  };
+  try {
+    await setDoc(doc(db, 'users', uid, 'shops', shopId, 'cashDrawerEntries', id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `users/${uid}/shops/${shopId}/cashDrawerEntries/${id}`);
+  }
+}
+
+export async function saveSupplierDoc(uid: string, shopId: string, supplier: SupplierDoc): Promise<void> {
+  const id = supplier.id || makeId('sup');
+  const payload: SupplierDoc = {
+    id,
+    shopId,
+    ownerUid: uid,
+    name: supplier.name.trim().slice(0, 160),
+    phone: (supplier.phone || '').trim().slice(0, 40),
+    address: (supplier.address || '').trim().slice(0, 400),
+    totalPurchasedCents: Math.max(0, Math.round(supplier.totalPurchasedCents || 0)),
+    totalPaidCents: Math.max(0, Math.round(supplier.totalPaidCents || 0)),
+    outstandingCents: Math.max(0, Math.round(supplier.outstandingCents || 0)),
+    isDeleted: Boolean(supplier.isDeleted),
+    updatedAt: Date.now(),
+  };
+  try {
+    await setDoc(doc(db, 'users', uid, 'shops', shopId, 'suppliers', id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${uid}/shops/${shopId}/suppliers/${id}`);
+  }
+}
+
+export async function createPurchaseOrderDoc(
+  uid: string,
+  shopId: string,
+  supplier: SupplierDoc,
+  totalCents: number,
+  paidCents: number,
+  notes: string,
+  receiveProduct?: { product: ProductDoc; qty: number; costCents: number } | null
+): Promise<void> {
+  const now = Date.now();
+  const id = makeId('po');
+  const safeTotal = Math.max(0, Math.round(totalCents));
+  const safePaid = Math.min(safeTotal, Math.max(0, Math.round(paidCents)));
+  const safeDue = Math.max(0, safeTotal - safePaid);
+  const poNumber = `PO-${new Date(now).toISOString().slice(2, 10).replace(/-/g, '')}-${String(now % 10000).padStart(4, '0')}`;
+
+  const po: PurchaseDoc = {
+    id,
+    shopId,
+    ownerUid: uid,
+    branchId: 'main',
+    purchaseNumber: poNumber,
+    supplierId: supplier.id,
+    supplierName: supplier.name.slice(0, 160),
+    status: 'CONFIRMED',
+    totalCents: safeTotal,
+    discountCents: 0,
+    paidCents: safePaid,
+    outstandingCents: safeDue,
+    notes: notes.trim().slice(0, 1000),
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'users', uid, 'shops', shopId, 'purchases', id), po);
+  batch.set(doc(db, 'users', uid, 'shops', shopId, 'suppliers', supplier.id), {
+    ...supplier,
+    ownerUid: uid,
+    shopId,
+    totalPurchasedCents: supplier.totalPurchasedCents + safeTotal,
+    totalPaidCents: supplier.totalPaidCents + safePaid,
+    outstandingCents: supplier.outstandingCents + safeDue,
+    updatedAt: now,
+  });
+  if (receiveProduct && receiveProduct.qty > 0) {
+    const p = receiveProduct.product;
+    batch.set(doc(db, 'users', uid, 'shops', shopId, 'products', p.id), {
+      ...p,
+      ownerUid: uid,
+      shopId,
+      stockQty: Math.round((p.stockQty + receiveProduct.qty) * 1000) / 1000,
+      purchasePriceCents: receiveProduct.costCents > 0 ? Math.round(receiveProduct.costCents) : p.purchasePriceCents,
+      updatedAt: now,
+    });
+  }
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${uid}/shops/${shopId}/purchases/${id}`);
+  }
+}
+
+export async function saveBranchDoc(uid: string, shopId: string, branch: BranchDoc): Promise<void> {
+  const id = branch.id || makeId('brn');
+  const payload: BranchDoc = {
+    id,
+    shopId,
+    ownerUid: uid,
+    name: branch.name.trim().slice(0, 120),
+    address: (branch.address || '').trim().slice(0, 400),
+    phone: (branch.phone || '').trim().slice(0, 40),
+    isDefault: Boolean(branch.isDefault),
+    updatedAt: Date.now(),
+  };
+  try {
+    await setDoc(doc(db, 'users', uid, 'shops', shopId, 'branches', id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${uid}/shops/${shopId}/branches/${id}`);
+  }
+}
+
+export async function deleteBranchDoc(uid: string, shopId: string, branchId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'shops', shopId, 'branches', branchId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `users/${uid}/shops/${shopId}/branches/${branchId}`);
+  }
+}
+
+export async function createStockTransferDoc(
+  uid: string,
+  shopId: string,
+  fromBranch: BranchDoc,
+  toBranch: BranchDoc,
+  product: ProductDoc,
+  qty: number,
+  notes: string,
+  actorName: string
+): Promise<void> {
+  const id = makeId('trf');
+  const payload: StockTransferDoc = {
+    id,
+    shopId,
+    ownerUid: uid,
+    fromBranchId: fromBranch.id,
+    fromBranchName: fromBranch.name.slice(0, 120),
+    toBranchId: toBranch.id,
+    toBranchName: toBranch.name.slice(0, 120),
+    productId: product.id,
+    productName: product.name.slice(0, 200),
+    qty: Math.max(0.001, Number(qty) || 1),
+    notes: (notes || '').trim().slice(0, 1000),
+    actorName: (actorName || 'Owner').slice(0, 120),
+    createdAt: Date.now(),
+  };
+  try {
+    await setDoc(doc(db, 'users', uid, 'shops', shopId, 'stockTransfers', id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `users/${uid}/shops/${shopId}/stockTransfers/${id}`);
+  }
+}
+
+export async function saveBatchDoc(uid: string, shopId: string, b: BatchDoc): Promise<void> {
+  const id = b.id || makeId('bat');
+  const payload: BatchDoc = {
+    id,
+    shopId,
+    ownerUid: uid,
+    branchId: (b.branchId || 'main').slice(0, 128),
+    productId: b.productId.slice(0, 128),
+    productName: b.productName.trim().slice(0, 200),
+    batchNumber: b.batchNumber.trim().slice(0, 100),
+    qty: Math.max(0, Number(b.qty) || 0),
+    purchasePriceCents: Math.max(0, Math.round(b.purchasePriceCents || 0)),
+    manufacturingDateMillis: b.manufacturingDateMillis ?? null,
+    expiryDateMillis: b.expiryDateMillis ?? null,
+    updatedAt: Date.now(),
+  };
+  try {
+    await setDoc(doc(db, 'users', uid, 'shops', shopId, 'batches', id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${uid}/shops/${shopId}/batches/${id}`);
+  }
+}
+
+export async function deleteBatchDoc(uid: string, shopId: string, batchId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'shops', shopId, 'batches', batchId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `users/${uid}/shops/${shopId}/batches/${batchId}`);
+  }
+}
+
+export async function saveStaffDoc(uid: string, shopId: string, st: StaffDoc): Promise<void> {
+  const id = st.id || makeId('stf');
+  const payload: StaffDoc = {
+    id,
+    shopId,
+    ownerUid: uid,
+    name: st.name.trim().slice(0, 120),
+    email: (st.email || '').trim().slice(0, 160),
+    role: st.role,
+    canApplyDiscount: Boolean(st.canApplyDiscount),
+    maxDiscountPercent: Math.min(100, Math.max(0, Number(st.maxDiscountPercent) || 0)),
+    canOverridePrice: Boolean(st.canOverridePrice),
+    canRefundCancel: Boolean(st.canRefundCancel),
+    canManageStock: Boolean(st.canManageStock),
+    canViewReports: Boolean(st.canViewReports),
+    canManageExpenses: Boolean(st.canManageExpenses),
+    canManageSettings: Boolean(st.canManageSettings),
+    active: Boolean(st.active),
+    updatedAt: Date.now(),
+  };
+  try {
+    await setDoc(doc(db, 'users', uid, 'shops', shopId, 'staff', id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${uid}/shops/${shopId}/staff/${id}`);
+  }
+}
+
+export async function deleteStaffDoc(uid: string, shopId: string, staffId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'shops', shopId, 'staff', staffId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `users/${uid}/shops/${shopId}/staff/${staffId}`);
+  }
+}
+
+export async function appendAuditLogDoc(
+  uid: string,
+  shopId: string,
+  actorName: string,
+  action: string,
+  details: string
+): Promise<void> {
+  const id = makeId('aud');
+  const payload: AuditLogDoc = {
+    id,
+    shopId,
+    ownerUid: uid,
+    actorName: (actorName || 'Owner').slice(0, 120),
+    action: action.slice(0, 64),
+    details: details.slice(0, 1000),
+    createdAt: Date.now(),
+  };
+  try {
+    await setDoc(doc(db, 'users', uid, 'shops', shopId, 'auditLogs', id), payload);
+  } catch {
+    // non-fatal audit log write
   }
 }
 
@@ -357,7 +690,6 @@ export async function syncShopRegistryHeartbeat(
   try {
     const snap = await getDoc(regRef);
     if (!snap.exists()) {
-      // Check global requireApprovalForNewShops flag for non-admin creation compliance
       let initialStatus: RegisteredShopDoc['status'] = 'ACTIVE';
       if (!isAdmin) {
         const cfgSnap = await getDoc(doc(db, 'app_config', 'global'));
@@ -395,7 +727,6 @@ export async function syncShopRegistryHeartbeat(
       };
       await setDoc(regRef, docData);
     } else {
-      // Update strictly shop-owned telemetry fields so admin fields remain untouched
       await updateDoc(regRef, {
         displayName: (user.displayName || '').slice(0, 120),
         shopId: shop.id,
