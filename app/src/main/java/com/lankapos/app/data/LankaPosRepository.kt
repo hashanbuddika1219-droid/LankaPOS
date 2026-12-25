@@ -234,6 +234,9 @@ class LankaPosRepository(val db: LankaPosDatabase) {
                 timeZoneId = freshShop.timeZone
             )
             val saleId = id("sal")
+            val effectiveNotes = notes.trim().ifBlank {
+                items.joinToString(", ") { "${it.name} (${Money.formatQty(it.qty)} ${it.unit})" }.take(950)
+            }
             savedSale = SaleEntity(
                 id = saleId, shopId = shop.id, branchId = freshShop.activeBranchId, branchName = branchName,
                 invoiceNumber = invNum, status = status,
@@ -246,7 +249,7 @@ class LankaPosRepository(val db: LankaPosDatabase) {
                 paymentMethod = paymentMethod,
                 cashPaidCents = cashPaidCents, cardPaidCents = cardPaidCents, bankPaidCents = bankPaidCents,
                 paidAmountCents = paid, creditAmountCents = credit, changeAmountCents = change,
-                exchangeRefInvoiceNumber = exchangeRefInvoiceNumber, notes = notes.trim(),
+                exchangeRefInvoiceNumber = exchangeRefInvoiceNumber, notes = effectiveNotes,
                 createdAt = now, updatedAt = now, syncStatus = SyncStatus.PENDING
             )
             savedItems = items.map { line ->

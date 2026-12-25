@@ -13,6 +13,10 @@ import {
   DollarSign,
   Wallet,
   PackagePlus,
+  Share2,
+  FileText,
+  FileSpreadsheet,
+  BarChart3,
 } from 'lucide-react';
 import type {
   AuditLogDoc,
@@ -29,17 +33,14 @@ import type {
   StockTransferDoc,
   SupplierDoc,
 } from '../types';
-import { formatDateTime, formatMoney, formatQty, makeId, toCents } from '../utils';
-
-function downloadTextFile(filename: string, content: string, mime = 'text/csv;charset=utf-8') {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+import { formatDateTime, formatMoney, formatPlain, formatQty, makeId, toCents } from '../utils';
+import {
+  CATEGORY_CHART_COLORS,
+  buildWhatsAppCategorySummary,
+  computeWebCategoryReport,
+  printCategoryReportPdf,
+} from '../reportAnalytics';
+import { downloadCategoryReportExcel } from '../xlsxCodec';
 
 // =========================================================================
 // 1. SUPPLIERS & PURCHASES (STOCK-IN)
@@ -444,8 +445,27 @@ export const CashDrawerExpensesView: React.FC<{
 };
 
 // =========================================================================
-// 3. FINANCIAL REPORTS & ANALYTICS + CSV EXPORT
+// 3. CATEGORY-WISE EXECUTIVE REPORTS (CHART + TABLE + WHATSAPP / PDF / EXCEL)
 // =========================================================================
+function toDateInputValue(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function parseLocalDateStart(ymd: string): number {
+  const [y, m, d] = ymd.split('-').map((x) => parseInt(x, 10));
+  if (!y || !m || !d) return new Date().setHours(0, 0, 0, 0);
+  return new Date(y, m - 1, d, 0, 0, 0, 0).getTime();
+}
+
+function parseLocalDateEnd(ymd: string): number {
+  const [y, m, d] = ymd.split('-').map((x) => parseInt(x, 10));
+  if (!y || !m || !d) return new Date().setHours(23, 59, 59, 999);
+  return new Date(y, m - 1, d, 23, 59, 59, 999).getTime();
+}
+
 export const ReportsView: React.FC<{
   shop: ShopDoc;
   sales: SaleDoc[];
@@ -454,124 +474,394 @@ export const ReportsView: React.FC<{
   customers: CustomerDoc[];
   onNotify: (msg: string) => void;
 }> = ({ shop, sales, expenses, products, customers, onNotify }) => {
-  const [range, setRange] = useState<'TODAY' | '7D' | '30D' | 'ALL'>('TODAY');
+  const todayStr = useMemo(() => toDateInputValue(new Date()), []);
+  const monthStartStr = useMemo(() => {
+    const d = new Date();
+    d.setDate(1);
+    return toDateInputValue(d);
+  }, []);
+
+  const [mode, setMode] = useState<'TODAY' | 'YESTERDAY' | '7D' | 'MONTH' | 'ALL' | 'DAY' | 'RANGE'>('MONTH');
+  const [singleDay, setSingleDay] = useState(todayStr);
+  const [fromDate, setFromDate] = useState(monthStartStr);
+  const [toDate, setToDate] = useState(todayStr);
+  const [subTab, setSubTab] = useState<'CATEGORY' | 'PL' | 'TOP'>('CATEGORY');
   const cur = shop.currency || 'LKR';
 
-  const cutoff = useMemo(() => {
-    const now = Date.now();
-    if (range === 'TODAY') return new Date().setHours(0, 0, 0, 0);
-    if (range === '7D') return now - 7 * 86_400_000;
-    if (range === '30D') return now - 30 * 86_400_000;
-    return 0;
-  }, [range]);
+  const { startMs, endMs, periodLabel } = useMemo(() => {
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
+    const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).getTime();
 
-  const stats = useMemo(() => {
-    const validSales = sales.filter((s) => s.createdAt >= cutoff && s.status !== 'CANCELLED');
-    const periodExps = expenses.filter((e) => e.createdAt >= cutoff);
-    const revenue = validSales.reduce((s, x) => s + x.grandTotalCents - x.returnedTotalCents, 0);
-    const grossProfit = validSales.reduce((s, x) => s + x.profitCents, 0);
-    const expTotal = periodExps.reduce((s, x) => s + x.amountCents, 0);
-    const netProfit = grossProfit - expTotal;
-    const cash = validSales.reduce((s, x) => s + Math.max(0, x.cashPaidCents - x.changeAmountCents), 0);
-    const bank = validSales.reduce((s, x) => s + x.bankPaidCents, 0);
-    const card = validSales.reduce((s, x) => s + x.cardPaidCents, 0);
-    const credit = validSales.reduce((s, x) => s + x.creditAmountCents, 0);
+    if (mode === 'TODAY') return { startMs: todayStart, endMs: todayEnd, periodLabel: `Today (${todayStr})` };
+    if (mode === 'YESTERDAY') {
+      const y = new Date(now);
+      y.setDate(y.getDate() - 1);
+      const ys = toDateInputValue(y);
+      return { startMs: parseLocalDateStart(ys), endMs: parseLocalDateEnd(ys), periodLabel: `Yesterday (${ys})` };
+    }
+    if (mode === '7D') {
+      const s = new Date(now);
+      s.setDate(s.getDate() - 6);
+      const ss = toDateInputValue(s);
+      return { startMs: parseLocalDateStart(ss), endMs: todayEnd, periodLabel: `Last 7 Days (${ss} → ${todayStr})` };
+    }
+    if (mode === 'MONTH') {
+      return { startMs: parseLocalDateStart(monthStartStr), endMs: todayEnd, periodLabel: `This Month (${monthStartStr} → ${todayStr})` };
+    }
+    if (mode === 'DAY') {
+      return { startMs: parseLocalDateStart(singleDay), endMs: parseLocalDateEnd(singleDay), periodLabel: singleDay };
+    }
+    if (mode === 'RANGE') {
+      const lo = Math.min(parseLocalDateStart(fromDate), parseLocalDateStart(toDate));
+      const hi = Math.max(parseLocalDateEnd(fromDate), parseLocalDateEnd(toDate));
+      return { startMs: lo, endMs: hi, periodLabel: `${fromDate} → ${toDate}` };
+    }
+    return { startMs: 0, endMs: Number.MAX_SAFE_INTEGER, periodLabel: 'All Time' };
+  }, [mode, singleDay, fromDate, toDate, todayStr, monthStartStr]);
 
+  const report = useMemo(
+    () => computeWebCategoryReport(periodLabel, startMs, endMs, sales, products, expenses),
+    [periodLabel, startMs, endMs, sales, products, expenses]
+  );
+
+  const inventoryStats = useMemo(() => {
     const activeProds = products.filter((p) => !p.isDeleted);
-    const stockCostVal = activeProds.reduce((s, p) => s + Math.max(0, p.stockQty) * p.purchasePriceCents, 0);
-    const stockRetailVal = activeProds.reduce((s, p) => s + Math.max(0, p.stockQty) * p.sellingPriceCents, 0);
-    const topSelling = [...activeProds].sort((a, b) => b.soldCount - a.soldCount).slice(0, 8);
-    const totalCustDue = customers.filter((c) => !c.isDeleted).reduce((s, c) => s + c.outstandingCents, 0);
+    return {
+      stockCostVal: activeProds.reduce((s, p) => s + Math.max(0, p.stockQty) * p.purchasePriceCents, 0),
+      stockRetailVal: activeProds.reduce((s, p) => s + Math.max(0, p.stockQty) * p.sellingPriceCents, 0),
+      topSelling: [...activeProds].filter((p) => p.soldCount > 0).sort((a, b) => b.soldCount - a.soldCount).slice(0, 12),
+      totalCustDue: customers.filter((c) => !c.isDeleted).reduce((s, c) => s + c.outstandingCents, 0),
+    };
+  }, [products, customers]);
 
-    return { count: validSales.length, revenue, grossProfit, expTotal, netProfit, cash, bank, card, credit, stockCostVal, stockRetailVal, topSelling, totalCustDue, validSales };
-  }, [sales, expenses, products, customers, cutoff]);
+  const maxCatRev = Math.max(1, ...report.categories.map((c) => c.revenueCents));
 
-  const exportCsv = () => {
-    const rows = [
-      ['Invoice', 'Date', 'Customer', 'Status', 'Payment', 'Subtotal', 'Discount', 'Total', 'Profit'],
-      ...stats.validSales.map((s) => [
-        s.invoiceNumber,
-        formatDateTime(s.createdAt),
-        s.customerName || 'Walk-in',
-        s.status,
-        s.paymentMethod,
-        (s.subtotalCents / 100).toFixed(2),
-        ((s.itemDiscountCents + s.billDiscountCents) / 100).toFixed(2),
-        (s.grandTotalCents / 100).toFixed(2),
-        (s.profitCents / 100).toFixed(2),
-      ]),
-    ];
-    const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
-    downloadTextFile(`ZELVO-Sales-${range}.csv`, csv);
-    onNotify(`Exported ${stats.validSales.length} sales to CSV ✓`);
+  const shareWhatsApp = () => {
+    const text = buildWhatsAppCategorySummary(shop, report);
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+  };
+
+  const exportPdf = () => {
+    printCategoryReportPdf(shop, report);
+    onNotify('PDF print view opened — choose Save as PDF ✓');
+  };
+
+  const exportExcel = () => {
+    downloadCategoryReportExcel(shop, report);
+    onNotify(`Downloaded Excel Report (.xlsx) for ${report.periodLabel} ✓`);
   };
 
   return (
     <div className="col" style={{ gap: 12 }}>
-      <div className="row-between">
-        <h2 style={{ margin: 0, fontSize: 21, fontWeight: 800 }}>Financial Reports</h2>
-        <button className="btn btn-primary btn-sm" onClick={exportCsv}>
-          <Download size={14} /> Export CSV
-        </button>
+      <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <div>
+          <h2 style={{ margin: 0, fontSize: 21, fontWeight: 800 }}>Category Reports &amp; Analytics</h2>
+          <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>{periodLabel}</div>
+        </div>
       </div>
 
-      <div className="chip-bar">
-        {(['TODAY', '7D', '30D', 'ALL'] as const).map((r) => (
-          <button key={r} className={`chip ${range === r ? 'active' : ''}`} onClick={() => setRange(r)}>
-            {r === 'TODAY' ? 'Today' : r === '7D' ? '7 Days' : r === '30D' ? '30 Days' : 'All Time'}
+      {/* Date Filter Card: Quick Presets + Single Day + Date Range + WhatsApp/PDF/Excel */}
+      <div className="card col" style={{ gap: 10 }}>
+        <div className="chip-bar">
+          {([
+            ['TODAY', 'Today'],
+            ['YESTERDAY', 'Yesterday'],
+            ['7D', '7 Days'],
+            ['MONTH', 'This Month'],
+            ['ALL', 'All Time'],
+          ] as const).map(([k, lbl]) => (
+            <button key={k} className={`chip ${mode === k ? 'active' : ''}`} onClick={() => setMode(k)}>
+              {lbl}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid-2" style={{ gap: 8 }}>
+          <div>
+            <label className="label">Single Day / දිනයක් තෝරන්න</label>
+            <input
+              type="date"
+              className="input"
+              style={{ borderColor: mode === 'DAY' ? 'var(--blue)' : undefined }}
+              value={singleDay}
+              onChange={(e) => {
+                setSingleDay(e.target.value);
+                setMode('DAY');
+              }}
+            />
+          </div>
+          <div className="grid-2" style={{ gap: 6 }}>
+            <div>
+              <label className="label">From / සිට</label>
+              <input
+                type="date"
+                className="input"
+                style={{ borderColor: mode === 'RANGE' ? 'var(--blue)' : undefined }}
+                value={fromDate}
+                onChange={(e) => {
+                  setFromDate(e.target.value);
+                  setMode('RANGE');
+                }}
+              />
+            </div>
+            <div>
+              <label className="label">To / දක්වා</label>
+              <input
+                type="date"
+                className="input"
+                style={{ borderColor: mode === 'RANGE' ? 'var(--blue)' : undefined }}
+                value={toDate}
+                onChange={(e) => {
+                  setToDate(e.target.value);
+                  setMode('RANGE');
+                }}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Save / Share Bar: WhatsApp | PDF | Excel (.xlsx) */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+          <button
+            className="btn"
+            style={{ background: '#16a34a', color: '#fff', fontWeight: 800 }}
+            onClick={shareWhatsApp}
+          >
+            <Share2 size={15} /> WhatsApp
           </button>
-        ))}
+          <button
+            className="btn"
+            style={{ background: '#dc2626', color: '#fff', fontWeight: 800 }}
+            onClick={exportPdf}
+          >
+            <FileText size={15} /> PDF
+          </button>
+          <button
+            className="btn btn-primary"
+            style={{ fontWeight: 800 }}
+            onClick={exportExcel}
+          >
+            <FileSpreadsheet size={15} /> Excel (.xlsx)
+          </button>
+        </div>
       </div>
 
+      {/* Executive KPI Summary Strip */}
       <div className="grid-2">
         <div className="card">
-          <div style={{ fontSize: 12, color: 'var(--text-subtle)', fontWeight: 700 }}>Total Revenue ({stats.count} bills)</div>
-          <div className="tnum" style={{ fontSize: 20, fontWeight: 900, color: 'var(--blue)' }}>{formatMoney(stats.revenue, cur)}</div>
-        </div>
-        <div className="card">
-          <div style={{ fontSize: 12, color: 'var(--text-subtle)', fontWeight: 700 }}>Net Profit</div>
-          <div className="tnum" style={{ fontSize: 20, fontWeight: 900, color: stats.netProfit >= 0 ? 'var(--emerald)' : 'var(--rose)' }}>
-            {formatMoney(stats.netProfit, cur)}
+          <div style={{ fontSize: 12, color: 'var(--text-subtle)', fontWeight: 700 }}>Net Sales ({report.billsCount} bills)</div>
+          <div className="tnum" style={{ fontSize: 20, fontWeight: 900, color: 'var(--blue)' }}>
+            {formatMoney(report.netRevenueCents, cur)}
           </div>
         </div>
         <div className="card">
-          <div style={{ fontSize: 12, color: 'var(--text-subtle)', fontWeight: 700 }}>Gross Profit</div>
-          <div className="tnum" style={{ fontSize: 18, fontWeight: 800 }}>{formatMoney(stats.grossProfit, cur)}</div>
+          <div style={{ fontSize: 12, color: 'var(--text-subtle)', fontWeight: 700 }}>Net Profit</div>
+          <div className="tnum" style={{ fontSize: 20, fontWeight: 900, color: report.netProfitCents >= 0 ? 'var(--emerald)' : 'var(--rose)' }}>
+            {formatMoney(report.netProfitCents, cur)}
+          </div>
+        </div>
+        <div className="card">
+          <div style={{ fontSize: 12, color: 'var(--text-subtle)', fontWeight: 700 }}>
+            Gross Profit ({report.marginPercent.toFixed(1)}%)
+          </div>
+          <div className="tnum" style={{ fontSize: 18, fontWeight: 800 }}>
+            {formatMoney(report.grossProfitCents, cur)}
+          </div>
         </div>
         <div className="card">
           <div style={{ fontSize: 12, color: 'var(--text-subtle)', fontWeight: 700 }}>Expenses</div>
-          <div className="tnum" style={{ fontSize: 18, fontWeight: 800, color: 'var(--rose)' }}>{formatMoney(stats.expTotal, cur)}</div>
+          <div className="tnum" style={{ fontSize: 18, fontWeight: 800, color: 'var(--rose)' }}>
+            {formatMoney(report.expensesCents, cur)}
+          </div>
         </div>
       </div>
 
-      <div className="card col" style={{ gap: 6 }}>
-        <div style={{ fontWeight: 800 }}>Payment Method Breakdown</div>
-        <div className="row-between"><span>Cash</span><strong className="tnum">{formatMoney(stats.cash, cur)}</strong></div>
-        <div className="row-between"><span>LankaQR / Bank Transfer</span><strong className="tnum">{formatMoney(stats.bank, cur)}</strong></div>
-        <div className="row-between"><span>Card</span><strong className="tnum">{formatMoney(stats.card, cur)}</strong></div>
-        <div className="row-between"><span>Credit Issued</span><strong className="tnum" style={{ color: 'var(--rose)' }}>{formatMoney(stats.credit, cur)}</strong></div>
+      {/* Sub-Tabs */}
+      <div className="chip-bar">
+        <button className={`chip ${subTab === 'CATEGORY' ? 'active' : ''}`} onClick={() => setSubTab('CATEGORY')}>
+          By Category (Chart &amp; Table)
+        </button>
+        <button className={`chip ${subTab === 'PL' ? 'active' : ''}`} onClick={() => setSubTab('PL')}>
+          Payments &amp; Valuation
+        </button>
+        <button className={`chip ${subTab === 'TOP' ? 'active' : ''}`} onClick={() => setSubTab('TOP')}>
+          Top Selling Items
+        </button>
       </div>
 
-      <div className="card col" style={{ gap: 6 }}>
-        <div style={{ fontWeight: 800 }}>Inventory Valuation</div>
-        <div className="row-between"><span>Stock Value (Cost)</span><strong className="tnum">{formatMoney(stats.stockCostVal, cur)}</strong></div>
-        <div className="row-between"><span>Stock Value (Retail)</span><strong className="tnum" style={{ color: 'var(--emerald)' }}>{formatMoney(stats.stockRetailVal, cur)}</strong></div>
-        <div className="row-between"><span>Total Customer Credit Due</span><strong className="tnum" style={{ color: 'var(--rose)' }}>{formatMoney(stats.totalCustDue, cur)}</strong></div>
-      </div>
-
-      <div className="card col" style={{ gap: 6 }}>
-        <div style={{ fontWeight: 800 }}>Top Selling Items</div>
-        {stats.topSelling.length === 0 ? (
-          <div style={{ fontSize: 13, color: 'var(--text-subtle)' }}>No sales data yet.</div>
-        ) : (
-          stats.topSelling.map((p, idx) => (
-            <div key={p.id} className="row-between" style={{ fontSize: 13.5 }}>
-              <span>{idx + 1}. {p.name}</span>
-              <span className="badge badge-blue">{formatQty(p.soldCount)} {p.unit} sold</span>
+      {subTab === 'CATEGORY' && (
+        <>
+          {/* Visual Category Horizontal Bar Chart */}
+          <div className="card col" style={{ gap: 11 }}>
+            <div className="row-between">
+              <div className="row" style={{ gap: 6, fontWeight: 800, fontSize: 15 }}>
+                <BarChart3 size={17} color="var(--blue)" /> Category Sales Chart
+              </div>
+              <span className="badge badge-blue">{report.categories.length} Categories</span>
             </div>
-          ))
-        )}
-      </div>
+
+            {report.categories.length === 0 ? (
+              <div style={{ fontSize: 13, color: 'var(--text-subtle)', padding: '12px 0' }}>
+                No sales recorded for the selected date period.
+              </div>
+            ) : (
+              report.categories.map((cat, idx) => {
+                const barColor = CATEGORY_CHART_COLORS[idx % CATEGORY_CHART_COLORS.length];
+                const barWidth = Math.max(3, Math.round((cat.revenueCents / maxCatRev) * 100));
+                return (
+                  <div key={cat.category} className="col" style={{ gap: 4 }}>
+                    <div className="row-between" style={{ fontSize: 13 }}>
+                      <span className="row" style={{ gap: 6, fontWeight: 800 }}>
+                        <span style={{ width: 10, height: 10, borderRadius: 99, background: barColor, display: 'inline-block' }} />
+                        {cat.category}
+                        <span style={{ fontSize: 11.5, color: barColor }}>{cat.sharePercent.toFixed(1)}%</span>
+                      </span>
+                      <strong className="tnum">{formatMoney(cat.revenueCents, cur)}</strong>
+                    </div>
+                    <div style={{ width: '100%', height: 11, background: 'var(--bg-subtle, #e2e8f0)', borderRadius: 999, overflow: 'hidden' }}>
+                      <div style={{ width: `${barWidth}%`, height: '100%', background: barColor, borderRadius: 999, transition: 'width .25s ease' }} />
+                    </div>
+                    <div className="row-between" style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>
+                      <span>Qty: {formatQty(cat.qtySold)} • {cat.itemCount} items</span>
+                      <span style={{ color: cat.profitCents >= 0 ? 'var(--emerald)' : 'var(--rose)', fontWeight: 700 }}>
+                        Profit: {formatMoney(cat.profitCents, cur)} ({cat.marginPercent.toFixed(0)}%)
+                      </span>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Structured Category Table */}
+          <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+            <div className="row-between" style={{ padding: '12px 14px' }}>
+              <strong style={{ fontSize: 15 }}>Category Breakdown Table</strong>
+              <span style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>Currency: {cur}</span>
+            </div>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+                <thead>
+                  <tr style={{ background: 'var(--blue)', color: '#fff' }}>
+                    <th style={{ padding: '9px 10px', textAlign: 'left' }}>Category</th>
+                    <th style={{ padding: '9px 8px', textAlign: 'right' }}>Qty</th>
+                    <th style={{ padding: '9px 8px', textAlign: 'right' }}>Sales</th>
+                    <th style={{ padding: '9px 8px', textAlign: 'right' }}>Cost</th>
+                    <th style={{ padding: '9px 8px', textAlign: 'right' }}>Profit</th>
+                    <th style={{ padding: '9px 10px', textAlign: 'right' }}>Share</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.categories.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} style={{ padding: 16, textAlign: 'center', color: 'var(--text-subtle)' }}>
+                        No category sales in selected period.
+                      </td>
+                    </tr>
+                  ) : (
+                    report.categories.map((cat, idx) => (
+                      <tr
+                        key={cat.category}
+                        style={{
+                          background: idx % 2 === 1 ? 'rgba(148,163,184,0.08)' : 'transparent',
+                          borderBottom: '1px solid var(--border)',
+                        }}
+                      >
+                        <td style={{ padding: '9px 10px', fontWeight: 800 }}>{cat.category}</td>
+                        <td className="tnum" style={{ padding: '9px 8px', textAlign: 'right' }}>{formatQty(cat.qtySold)}</td>
+                        <td className="tnum" style={{ padding: '9px 8px', textAlign: 'right', fontWeight: 800 }}>
+                          {formatPlain(cat.revenueCents)}
+                        </td>
+                        <td className="tnum" style={{ padding: '9px 8px', textAlign: 'right', color: 'var(--text-subtle)' }}>
+                          {formatPlain(cat.costCents)}
+                        </td>
+                        <td
+                          className="tnum"
+                          style={{
+                            padding: '9px 8px',
+                            textAlign: 'right',
+                            fontWeight: 800,
+                            color: cat.profitCents >= 0 ? 'var(--emerald)' : 'var(--rose)',
+                          }}
+                        >
+                          {formatPlain(cat.profitCents)}
+                        </td>
+                        <td className="tnum" style={{ padding: '9px 10px', textAlign: 'right', color: 'var(--text-subtle)' }}>
+                          {cat.sharePercent.toFixed(1)}%
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+                {report.categories.length > 0 && (
+                  <tfoot>
+                    <tr style={{ background: 'var(--blue-soft)', fontWeight: 900 }}>
+                      <td style={{ padding: '10px', color: 'var(--blue)' }}>TOTAL ({report.categories.length})</td>
+                      <td className="tnum" style={{ padding: '10px 8px', textAlign: 'right' }}>{formatQty(report.totalQtySold)}</td>
+                      <td className="tnum" style={{ padding: '10px 8px', textAlign: 'right', color: 'var(--blue)' }}>
+                        {formatPlain(report.netRevenueCents)}
+                      </td>
+                      <td className="tnum" style={{ padding: '10px 8px', textAlign: 'right' }}>
+                        {formatPlain(report.totalCostCents)}
+                      </td>
+                      <td
+                        className="tnum"
+                        style={{
+                          padding: '10px 8px',
+                          textAlign: 'right',
+                          color: report.grossProfitCents >= 0 ? 'var(--emerald)' : 'var(--rose)',
+                        }}
+                      >
+                        {formatPlain(report.grossProfitCents)}
+                      </td>
+                      <td className="tnum" style={{ padding: '10px', textAlign: 'right' }}>100%</td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
+          </div>
+        </>
+      )}
+
+      {subTab === 'PL' && (
+        <>
+          <div className="card col" style={{ gap: 6 }}>
+            <div style={{ fontWeight: 800 }}>Payment Method Breakdown</div>
+            <div className="row-between"><span>Cash</span><strong className="tnum">{formatMoney(report.cashCents, cur)}</strong></div>
+            <div className="row-between"><span>LankaQR / Bank Transfer</span><strong className="tnum">{formatMoney(report.bankCents, cur)}</strong></div>
+            <div className="row-between"><span>Card</span><strong className="tnum">{formatMoney(report.cardCents, cur)}</strong></div>
+            <div className="row-between"><span>Credit Issued</span><strong className="tnum" style={{ color: 'var(--rose)' }}>{formatMoney(report.creditCents, cur)}</strong></div>
+          </div>
+
+          <div className="card col" style={{ gap: 6 }}>
+            <div style={{ fontWeight: 800 }}>Inventory Valuation &amp; Receivables</div>
+            <div className="row-between"><span>Stock Value (Cost)</span><strong className="tnum">{formatMoney(inventoryStats.stockCostVal, cur)}</strong></div>
+            <div className="row-between"><span>Stock Value (Retail)</span><strong className="tnum" style={{ color: 'var(--emerald)' }}>{formatMoney(inventoryStats.stockRetailVal, cur)}</strong></div>
+            <div className="row-between"><span>Total Customer Credit Due</span><strong className="tnum" style={{ color: 'var(--rose)' }}>{formatMoney(inventoryStats.totalCustDue, cur)}</strong></div>
+          </div>
+        </>
+      )}
+
+      {subTab === 'TOP' && (
+        <div className="card col" style={{ gap: 8 }}>
+          <div style={{ fontWeight: 800 }}>Top Selling Items (All-Time)</div>
+          {inventoryStats.topSelling.length === 0 ? (
+            <div style={{ fontSize: 13, color: 'var(--text-subtle)' }}>No sales data yet.</div>
+          ) : (
+            inventoryStats.topSelling.map((p, idx) => (
+              <div key={p.id} className="row-between" style={{ fontSize: 13.5 }}>
+                <span>
+                  {idx + 1}. <strong>{p.name}</strong>{' '}
+                  <span style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>({p.category || 'General'})</span>
+                </span>
+                <span className="badge badge-blue">{formatQty(p.soldCount)} {p.unit} sold</span>
+              </div>
+            ))
+          )}
+        </div>
+      )}
     </div>
   );
 };

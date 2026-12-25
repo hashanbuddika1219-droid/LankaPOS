@@ -58,6 +58,38 @@ object ReceiptAndReportExporter {
         context.startActivity(Intent.createChooser(intent, "Share Receipt").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    private fun saveToDownloadsIfPossible(context: Context, fileName: String, bytes: ByteArray, mime: String): Boolean =
+        runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(android.provider.MediaStore.Downloads.MIME_TYPE, mime)
+                    put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/ZELVO")
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                if (uri != null) {
+                    resolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    return@runCatching true
+                }
+            }
+            false
+        }.getOrDefault(false)
+
+    private fun saveAndShareBytes(
+        context: Context,
+        fileName: String,
+        bytes: ByteArray,
+        mime: String,
+        chooserTitle: String
+    ): Result<Boolean> = runCatching {
+        val savedInDownloads = saveToDownloadsIfPossible(context, fileName, bytes, mime)
+        val file = File(cacheDir(context), fileName)
+        file.writeBytes(bytes)
+        shareFile(context, file, mime, chooserTitle).getOrThrow()
+        savedInDownloads
+    }
+
     fun exportInventoryExcelCsv(context: Context, products: List<ProductEntity>): Result<Unit> = runCatching {
         val headers = listOf("Name", "Barcode", "SKU", "Category", "Brand", "Purchase Price", "Selling Price", "Wholesale Price", "Stock", "Min Stock", "Unit", "Supplier")
         val rows = products.map {
@@ -71,6 +103,399 @@ object ReceiptAndReportExporter {
         val file = File(cacheDir(context), "zelvo_inventory_${System.currentTimeMillis()}.csv")
         file.writeBytes(CsvCodec.exportExcelCsv(headers, rows))
         shareFile(context, file, "text/csv", "Export Inventory CSV / Excel").getOrThrow()
+    }
+
+    fun exportInventoryExcelXlsx(context: Context, products: List<ProductEntity>): Result<Boolean> {
+        val headers = listOf("Product Name", "Barcode", "Category", "Unit", "Selling Price", "Purchase Cost", "Wholesale Price", "Stock Qty", "Min Stock", "Brand", "SKU", "Supplier")
+        val rows = products.map {
+            listOf(
+                it.name, it.barcode, it.category, it.unit,
+                Money.formatPlain(it.sellingPriceCents),
+                Money.formatPlain(it.purchasePriceCents),
+                Money.formatPlain(it.wholesalePriceCents),
+                Money.formatQty(it.stockQty),
+                Money.formatQty(it.minStock),
+                it.brand, it.sku, it.supplierName
+            )
+        }
+        val bytes = com.lankapos.app.core.SpreadsheetCodec.writeSingleSheetXlsx(
+            sheetName = "Inventory",
+            headers = headers,
+            rows = rows,
+            numericColumns = setOf(4, 5, 6, 7, 8)
+        )
+        return saveAndShareBytes(
+            context = context,
+            fileName = "ZELVO-Inventory-${products.size}.xlsx",
+            bytes = bytes,
+            mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            chooserTitle = "Save / Share Inventory Excel (.xlsx)"
+        )
+    }
+
+    fun downloadExcelProductTemplate(context: Context): Result<Boolean> {
+        val bytes = com.lankapos.app.core.SpreadsheetCodec.buildExcelProductTemplateXlsx()
+        return saveAndShareBytes(
+            context = context,
+            fileName = "ZELVO-Excel-Product-Template.xlsx",
+            bytes = bytes,
+            mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            chooserTitle = "Save / Open Excel Sample Template"
+        )
+    }
+
+    fun downloadPhoneCompactTemplate(context: Context): Result<Boolean> {
+        val bytes = com.lankapos.app.core.SpreadsheetCodec.buildPhoneCompactTemplateXlsx()
+        return saveAndShareBytes(
+            context = context,
+            fileName = "ZELVO-Phone-Sheet-Template.xlsx",
+            bytes = bytes,
+            mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            chooserTitle = "Save / Open Phone Sheet Template"
+        )
+    }
+
+    fun downloadPhoneEasyFillForm(
+        context: Context,
+        shopName: String,
+        currency: String,
+        categories: List<String>
+    ): Result<Boolean> {
+        val bytes = com.lankapos.app.core.SpreadsheetCodec.buildPhoneEasyFillHtml(shopName, currency, categories)
+        return saveAndShareBytes(
+            context = context,
+            fileName = "ZELVO-Phone-Product-Fill.html",
+            bytes = bytes,
+            mime = "text/html",
+            chooserTitle = "Open in Chrome / Save Phone Fill Form"
+        )
+    }
+
+    fun shareCategoryReportWhatsApp(
+        context: Context,
+        shop: ShopEntity,
+        report: com.lankapos.app.core.CategoryReportData
+    ): Result<Unit> = runCatching {
+        val cur = shop.currency
+        val msg = buildString {
+            appendLine("*${shop.name} — Category Sales Report*")
+            appendLine("Period: ${report.periodLabel}")
+            appendLine("Bills: ${report.billsCount} | Qty: ${Money.formatQty(report.totalQtySold)}")
+            appendLine("--------------------------------")
+            appendLine("Net Sales: *${Money.format(report.netRevenueCents, cur)}*")
+            appendLine("Gross Profit: ${Money.format(report.grossProfitCents, cur)} (${String.format(java.util.Locale.US, "%.1f", report.marginPercent)}%)")
+            appendLine("Expenses: ${Money.format(report.expensesCents, cur)}")
+            appendLine("*Net Profit: ${Money.format(report.netProfitCents, cur)}*")
+            appendLine("--------------------------------")
+            appendLine("*Category Breakdown:*")
+            if (report.categories.isEmpty()) {
+                appendLine("No sales in selected period.")
+            } else {
+                report.categories.forEachIndexed { idx, row ->
+                    val sh = String.format(java.util.Locale.US, "%.1f", row.sharePercent)
+                    appendLine("${idx + 1}. *${row.category}* ($sh%) — ${Money.format(row.revenueCents, cur)} | Qty ${Money.formatQty(row.qtySold)} | Profit ${Money.format(row.profitCents, cur)}")
+                }
+            }
+            appendLine("--------------------------------")
+            appendLine("Cash: ${Money.formatPlain(report.cashCents)} | Bank: ${Money.formatPlain(report.bankCents)} | Card: ${Money.formatPlain(report.cardCents)} | Credit: ${Money.formatPlain(report.creditCents)}")
+            appendLine("Powered by ZELVO POS")
+        }
+
+        val waIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, msg)
+            setPackage("com.whatsapp")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val waBizIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, msg)
+            setPackage("com.whatsapp.w4b")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        when {
+            waIntent.resolveActivity(context.packageManager) != null -> context.startActivity(waIntent)
+            waBizIntent.resolveActivity(context.packageManager) != null -> context.startActivity(waBizIntent)
+            else -> {
+                val fallback = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, msg)
+                }
+                context.startActivity(Intent.createChooser(fallback, "Share Category Report via WhatsApp").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+    }
+
+    fun exportCategoryReportExcelXlsx(
+        context: Context,
+        shop: ShopEntity,
+        report: com.lankapos.app.core.CategoryReportData
+    ): Result<Boolean> {
+        val cur = shop.currency
+        val catSheet = com.lankapos.app.core.XlsxSheet(
+            name = "Category Report",
+            headers = listOf("Category", "Items", "Qty Sold", "Sales ($cur)", "Cost ($cur)", "Profit ($cur)", "Margin %", "Share %"),
+            rows = report.categories.map { r ->
+                listOf(
+                    r.category,
+                    r.itemCount.toString(),
+                    Money.formatQty(r.qtySold),
+                    Money.formatPlain(r.revenueCents),
+                    Money.formatPlain(r.costCents),
+                    Money.formatPlain(r.profitCents),
+                    String.format(java.util.Locale.US, "%.1f", r.marginPercent),
+                    String.format(java.util.Locale.US, "%.1f", r.sharePercent)
+                )
+            },
+            numericColumns = setOf(1, 2, 3, 4, 5, 6, 7),
+            footerRow = listOf(
+                "TOTAL (${report.categories.size} Categories)",
+                "",
+                Money.formatQty(report.totalQtySold),
+                Money.formatPlain(report.netRevenueCents),
+                Money.formatPlain(report.totalCostCents),
+                Money.formatPlain(report.grossProfitCents),
+                String.format(java.util.Locale.US, "%.1f", report.marginPercent),
+                "100.0"
+            )
+        )
+        val summarySheet = com.lankapos.app.core.XlsxSheet(
+            name = "Summary",
+            headers = listOf("Metric", "Value"),
+            rows = listOf(
+                listOf("Shop Name", shop.name),
+                listOf("Report Period", report.periodLabel),
+                listOf("Bills Count", report.billsCount.toString()),
+                listOf("Net Sales ($cur)", Money.formatPlain(report.netRevenueCents)),
+                listOf("Cost of Goods ($cur)", Money.formatPlain(report.totalCostCents)),
+                listOf("Gross Profit ($cur)", Money.formatPlain(report.grossProfitCents)),
+                listOf("Operating Expenses ($cur)", Money.formatPlain(report.expensesCents)),
+                listOf("Net Profit ($cur)", Money.formatPlain(report.netProfitCents)),
+                listOf("Gross Margin %", "${String.format(java.util.Locale.US, "%.1f", report.marginPercent)}%"),
+                listOf("Cash ($cur)", Money.formatPlain(report.cashCents)),
+                listOf("Bank / LankaQR ($cur)", Money.formatPlain(report.bankCents)),
+                listOf("Card ($cur)", Money.formatPlain(report.cardCents)),
+                listOf("Credit ($cur)", Money.formatPlain(report.creditCents))
+            )
+        )
+        val invSheet = com.lankapos.app.core.XlsxSheet(
+            name = "Invoices",
+            headers = listOf("Invoice", "Date", "Customer", "Status", "Payment", "Total ($cur)", "Profit ($cur)"),
+            rows = report.filteredSales.map { sl ->
+                listOf(
+                    sl.invoiceNumber,
+                    Money.formatDateTime(sl.createdAt, shop.timeZone),
+                    sl.customerName.ifBlank { "Walk-in" },
+                    sl.status,
+                    sl.paymentMethod,
+                    Money.formatPlain(sl.grandTotalCents - sl.returnedTotalCents),
+                    Money.formatPlain(sl.profitCents)
+                )
+            },
+            numericColumns = setOf(5, 6)
+        )
+        val bytes = com.lankapos.app.core.SpreadsheetCodec.writeMultiSheetXlsx(listOf(catSheet, summarySheet, invSheet))
+        val safePeriod = report.periodLabel.replace(Regex("[^a-zA-Z0-9_-]+"), "_").take(32)
+        return saveAndShareBytes(
+            context = context,
+            fileName = "ZELVO-Category-Report-$safePeriod.xlsx",
+            bytes = bytes,
+            mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            chooserTitle = "Save / Share Excel Category Report"
+        )
+    }
+
+    fun exportCategoryReportPdf(
+        context: Context,
+        shop: ShopEntity,
+        report: com.lankapos.app.core.CategoryReportData
+    ): Result<Boolean> = runCatching {
+        val cur = shop.currency
+        val pageW = 595
+        val pageH = 842
+        val margin = 34f
+        val doc = PdfDocument()
+        var pageNum = 1
+        var page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+        var c = page.canvas
+
+        val palette = intArrayOf(
+            Color.parseColor("#2563EB"),
+            Color.parseColor("#059669"),
+            Color.parseColor("#D97706"),
+            Color.parseColor("#7C3AED"),
+            Color.parseColor("#DB2777"),
+            Color.parseColor("#0891B2"),
+            Color.parseColor("#EA580C"),
+            Color.parseColor("#4F46E5")
+        )
+        val pHeader = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1D4ED8"); textSize = 19f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
+        val pSub = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#475569"); textSize = 10.5f }
+        val pSecTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0F172A"); textSize = 13f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
+        val pBody = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0F172A"); textSize = 10f }
+        val pBodyBold = Paint(pBody).apply { typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
+        val pRight = Paint(pBody).apply { textAlign = Paint.Align.RIGHT }
+        val pRightBold = Paint(pBodyBold).apply { textAlign = Paint.Align.RIGHT }
+        val pMuted = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#64748B"); textSize = 9.5f }
+        val pFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        val pStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.parseColor("#CBD5E1"); strokeWidth = 0.9f }
+
+        var y = 42f
+        fun ensureSpace(needed: Float) {
+            if (y + needed > pageH - 42f) {
+                doc.finishPage(page)
+                pageNum++
+                page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+                c = page.canvas
+                y = 40f
+                c.drawText("${shop.name} — Category Report (${report.periodLabel}) • Page $pageNum", margin, y, pMuted)
+                y += 18f
+            }
+        }
+
+        // Top Title Bar
+        c.drawText(shop.name, margin, y, pHeader)
+        c.drawText("Period: ${report.periodLabel}", pageW - margin, y, Paint(pBodyBold).apply { textAlign = Paint.Align.RIGHT; color = Color.parseColor("#1E3A8A") })
+        y += 16f
+        c.drawText("Category-Wise Sales & Profit Executive Report", margin, y, pSub)
+        c.drawText("Generated: ${Money.formatDateTime(System.currentTimeMillis(), shop.timeZone)}", pageW - margin, y, Paint(pMuted).apply { textAlign = Paint.Align.RIGHT })
+        y += 10f
+        c.drawLine(margin, y, pageW - margin, y, Paint().apply { color = Color.parseColor("#1D4ED8"); strokeWidth = 1.6f })
+        y += 16f
+
+        // 4 KPI Boxes
+        val kpiGap = 8f
+        val kpiW = (pageW - margin * 2f - kpiGap * 3f) / 4f
+        val kpiH = 48f
+        val kpis = listOf(
+            Triple("NET SALES (${report.billsCount})", Money.format(report.netRevenueCents, cur), "#EFF6FF" to "#1D4ED8"),
+            Triple("NET PROFIT", Money.format(report.netProfitCents, cur), "#ECFDF5" to if (report.netProfitCents >= 0L) "#059669" else "#DC2626"),
+            Triple("GROSS MARGIN", "${String.format(java.util.Locale.US, "%.1f", report.marginPercent)}%", "#F8FAFC" to "#0F172A"),
+            Triple("EXPENSES", Money.format(report.expensesCents, cur), "#FEF2F2" to "#DC2626")
+        )
+        kpis.forEachIndexed { i, (lbl, valTxt, colors) ->
+            val left = margin + i * (kpiW + kpiGap)
+            pFill.color = Color.parseColor(colors.first)
+            c.drawRoundRect(left, y, left + kpiW, y + kpiH, 8f, 8f, pFill)
+            c.drawRoundRect(left, y, left + kpiW, y + kpiH, 8f, 8f, pStroke)
+            c.drawText(lbl, left + 8f, y + 16f, Paint(pMuted).apply { textSize = 8.2f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) })
+            c.drawText(valTxt.take(18), left + 8f, y + 36f, Paint(pBodyBold).apply { textSize = 11.5f; color = Color.parseColor(colors.second) })
+        }
+        y += kpiH + 20f
+
+        // Visual Category Horizontal Bar Chart
+        c.drawText("Category Sales Distribution Chart", margin, y, pSecTitle)
+        y += 14f
+        if (report.categories.isEmpty()) {
+            c.drawText("No sales recorded in the selected date period.", margin, y + 10f, pMuted)
+            y += 28f
+        } else {
+            val maxRev = report.categories.maxOf { it.revenueCents }.coerceAtLeast(1L)
+            val barTrackW = pageW - margin * 2f
+            report.categories.take(12).forEachIndexed { idx, row ->
+                ensureSpace(32f)
+                val shareTxt = String.format(java.util.Locale.US, "%.1f%%", row.sharePercent)
+                c.drawText("${row.category.take(28)} ($shareTxt)", margin, y + 10f, pBodyBold)
+                c.drawText("${Money.format(row.revenueCents, cur)}  •  Qty ${Money.formatQty(row.qtySold)}", pageW - margin, y + 10f, pRight)
+                y += 15f
+                pFill.color = Color.parseColor("#E2E8F0")
+                c.drawRoundRect(margin, y, margin + barTrackW, y + 9f, 4.5f, 4.5f, pFill)
+                val fillW = (barTrackW * (row.revenueCents.toFloat() / maxRev.toFloat())).coerceAtLeast(6f)
+                pFill.color = palette[idx % palette.size]
+                c.drawRoundRect(margin, y, margin + fillW, y + 9f, 4.5f, 4.5f, pFill)
+                y += 16f
+            }
+        }
+
+        y += 8f
+        ensureSpace(70f)
+        c.drawText("Category Breakdown Table", margin, y, pSecTitle)
+        y += 12f
+
+        // Table Header
+        val colXCat = margin + 6f
+        val colXQty = margin + 205f
+        val colXSales = margin + 295f
+        val colXCost = margin + 382f
+        val colXProfit = margin + 470f
+        val colXShare = pageW - margin - 6f
+
+        fun drawTableHeader() {
+            pFill.color = Color.parseColor("#1D4ED8")
+            c.drawRect(margin, y, pageW - margin, y + 22f, pFill)
+            val pTh = Paint(pBodyBold).apply { color = Color.WHITE; textSize = 9.5f }
+            val pThR = Paint(pTh).apply { textAlign = Paint.Align.RIGHT }
+            c.drawText("Category", colXCat, y + 14.5f, pTh)
+            c.drawText("Qty", colXQty, y + 14.5f, pThR)
+            c.drawText("Sales", colXSales, y + 14.5f, pThR)
+            c.drawText("Cost", colXCost, y + 14.5f, pThR)
+            c.drawText("Profit", colXProfit, y + 14.5f, pThR)
+            c.drawText("Share", colXShare, y + 14.5f, pThR)
+            y += 22f
+        }
+
+        drawTableHeader()
+        report.categories.forEachIndexed { idx, row ->
+            if (y + 22f > pageH - 48f) {
+                ensureSpace(40f)
+                drawTableHeader()
+            }
+            if (idx % 2 == 1) {
+                pFill.color = Color.parseColor("#F8FAFC")
+                c.drawRect(margin, y, pageW - margin, y + 20f, pFill)
+            }
+            c.drawText(row.category.take(26), colXCat, y + 13.5f, pBodyBold)
+            c.drawText(Money.formatQty(row.qtySold), colXQty, y + 13.5f, pRight)
+            c.drawText(Money.formatPlain(row.revenueCents), colXSales, y + 13.5f, pRightBold)
+            c.drawText(Money.formatPlain(row.costCents), colXCost, y + 13.5f, pRight)
+            val pProf = Paint(pRightBold).apply {
+                color = if (row.profitCents >= 0L) Color.parseColor("#059669") else Color.parseColor("#DC2626")
+            }
+            c.drawText(Money.formatPlain(row.profitCents), colXProfit, y + 13.5f, pProf)
+            c.drawText(String.format(java.util.Locale.US, "%.1f%%", row.sharePercent), colXShare, y + 13.5f, pRight)
+            c.drawLine(margin, y + 20f, pageW - margin, y + 20f, Paint().apply { color = Color.parseColor("#E2E8F0"); strokeWidth = 0.6f })
+            y += 20f
+        }
+
+        // Totals Row
+        ensureSpace(48f)
+        pFill.color = Color.parseColor("#EFF6FF")
+        c.drawRect(margin, y, pageW - margin, y + 24f, pFill)
+        c.drawLine(margin, y, pageW - margin, y, Paint().apply { color = Color.parseColor("#1D4ED8"); strokeWidth = 1.2f })
+        c.drawText("TOTAL (${report.categories.size} Categories)", colXCat, y + 15.5f, pBodyBold)
+        c.drawText(Money.formatQty(report.totalQtySold), colXQty, y + 15.5f, pRightBold)
+        c.drawText(Money.formatPlain(report.netRevenueCents), colXSales, y + 15.5f, pRightBold)
+        c.drawText(Money.formatPlain(report.totalCostCents), colXCost, y + 15.5f, pRightBold)
+        c.drawText(
+            Money.formatPlain(report.grossProfitCents),
+            colXProfit,
+            y + 15.5f,
+            Paint(pRightBold).apply { color = if (report.grossProfitCents >= 0L) Color.parseColor("#059669") else Color.parseColor("#DC2626") }
+        )
+        c.drawText("100%", colXShare, y + 15.5f, pRightBold)
+        y += 34f
+
+        // Payment breakdown footer
+        c.drawText(
+            "Cash: ${Money.format(report.cashCents, cur)}  •  Bank: ${Money.format(report.bankCents, cur)}  •  Card: ${Money.format(report.cardCents, cur)}  •  Credit: ${Money.format(report.creditCents, cur)}",
+            margin,
+            y,
+            pMuted
+        )
+        c.drawText("Powered by ZELVO POS", pageW - margin, y, Paint(pMuted).apply { textAlign = Paint.Align.RIGHT })
+
+        doc.finishPage(page)
+        val baos = java.io.ByteArrayOutputStream()
+        doc.writeTo(baos)
+        doc.close()
+        val safePeriod = report.periodLabel.replace(Regex("[^a-zA-Z0-9_-]+"), "_").take(32)
+        saveAndShareBytes(
+            context = context,
+            fileName = "ZELVO-Category-Report-$safePeriod.pdf",
+            bytes = baos.toByteArray(),
+            mime = "application/pdf",
+            chooserTitle = "Save / Share Category Report PDF"
+        ).getOrThrow()
     }
 
     fun exportPdfReport(context: Context, title: String, subtitle: String, rows: List<Pair<String, String>>): Result<Unit> = runCatching {

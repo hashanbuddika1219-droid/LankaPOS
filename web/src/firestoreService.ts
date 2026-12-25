@@ -183,6 +183,84 @@ export async function generateMissingBarcodesBatch(
   }
 }
 
+export async function bulkImportProductsBatch(
+  uid: string,
+  shopId: string,
+  existingProducts: ProductDoc[],
+  drafts: Array<{
+    name: string;
+    barcode: string;
+    sku: string;
+    category: string;
+    brand: string;
+    unit: string;
+    purchasePriceCents: number;
+    sellingPriceCents: number;
+    wholesalePriceCents: number;
+    stockQty: number;
+    minStock: number;
+  }>
+): Promise<number> {
+  if (drafts.length === 0) return 0;
+  const now = Date.now();
+  const active = existingProducts.filter((p) => !p.isDeleted);
+  const byBarcode = new Map<string, ProductDoc>();
+  const bySku = new Map<string, ProductDoc>();
+  const byName = new Map<string, ProductDoc>();
+  active.forEach((p) => {
+    if (p.barcode.trim()) byBarcode.set(p.barcode.trim().toLowerCase(), p);
+    if (p.sku.trim()) bySku.set(p.sku.trim().toLowerCase(), p);
+    byName.set(p.name.trim().toLowerCase(), p);
+  });
+
+  const payloads: ProductDoc[] = drafts.map((d) => {
+    const match =
+      (d.barcode.trim() ? byBarcode.get(d.barcode.trim().toLowerCase()) : undefined) ||
+      (d.sku.trim() ? bySku.get(d.sku.trim().toLowerCase()) : undefined) ||
+      byName.get(d.name.trim().toLowerCase());
+    const id = match?.id || makeId('prd');
+    return {
+      id,
+      shopId,
+      ownerUid: uid,
+      name: d.name.trim().slice(0, 160),
+      barcode: d.barcode.trim().slice(0, 80),
+      extraBarcodes: match?.extraBarcodes || '',
+      sku: d.sku.trim().slice(0, 80),
+      category: (d.category || 'General').trim().slice(0, 80) || 'General',
+      brand: (d.brand || '').trim().slice(0, 80),
+      unit: (d.unit || 'pcs').trim().slice(0, 24) || 'pcs',
+      purchasePriceCents: Math.max(0, Math.round(d.purchasePriceCents || 0)),
+      sellingPriceCents: Math.max(0, Math.round(d.sellingPriceCents || 0)),
+      wholesalePriceCents: Math.max(0, Math.round(d.wholesalePriceCents || 0)),
+      wholesaleMinQty: match?.wholesaleMinQty || 0,
+      stockQty: Number.isFinite(d.stockQty) ? d.stockQty : 0,
+      minStock: Math.max(0, Number(d.minStock) || 5),
+      soldCount: match?.soldCount || 0,
+      batchNumber: match?.batchNumber || '',
+      expiryDateMillis: match?.expiryDateMillis ?? null,
+      isFavorite: Boolean(match?.isFavorite),
+      isDeleted: false,
+      updatedAt: now,
+    };
+  });
+
+  const CHUNK = 350;
+  try {
+    for (let i = 0; i < payloads.length; i += CHUNK) {
+      const slice = payloads.slice(i, i + CHUNK);
+      const batch = writeBatch(db);
+      slice.forEach((p) => {
+        batch.set(doc(db, 'users', uid, 'shops', shopId, 'products', p.id), p);
+      });
+      await batch.commit();
+    }
+    return payloads.length;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${uid}/shops/${shopId}/products`);
+  }
+}
+
 export async function saveCustomerDoc(uid: string, shopId: string, customer: CustomerDoc): Promise<void> {
   const id = customer.id || makeId('cus');
   const path = `users/${uid}/shops/${shopId}/customers/${id}`;

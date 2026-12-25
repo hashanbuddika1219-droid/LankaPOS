@@ -1782,7 +1782,7 @@ private fun ReceiptResultDialog(
                     }
                 }
 
-                // Bottom Action Area: 1-Tap Printer Mode Toggle + Print Receipt + Share Receipt & New Sale
+                // Bottom Action Area: Print Receipt + Share Receipt & New Sale
                 Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 10.dp) {
                     Column(
                         modifier = Modifier
@@ -1790,11 +1790,6 @@ private fun ReceiptResultDialog(
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        PrinterModeQuickToggleBar(
-                            shop = shop,
-                            workMode = printerWorkMode,
-                            onToggleMode = onTogglePrinterMode
-                        )
                         Button(
                             onClick = onPrint,
                             shape = RoundedCornerShape(999.dp),

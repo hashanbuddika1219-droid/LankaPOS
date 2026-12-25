@@ -1029,6 +1029,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun importSpreadsheetBytes(bytes: ByteArray, fileName: String) {
+        viewModelScope.launch {
+            val parsed = com.lankapos.app.core.SpreadsheetCodec.parseProductsFromBytes(bytes, fileName)
+            if (parsed.rows.isEmpty()) {
+                notify(parsed.errors.firstOrNull() ?: "No valid products found in file")
+                return@launch
+            }
+            val n = repo.bulkImportCsv(activeShopId.value, parsed.rows, activeCashierName.value)
+            val skipTxt = if (parsed.skipped > 0) " (${parsed.skipped} skipped)" else ""
+            notify("Imported $n products successfully!$skipTxt ✓")
+            scheduleAutoSync()
+        }
+    }
+
     fun importJsonBackup(rawJson: String) {
         val shopId = activeShopId.value
         viewModelScope.launch {

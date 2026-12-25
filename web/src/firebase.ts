@@ -3,7 +3,7 @@ import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/
 import { getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
-export const APP_VERSION = '1.8.1';
+export const APP_VERSION = '1.9.0';
 export const SUPER_ADMIN_EMAIL = 'hashanbuddika1219@gmail.com';
 
 const app = initializeApp(firebaseConfig);

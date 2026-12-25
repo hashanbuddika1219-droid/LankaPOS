@@ -106,6 +106,7 @@ fun InventoryScreen(
     onDeleteProduct: (String) -> Unit,
     onAdjustStock: (ProductEntity, Double, String) -> Unit,
     onImportCsv: (String) -> Unit,
+    onImportSpreadsheet: (ByteArray, String) -> Unit = { bytes, _ -> onImportCsv(bytes.toString(Charsets.UTF_8)) },
     onOpenBarcodeStudio: () -> Unit,
     onNotify: (String) -> Unit
 ) {
@@ -120,13 +121,26 @@ fun InventoryScreen(
     var adjustTarget by remember { mutableStateOf<ProductEntity?>(null) }
     var labelTarget by remember { mutableStateOf<ProductEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<ProductEntity?>(null) }
+    var showBulkImportDialog by remember { mutableStateOf(false) }
 
-    val csvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val spreadsheetLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
-            }.onSuccess { raw -> if (raw.isNotBlank()) onImportCsv(raw) }
-                .onFailure { onNotify("Could not read CSV file") }
+                val fileName = runCatching {
+                    context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) c.getString(0) else null
+                    }
+                }.getOrNull() ?: uri.lastPathSegment.orEmpty()
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+                bytes to fileName
+            }.onSuccess { (bytes, name) ->
+                if (bytes.isNotEmpty()) {
+                    showBulkImportDialog = false
+                    onImportSpreadsheet(bytes, name)
+                } else {
+                    onNotify("Selected file is empty")
+                }
+            }.onFailure { onNotify("Could not read selected file") }
         }
     }
 
@@ -208,21 +222,22 @@ fun InventoryScreen(
                             val countText = if (stats.totalCount == 1) "1 item" else "${stats.totalCount} items"
                             Text("$countText • Value: ${Money.format(stats.stockValueCents, cur)}", style = MaterialTheme.typography.labelSmall, color = InkSubtle)
                         }
-                        Row {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             IconButton(onClick = onOpenBarcodeStudio) {
                                 Icon(Icons.Default.QrCode2, "Barcode Labels & Print", tint = EmeraldPay)
                             }
-                            IconButton(onClick = { csvLauncher.launch(arrayOf("text/*", "application/csv", "*/*")) }) {
-                                Icon(Icons.Default.UploadFile, "Import CSV", tint = BrandBlue)
-                            }
-                            IconButton(onClick = {
-                                scope.launch {
-                                    val all = onExportAllProducts()
-                                    ReceiptAndReportExporter.exportInventoryExcelCsv(context, all)
-                                        .onFailure { onNotify("Export failed") }
-                                }
-                            }) {
-                                Icon(Icons.Default.Download, "Export Excel CSV", tint = BrandBlue)
+                            FilledTonalButton(
+                                onClick = { showBulkImportDialog = true },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = BrandBlueSoft,
+                                    contentColor = BrandBlueDark
+                                )
+                            ) {
+                                Icon(Icons.Default.TableChart, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Excel / Import", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
                             }
                         }
                     }
@@ -435,6 +450,150 @@ fun InventoryScreen(
             onOpenBatchStudio = onOpenBarcodeStudio,
             onNotify = onNotify,
             onDismiss = { labelTarget = null }
+        )
+    }
+
+    if (showBulkImportDialog) {
+        AlertDialog(
+            onDismissRequest = { showBulkImportDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.TableChart, null, tint = BrandBlue)
+                    Column {
+                        Text("Bulk Import & Templates", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                        Text("Excel හා Phone මගින් එක පාර බඩු ඇඩ් කරන්න", fontSize = 11.5.sp, color = InkSubtle)
+                    }
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // STEP 1: IMPORT FILLED FILE
+                    Surface(
+                        color = BrandBlueSoft,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, BrandBlue.copy(alpha = 0.35f))
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("1. Import Filled File (Excel / Phone)", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp, color = BrandBlueDark)
+                            Text(
+                                "Fill කළ .xlsx (Excel / Sheets) හෝ Phone Form එකෙන් save කළ .csv file එක මෙතනින් තෝරන්න.",
+                                fontSize = 12.sp,
+                                color = InkMuted
+                            )
+                            Button(
+                                onClick = { spreadsheetLauncher.launch(arrayOf("*/*")) },
+                                shape = RoundedCornerShape(11.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.UploadFile, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Choose File & Import (.xlsx / .csv)", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    // STEP 2: EXCEL SAMPLE (PC / EXCEL / GOOGLE SHEETS)
+                    PosCard {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("2. Excel Sample File (PC / Excel)", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp)
+                            Text(
+                                "Computer / Excel / Google Sheets වලින් බඩු ටික Type කරන්න පහසු Sample .xlsx file එක (උදාහරණ 5ක් + සිංහල Guide සහිතයි).",
+                                fontSize = 12.sp,
+                                color = InkSubtle
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    ReceiptAndReportExporter.downloadExcelProductTemplate(context)
+                                        .onSuccess { saved ->
+                                            onNotify(if (saved) "Saved ZELVO-Excel-Product-Template.xlsx in Downloads/ZELVO ✓" else "Excel Sample ready ✓")
+                                        }
+                                        .onFailure { onNotify("Could not generate Excel sample") }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.Download, null, modifier = Modifier.size(16.dp), tint = BrandBlue)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Download Excel Sample (.xlsx)", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    // STEP 3: PHONE SAMPLE FILL FILES (HTML EASY-FILL + COMPACT MOBILE SHEET)
+                    PosCard {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("3. Phone Sample Fill (පෝන් එකෙන් Fill කරන්න)", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp)
+                            Text(
+                                "Excel නැතුව පෝන් එකේ Chrome වලින්ම බඩු Type කරලා Import File එක හදාගන්න (හෝ Mobile Sheet එක ගන්න).",
+                                fontSize = 12.sp,
+                                color = InkSubtle
+                            )
+                            Button(
+                                onClick = {
+                                    ReceiptAndReportExporter.downloadPhoneEasyFillForm(
+                                        context = context,
+                                        shopName = shop.name,
+                                        currency = cur,
+                                        categories = categories
+                                    ).onSuccess { saved ->
+                                        onNotify(if (saved) "Saved ZELVO-Phone-Product-Fill.html in Downloads/ZELVO! Open in Chrome ✓" else "Phone Fill Form ready — open in Chrome ✓")
+                                    }.onFailure { onNotify("Could not generate Phone form") }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPay, contentColor = Color.White),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.Smartphone, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Download Phone Easy-Fill Form", fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    ReceiptAndReportExporter.downloadPhoneCompactTemplate(context)
+                                        .onSuccess { saved ->
+                                            onNotify(if (saved) "Saved ZELVO-Phone-Sheet-Template.xlsx in Downloads/ZELVO ✓" else "Phone Sheet Template ready ✓")
+                                        }
+                                        .onFailure { onNotify("Could not generate Phone sheet") }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.Download, null, modifier = Modifier.size(16.dp), tint = BrandBlue)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Phone Compact Sheet (.xlsx • 7 Cols)", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                            }
+                        }
+                    }
+
+                    // STEP 4: EXPORT CURRENT INVENTORY TO EXCEL (.xlsx)
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                val all = onExportAllProducts()
+                                ReceiptAndReportExporter.exportInventoryExcelXlsx(context, all)
+                                    .onSuccess { saved ->
+                                        onNotify(if (saved) "Exported ${all.size} items to Downloads/ZELVO ✓" else "Exported ${all.size} items (.xlsx) ✓")
+                                    }
+                                    .onFailure { onNotify("Export failed") }
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.FileDownload, null, modifier = Modifier.size(16.dp), tint = BrandBlue)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Export All Inventory to Excel (.xlsx)", fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showBulkImportDialog = false }) { Text("Close") }
+            }
         )
     }
 

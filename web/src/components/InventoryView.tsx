@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Plus, Search, QrCode, Edit3, Trash2, Sparkles, X, Star, Camera, Download } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Plus, Search, QrCode, Edit3, Trash2, Sparkles, X, Star, Camera, Download, FileSpreadsheet, Upload, Smartphone } from 'lucide-react';
 import type { ProductDoc, ShopDoc } from '../types';
 import {
   DEFAULT_CATEGORIES,
@@ -12,6 +12,14 @@ import {
   unitBreakdownSummary,
 } from '../utils';
 import { smartPrintBarcodeLabels } from '../webThermalPrinter';
+import {
+  downloadExcelFullSampleTemplate,
+  downloadInventoryExcel,
+  downloadPhoneCompactExcelTemplate,
+  downloadPhoneEasyFillHtmlForm,
+  parseProductImportFile,
+  type ImportedProductDraft,
+} from '../xlsxCodec';
 import { LiveScannerBox } from './LiveScannerBox';
 
 interface Props {
@@ -20,6 +28,7 @@ interface Props {
   products: ProductDoc[];
   categories: string[];
   onSaveProduct: (p: ProductDoc) => Promise<void>;
+  onBulkImportProducts: (drafts: ImportedProductDraft[]) => Promise<number>;
   onOpenBarcodeStudio: () => void;
   onNotify: (msg: string) => void;
 }
@@ -30,6 +39,7 @@ export const InventoryView: React.FC<Props> = ({
   products,
   categories,
   onSaveProduct,
+  onBulkImportProducts,
   onOpenBarcodeStudio,
   onNotify,
 }) => {
@@ -38,6 +48,10 @@ export const InventoryView: React.FC<Props> = ({
   const [editing, setEditing] = useState<ProductDoc | null>(null);
   const [showEditor, setShowEditor] = useState(false);
   const [showCamScan, setShowCamScan] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [pendingImport, setPendingImport] = useState<{ fileName: string; items: ImportedProductDraft[]; skipped: number } | null>(null);
+  const [importingBusy, setImportingBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Editor fields (full Android parity)
   const [name, setName] = useState('');
@@ -175,39 +189,46 @@ export const InventoryView: React.FC<Props> = ({
     }
   };
 
-  const exportInventoryCsv = () => {
-    const rows = [
-      ['Name', 'Barcode', 'SKU', 'Category', 'Brand', 'Unit', 'Cost', 'SellingPrice', 'WholesalePrice', 'StockQty', 'MinStock', 'Batch'],
-      ...active.map((p) => [
-        p.name,
-        p.barcode,
-        p.sku,
-        p.category,
-        p.brand,
-        p.unit,
-        (p.purchasePriceCents / 100).toFixed(2),
-        (p.sellingPriceCents / 100).toFixed(2),
-        (p.wholesalePriceCents / 100).toFixed(2),
-        p.stockQty,
-        p.minStock,
-        p.batchNumber,
-      ]),
-    ];
-    const csv = rows.map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `ZELVO-Inventory-${active.length}.csv`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    onNotify(`Exported ${active.length} items to CSV ✓`);
+  const handlePickImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const parsed = await parseProductImportFile(file);
+    if (parsed.items.length === 0) {
+      onNotify(parsed.errors[0] || 'No valid products found in file');
+      return;
+    }
+    setPendingImport({ fileName: file.name, items: parsed.items, skipped: parsed.skipped });
+  };
+
+  const confirmBulkImport = async () => {
+    if (!pendingImport || importingBusy) return;
+    setImportingBusy(true);
+    try {
+      const saved = await onBulkImportProducts(pendingImport.items);
+      if (saved > 0) {
+        onNotify(
+          `Imported ${saved} products successfully!${pendingImport.skipped > 0 ? ` (${pendingImport.skipped} skipped)` : ''} ✓`
+        );
+        setPendingImport(null);
+        setShowImportModal(false);
+      }
+    } finally {
+      setImportingBusy(false);
+    }
   };
 
   const breakdown = unitBreakdownSummary(unit, toCents(sellStr), cur);
 
   return (
     <div className="col" style={{ gap: 12 }}>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".xlsx,.csv,.tsv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+        style={{ display: 'none' }}
+        onChange={handlePickImportFile}
+      />
       <div className="row-between" style={{ flexWrap: 'wrap' }}>
         <div>
           <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800 }}>Inventory ({active.length})</h1>
@@ -216,8 +237,15 @@ export const InventoryView: React.FC<Props> = ({
           </div>
         </div>
         <div className="row" style={{ flexWrap: 'wrap' }}>
-          <button className="btn btn-outline btn-sm" onClick={exportInventoryCsv}>
-            <Download size={14} /> CSV
+          <button
+            className="btn btn-outline btn-sm"
+            style={{ borderColor: 'var(--blue)', color: 'var(--blue)', fontWeight: 800 }}
+            onClick={() => {
+              setPendingImport(null);
+              setShowImportModal(true);
+            }}
+          >
+            <FileSpreadsheet size={14} /> Excel / Import
           </button>
           <button className="btn btn-outline btn-sm" onClick={onOpenBarcodeStudio}>
             <QrCode size={14} /> Barcodes
@@ -530,6 +558,125 @@ export const InventoryView: React.FC<Props> = ({
                 Print ({quickCopies})
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Product Import & Separate Excel / Phone Sample Templates Modal */}
+      {showImportModal && (
+        <div className="modal-backdrop" onClick={() => !importingBusy && setShowImportModal(false)}>
+          <div className="modal-sheet col" style={{ gap: 12, maxHeight: '88vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
+            <div className="row-between">
+              <div className="row" style={{ gap: 8 }}>
+                <FileSpreadsheet size={20} color="var(--blue)" />
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: 17 }}>Bulk Import &amp; Sample Templates</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>Excel හා Phone මගින් එක පාර බඩු ඇඩ් කරන්න</div>
+                </div>
+              </div>
+              <button className="btn btn-outline btn-sm" onClick={() => !importingBusy && setShowImportModal(false)}>
+                <X size={16} />
+              </button>
+            </div>
+
+            {/* 1. IMPORT FILLED FILE */}
+            <div
+              className="card col"
+              style={{ gap: 8, background: 'var(--blue-soft)', borderColor: 'var(--blue-tint)' }}
+            >
+              <div style={{ fontWeight: 800, fontSize: 14, color: 'var(--blue)' }}>
+                1. Import Filled File (.xlsx / .csv)
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>
+                Excel / Google Sheets / Numbers හෝ Phone Fill Form එකෙන් save කළ file එක තෝරන්න.
+              </div>
+              <button className="btn btn-primary" onClick={() => fileInputRef.current?.click()}>
+                <Upload size={16} /> Choose Filled File (.xlsx / .csv)
+              </button>
+
+              {pendingImport && (
+                <div className="card col" style={{ gap: 8, background: 'var(--surface)', marginTop: 4 }}>
+                  <div className="row-between">
+                    <strong style={{ fontSize: 13 }}>{pendingImport.fileName}</strong>
+                    <span className="badge badge-emerald">{pendingImport.items.length} products ready</span>
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>
+                    Preview (first {Math.min(5, pendingImport.items.length)} items):
+                  </div>
+                  {pendingImport.items.slice(0, 5).map((it, idx) => (
+                    <div key={idx} className="row-between" style={{ fontSize: 12.5, borderBottom: '1px solid var(--border)', paddingBottom: 4 }}>
+                      <span>
+                        <strong>{it.name}</strong> ({it.category} • {it.unit})
+                      </span>
+                      <span className="tnum" style={{ fontWeight: 700, color: 'var(--blue)' }}>
+                        {formatMoney(it.sellingPriceCents, cur)} | Qty {formatQty(it.stockQty)}
+                      </span>
+                    </div>
+                  ))}
+                  <button
+                    className="btn btn-emerald"
+                    disabled={importingBusy}
+                    onClick={confirmBulkImport}
+                  >
+                    {importingBusy ? 'Importing to Cloud...' : `✓ Confirm & Import All ${pendingImport.items.length} Items`}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* 2. EXCEL FULL SAMPLE (.xlsx) */}
+            <div className="card col" style={{ gap: 6 }}>
+              <div style={{ fontWeight: 800, fontSize: 14 }}>2. Excel Sample File (PC / Excel / Sheets)</div>
+              <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>
+                Computer හෝ Excel වලින් බඩු Type කරන්න උදාහරණ 5ක් + සිංහල Guide සහිත සම්පූර්ණ Sample .xlsx file එක.
+              </div>
+              <button
+                className="btn btn-outline"
+                onClick={() => {
+                  downloadExcelFullSampleTemplate();
+                  onNotify('Downloaded ZELVO-Excel-Product-Template.xlsx ✓');
+                }}
+              >
+                <Download size={15} /> Download Excel Sample (.xlsx)
+              </button>
+            </div>
+
+            {/* 3. PHONE SAMPLE FILL FILES */}
+            <div className="card col" style={{ gap: 6 }}>
+              <div style={{ fontWeight: 800, fontSize: 14 }}>3. Phone Sample Fill (පෝන් එකෙන් Fill කරන්න)</div>
+              <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>
+                Excel නැතුව iPhone / Android Browser එකෙන්ම බඩු Type කරලා Import file එක හදාගන්න (හෝ Compact Mobile Sheet එක ගන්න).
+              </div>
+              <button
+                className="btn btn-emerald"
+                onClick={() => {
+                  downloadPhoneEasyFillHtmlForm(shop, categories);
+                  onNotify('Downloaded ZELVO-Phone-Product-Fill.html — open it to fill products! ✓');
+                }}
+              >
+                <Smartphone size={15} /> Download Phone Easy-Fill Form (.html)
+              </button>
+              <button
+                className="btn btn-outline"
+                onClick={() => {
+                  downloadPhoneCompactExcelTemplate();
+                  onNotify('Downloaded ZELVO-Phone-Sheet-Template.xlsx ✓');
+                }}
+              >
+                <Download size={15} /> Phone Compact Sheet (.xlsx • 7 Cols)
+              </button>
+            </div>
+
+            {/* 4. EXPORT CURRENT INVENTORY TO EXCEL (.xlsx) */}
+            <button
+              className="btn btn-outline"
+              onClick={() => {
+                downloadInventoryExcel(products);
+                onNotify(`Exported ${active.length} items to Excel (.xlsx) ✓`);
+              }}
+            >
+              <Download size={15} /> Export All Inventory to Excel (.xlsx)
+            </button>
           </div>
         </div>
       )}

@@ -33,9 +33,31 @@ object CsvCodec {
     private const val UTF8_BOM = "\uFEFF"
 
     fun parseProducts(rawCsv: String): CsvParseResult {
-        val records = parseRfc4180(rawCsv.removePrefix(UTF8_BOM))
-        if (records.isEmpty()) return CsvParseResult(emptyList(), 0, listOf("CSV file is empty."))
-        val header = records.first().map { it.trim().lowercase() }
+        val cleaned = rawCsv.removePrefix(UTF8_BOM)
+        val firstLine = cleaned.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+        val delim = when {
+            firstLine.count { it == '\t' } > firstLine.count { it == ',' } -> '\t'
+            firstLine.count { it == ';' } > firstLine.count { it == ',' } -> ';'
+            else -> ','
+        }
+        val records = parseRfc4180(cleaned, delim)
+        return parseProductRecords(records)
+    }
+
+    fun parseProductRecords(rawRecords: List<List<String>>): CsvParseResult {
+        val records = rawRecords.filter { row -> row.any { it.isNotBlank() } }
+        if (records.isEmpty()) return CsvParseResult(emptyList(), 0, listOf("File is empty."))
+
+        // Find the header row (handles optional title/instruction rows above headers)
+        val headerRowIdx = records.indexOfFirst { row ->
+            val lower = row.map { it.trim().lowercase() }
+            lower.any { cell ->
+                cell == "product name" || cell == "name" || cell == "item" ||
+                    cell == "item name" || cell.contains("product name") || cell.contains("භාණ්ඩය")
+            }
+        }.let { if (it >= 0) it else 0 }
+
+        val header = records[headerRowIdx].map { it.trim().lowercase() }
 
         fun col(vararg aliases: String): Int {
             for (alias in aliases) {
@@ -49,25 +71,31 @@ object CsvCodec {
             return -1
         }
 
-        val iName = col("product name", "name", "item")
-        if (iName < 0) return CsvParseResult(emptyList(), records.size - 1, listOf("Missing 'Name' column."))
-        val iBarcode = col("barcode", "ean", "upc")
-        val iSku = col("sku", "code")
-        val iCat = col("category", "cat")
-        val iBrand = col("brand")
-        val iCost = col("purchase price", "cost", "purchase", "buy")
-        val iSell = col("selling price", "retail price", "selling", "retail", "price")
-        val iWholesale = col("wholesale price", "wholesale")
-        val iStock = col("stock", "qty", "quantity")
-        val iMin = col("min stock", "min")
-        val iUnit = col("unit")
-        val iSup = col("supplier")
+        val iName = col("product name", "item name", "name", "item", "භාණ්ඩයේ නම", "භාණ්ඩය")
+        if (iName < 0) {
+            return CsvParseResult(
+                emptyList(),
+                (records.size - 1).coerceAtLeast(0),
+                listOf("Missing 'Product Name' / 'Name' column. Please use the ZELVO sample template.")
+            )
+        }
+        val iBarcode = col("barcode", "ean", "upc", "බාර්කෝඩ්")
+        val iSku = col("sku", "item code", "code")
+        val iCat = col("category", "cat", "වර්ගය")
+        val iBrand = col("brand", "සන්නාමය")
+        val iCost = col("purchase cost", "purchase price", "cost price", "cost", "purchase", "buy", "ගත් මිල")
+        val iSell = col("selling price", "retail price", "selling", "retail", "price", "විකුණුම් මිල", "මිල")
+        val iWholesale = col("wholesale price", "wholesale", "තොග මිල")
+        val iStock = col("stock qty", "stock", "qty", "quantity", "තොගය")
+        val iMin = col("min stock", "min", "අවම තොගය")
+        val iUnit = col("unit", "ඒකකය")
+        val iSup = col("supplier", "සැපයුම්කරු")
 
         val out = mutableListOf<CsvProductRow>()
         val errs = mutableListOf<String>()
         var skipped = 0
 
-        for (r in 1 until records.size) {
+        for (r in (headerRowIdx + 1) until records.size) {
             val row = records[r]
             if (row.all { it.isBlank() }) continue
             val name = row.getOrNull(iName)?.trim().orEmpty()
@@ -77,12 +105,23 @@ object CsvCodec {
                 continue
             }
             fun str(idx: Int, def: String = "") = if (idx >= 0) row.getOrNull(idx)?.trim().orEmpty().ifBlank { def } else def
-            fun dbl(idx: Int, def: Double = 0.0) = if (idx >= 0) row.getOrNull(idx)?.trim()?.replace(",", "")?.toDoubleOrNull() ?: def else def
+            fun cleanCode(raw: String): String {
+                val t = raw.trim()
+                if (t.isEmpty()) return ""
+                // Handle Excel formatting barcodes as 4791000000019.0 or 4.791E+12
+                if (t.matches(Regex("^\\d+\\.0+$"))) return t.substringBefore('.')
+                if (t.matches(Regex("^\\d+(\\.\\d+)?[eE][+-]?\\d+$"))) {
+                    return runCatching { java.math.BigDecimal(t).toBigInteger().toString() }.getOrDefault(t)
+                }
+                return t
+            }
+            fun dbl(idx: Int, def: Double = 0.0) =
+                if (idx >= 0) row.getOrNull(idx)?.trim()?.replace(",", "")?.toDoubleOrNull() ?: def else def
             out.add(
                 CsvProductRow(
                     name = name.take(160),
-                    barcode = str(iBarcode).take(80),
-                    sku = str(iSku).take(80),
+                    barcode = cleanCode(str(iBarcode)).take(80),
+                    sku = cleanCode(str(iSku)).take(80),
                     category = str(iCat, "General").take(80),
                     brand = str(iBrand).take(80),
                     purchasePriceCents = Money.parseToCents(str(iCost, "0")).coerceAtLeast(0L),
@@ -90,7 +129,7 @@ object CsvCodec {
                     wholesalePriceCents = Money.parseToCents(str(iWholesale, "0")).coerceAtLeast(0L),
                     stockQty = dbl(iStock),
                     minStock = dbl(iMin, 5.0).coerceAtLeast(0.0),
-                    unit = str(iUnit, "pcs").take(24),
+                    unit = str(iUnit, "pcs").lowercase().take(24),
                     supplierName = str(iSup).take(120)
                 )
             )
@@ -98,7 +137,7 @@ object CsvCodec {
         return CsvParseResult(out, skipped, errs)
     }
 
-    fun parseRfc4180(input: String): List<List<String>> {
+    fun parseRfc4180(input: String, delimiter: Char = ','): List<List<String>> {
         val rows = mutableListOf<List<String>>()
         var row = mutableListOf<String>()
         val field = StringBuilder()
@@ -118,7 +157,7 @@ object CsvCodec {
                     } else field.append(c)
                 }
                 c == '"' -> inQuotes = true
-                c == ',' -> {
+                c == delimiter -> {
                     row.add(field.toString())
                     field.setLength(0)
                 }

@@ -371,6 +371,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             onDeleteProduct = vm::deleteProduct,
                             onAdjustStock = vm::adjustStock,
                             onImportCsv = vm::importCsv,
+                            onImportSpreadsheet = vm::importSpreadsheetBytes,
                             onOpenBarcodeStudio = { navigateMore(MoreRoute.BARCODE_PRINT) },
                             onNotify = vm::notify
                         )
@@ -443,7 +444,17 @@ private fun ZelvoRoot(vm: MainViewModel) {
                         )
                         MoreRoute.REPORTS -> {
                             val pickerProds by vm.pickerProducts.collectAsStateWithLifecycle()
-                            ReportsScreen(curShop, pickerProds, sales, expenses, customers, suppliers, { moreRoute = MoreRoute.HUB }, vm::notify)
+                            ReportsScreen(
+                                shop = curShop,
+                                products = pickerProds,
+                                sales = sales,
+                                saleItems = saleItems,
+                                expenses = expenses,
+                                customers = customers,
+                                suppliers = suppliers,
+                                onBack = { moreRoute = MoreRoute.HUB },
+                                onNotify = vm::notify
+                            )
                         }
                         MoreRoute.BRANCHES -> {
                             val pickerProds by vm.pickerProducts.collectAsStateWithLifecycle()

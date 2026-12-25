@@ -50,6 +50,7 @@ import {
   adminSaveGlobalConfig,
   adminUpdateRegisteredShop,
   buildDefaultShop,
+  bulkImportProductsBatch,
   createPurchaseOrderDoc,
   createStockTransferDoc,
   deleteBatchDoc,
@@ -958,8 +959,6 @@ export function App() {
             categories={categories}
             strings={s}
             isSignedIn={Boolean(user)}
-            printerWorkMode={printerWorkMode}
-            onTogglePrinterMode={togglePrinterMode}
             onCheckout={handleCheckout}
             onToggleFavorite={async (p) => {
               const next = !p.isFavorite;
@@ -983,6 +982,11 @@ export function App() {
             products={products}
             categories={categories}
             onSaveProduct={handleSaveProduct}
+            onBulkImportProducts={async (drafts) => {
+              const u = await ensureSignedIn();
+              if (!u) return 0;
+              return bulkImportProductsBatch(u.uid, shop.id, products, drafts);
+            }}
             onOpenBarcodeStudio={() => setTab('barcodes')}
             onNotify={notify}
           />
@@ -1142,7 +1146,7 @@ export function App() {
                   </button>
                   <button className="hub-row" onClick={() => setMoreView('reports')}>
                     <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><BarChart3 size={18} /></span>
-                    <span style={{ flex: 1 }}>Financial Reports &amp; CSV</span>
+                    <span style={{ flex: 1 }}>Category Reports (Chart / PDF / Excel)</span>
                     <ChevronRight size={17} color="var(--text-subtle)" />
                   </button>
                 </div>
