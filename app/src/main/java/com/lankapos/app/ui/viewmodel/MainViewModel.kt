@@ -276,6 +276,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
+    // SQLite-paged Barcode Label Studio flows (filtered by existing shop Categories, 50,000+ ready)
+    private val _barcodeSearch = MutableStateFlow("")
+    val barcodeSearch: StateFlow<String> = _barcodeSearch.asStateFlow()
+    private val _barcodeCategory = MutableStateFlow("All")
+    val barcodeCategory: StateFlow<String> = _barcodeCategory.asStateFlow()
+    private val _barcodeLimit = MutableStateFlow(80)
+
+    private val debouncedBarcodeQuery: Flow<String> = _barcodeSearch
+        .map { it.trim() }
+        .debounce { q -> if (q.isEmpty()) 0L else 90L }
+        .distinctUntilChanged()
+
+    val barcodeProducts: StateFlow<List<ProductEntity>> = combine(
+        activeShopId, _barcodeCategory, debouncedBarcodeQuery, _barcodeLimit
+    ) { sid, cat, q, lim -> PosQueryParams(sid, cat, q, lim) }
+        .flatMapLatest { p -> db.productDao().observePosProductsPaged(p.shopId, p.category, p.q, p.limit) }
+        .conflate()
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val barcodeTotalMatches: StateFlow<Int> = combine(activeShopId, _barcodeCategory, debouncedBarcodeQuery) { sid, cat, q ->
+        Triple(sid, cat, q)
+    }.flatMapLatest { (sid, cat, q) -> db.productDao().observePosProductsCount(sid, cat, q) }
+        .conflate()
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
     // Bounded picker list (top 500) used lazily ONLY when Branches / Batches / PO / Reports screens open
     val pickerProducts: StateFlow<List<ProductEntity>> = activeShopId
         .flatMapLatest { db.productDao().observeTopProducts(it, 500) }
@@ -863,6 +890,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.saveProductsBatchAtomic(list.map { it.copy(shopId = shopId) }, actorName = actor)
             notify(if (list.size == 1) "Saved '${list.first().name}'" else "Saved ${list.size} products!")
+            scheduleAutoSync()
+        }
+    }
+
+    fun setBarcodeSearch(q: String) {
+        _barcodeSearch.value = q
+        _barcodeLimit.value = 80
+    }
+
+    fun setBarcodeCategory(cat: String) {
+        _barcodeCategory.value = cat
+        _barcodeLimit.value = 80
+    }
+
+    fun loadMoreBarcodeProducts() {
+        _barcodeLimit.value = (_barcodeLimit.value + 80).coerceAtMost(5000)
+    }
+
+    fun generateMissingBarcodesForCategory(category: String) {
+        val shopId = activeShopId.value
+        viewModelScope.launch(Dispatchers.IO) {
+            val all = db.productDao().getAllNow(shopId)
+            val targets = all.filter {
+                it.barcode.isBlank() && (category == "All" || it.category.equals(category, ignoreCase = true))
+            }
+            if (targets.isEmpty()) {
+                notify("All items in $category already have barcodes ✓")
+                return@launch
+            }
+            val now = System.currentTimeMillis()
+            val updated = targets.mapIndexed { idx, p ->
+                p.copy(
+                    barcode = com.lankapos.app.core.BarcodeUtils.generateEan13(now + idx * 17L),
+                    updatedAt = now,
+                    syncStatus = SyncStatus.PENDING
+                )
+            }
+            db.productDao().upsertAll(updated)
+            notify("Generated EAN-13 barcodes for ${updated.size} items in $category!")
             scheduleAutoSync()
         }
     }

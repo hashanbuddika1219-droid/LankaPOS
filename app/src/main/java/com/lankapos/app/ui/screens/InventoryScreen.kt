@@ -106,6 +106,7 @@ fun InventoryScreen(
     onDeleteProduct: (String) -> Unit,
     onAdjustStock: (ProductEntity, Double, String) -> Unit,
     onImportCsv: (String) -> Unit,
+    onOpenBarcodeStudio: () -> Unit,
     onNotify: (String) -> Unit
 ) {
     val s = LocalAppStrings.current
@@ -208,6 +209,9 @@ fun InventoryScreen(
                             Text("$countText • Value: ${Money.format(stats.stockValueCents, cur)}", style = MaterialTheme.typography.labelSmall, color = InkSubtle)
                         }
                         Row {
+                            IconButton(onClick = onOpenBarcodeStudio) {
+                                Icon(Icons.Default.QrCode2, "Barcode Labels & Print", tint = EmeraldPay)
+                            }
                             IconButton(onClick = { csvLauncher.launch(arrayOf("text/*", "application/csv", "*/*")) }) {
                                 Icon(Icons.Default.UploadFile, "Import CSV", tint = BrandBlue)
                             }
@@ -400,48 +404,17 @@ fun InventoryScreen(
     }
 
     labelTarget?.let { p ->
-        val generatedCode = remember(p.id, p.barcode) { p.barcode.ifBlank { BarcodeUtils.generateEan13() } }
-        val bmp = remember(generatedCode, p.name) {
-            BarcodeUtils.generateLabelBitmap(shop.name, p.name, Money.format(p.sellingPriceCents, cur), generatedCode)
-        }
-        AlertDialog(
-            onDismissRequest = { labelTarget = null },
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text("Barcode Label") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Image(bitmap = bmp.asImageBitmap(), contentDescription = "Barcode", modifier = Modifier.fillMaxWidth().height(170.dp))
-                    if (p.barcode.isBlank()) {
-                        OutlinedButton(
-                            onClick = {
-                                onSaveProduct(p.copy(barcode = generatedCode))
-                                labelTarget = p.copy(barcode = generatedCode)
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.Save, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Save Barcode ($generatedCode) to Product")
-                        }
-                    }
-                }
+        SingleItemBarcodeDialog(
+            shop = shop,
+            product = p,
+            onSaveBarcode = { code ->
+                val updated = p.copy(barcode = code)
+                onSaveProduct(updated)
+                labelTarget = updated
             },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        scope.launch {
-                            ThermalPrinter.printBitmap(context, shop, bmp)
-                                .onSuccess { onNotify("Thermal label printed!") }
-                                .onFailure { onNotify(it.localizedMessage ?: "Printer not connected") }
-                        }
-                    }) {
-                        Icon(Icons.Default.Print, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Print Label")
-                    }
-                    TextButton(onClick = { labelTarget = null }) { Text(s.close) }
-                }
-            }
+            onOpenBatchStudio = onOpenBarcodeStudio,
+            onNotify = onNotify,
+            onDismiss = { labelTarget = null }
         )
     }
 

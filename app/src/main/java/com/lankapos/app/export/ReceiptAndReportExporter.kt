@@ -102,8 +102,9 @@ object ReceiptAndReportExporter {
         val pageW = 595
         val pageH = 842
         val doc = PdfDocument()
-        val page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, 1).create())
-        val c = page.canvas
+        var pageNum = 1
+        var page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+        var c = page.canvas
         val align = if (shop.headerAlign == "LEFT") Paint.Align.LEFT else Paint.Align.CENTER
         val xHeader = if (shop.headerAlign == "LEFT") 40f else pageW / 2f
         val pTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1D4ED8"); textSize = 20f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD); textAlign = align }
@@ -113,6 +114,18 @@ object ReceiptAndReportExporter {
         val pBoldR = Paint(pRight).apply { typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
         val pLine = Paint().apply { color = Color.LTGRAY; strokeWidth = 1f }
         var y = 40f
+
+        fun ensureSpace(needed: Float) {
+            if (y + needed > pageH - 42f) {
+                doc.finishPage(page)
+                pageNum++
+                page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+                c = page.canvas
+                y = 44f
+                c.drawText("${shop.name} — ${sale.invoiceNumber} (Page $pageNum)", 40f, y, pMeta.apply { textAlign = Paint.Align.LEFT })
+                y += 14f; c.drawLine(40f, y, 555f, y, pLine); y += 18f
+            }
+        }
 
         if (shop.showLogo && shop.logoPath.isNotBlank()) {
             MediaStoreHelper.loadBitmapUncached(shop.logoPath)?.let { bmp ->
@@ -142,11 +155,17 @@ object ReceiptAndReportExporter {
         if (shop.showCustomer && sale.customerName.isNotBlank()) { c.drawText("Customer: ${sale.customerName}", 40f, y, pText); y += 16f }
         c.drawLine(40f, y, 555f, y, pLine); y += 18f
 
-        items.take(28).forEach { it ->
-            c.drawText("${it.name} (${Money.formatQty(it.qty)} ${it.unit} × ${Money.formatPlain(it.unitPriceCents)})".take(54), 40f, y, pText)
-            c.drawText(Money.format(it.totalCents, cur), 555f, y, pBoldR)
+        items.forEach { it ->
+            ensureSpace(22f)
+            val totalStr = Money.format(it.totalCents, cur)
+            val maxLeftW = 515f - pBoldR.measureText(totalStr) - 12f
+            val lineLabel = "${it.name} (${Money.formatQty(it.qty)} ${it.unit} × ${Money.formatPlain(it.unitPriceCents)})"
+            val clipped = android.text.TextUtils.ellipsize(lineLabel, android.text.TextPaint(pText), maxLeftW, android.text.TextUtils.TruncateAt.END).toString()
+            c.drawText(clipped, 40f, y, pText)
+            c.drawText(totalStr, 555f, y, pBoldR)
             y += 18f
         }
+        ensureSpace(190f)
         c.drawLine(40f, y, 555f, y, pLine); y += 20f
         c.drawText("Subtotal", 40f, y, pText); c.drawText(Money.format(sale.subtotalCents, cur), 555f, y, pRight); y += 16f
         val disc = sale.itemDiscountCents + sale.billDiscountCents
@@ -177,6 +196,103 @@ object ReceiptAndReportExporter {
         file.outputStream().use { doc.writeTo(it) }
         doc.close()
         shareFile(context, file, "application/pdf", "Share Invoice PDF").getOrThrow()
+    }
+
+    /**
+     * Generates a multi-page A4 Barcode Sticker Sheet PDF automatically sized to fit the selected
+     * label format and exact copy quantities across one or many products.
+     */
+    fun exportBarcodeLabelsPdf(
+        context: Context,
+        shop: ShopEntity,
+        jobs: List<com.lankapos.app.core.BarcodePrintJobItem>,
+        config: com.lankapos.app.core.BarcodeLabelConfig = com.lankapos.app.core.BarcodeLabelConfig()
+    ): Result<Int> = runCatching {
+        val cleanJobs = jobs.filter { it.copies > 0 }.map { it.copy(copies = it.copies.coerceAtMost(500)) }
+        require(cleanJobs.isNotEmpty()) { "Select at least 1 label to export." }
+
+        val effectiveSize = com.lankapos.app.hardware.ThermalPrinter.resolveEffectiveLabelSize(shop, config.size)
+        val cols = when (effectiveSize) {
+            com.lankapos.app.core.BarcodeLabelSize.LABEL_38x25 -> 4
+            else -> 3
+        }
+        val rows = when (effectiveSize) {
+            com.lankapos.app.core.BarcodeLabelSize.LABEL_38x25 -> 10
+            else -> 8
+        }
+        val pageW = 595
+        val pageH = 842
+        val marginX = 22f
+        val marginY = 24f
+        val gapX = 8f
+        val gapY = 8f
+        val cellW = (pageW - marginX * 2f - gapX * (cols - 1)) / cols
+        val cellH = (pageH - marginY * 2f - gapY * (rows - 1)) / rows
+        val perPage = cols * rows
+
+        val doc = PdfDocument()
+        val cur = shop.currency
+        val borderPaint = Paint().apply {
+            color = Color.parseColor("#CBD5E1")
+            style = Paint.Style.STROKE
+            strokeWidth = 0.8f
+            pathEffect = android.graphics.DashPathEffect(floatArrayOf(4f, 4f), 0f)
+        }
+
+        // Pre-render 1 high-res sticker bitmap per unique job to stay ultra-fast & memory-safe
+        val rendered = cleanJobs.map { job ->
+            val priceStr = if (!config.showPrice) "" else {
+                val base = Money.format(job.product.sellingPriceCents, cur)
+                if (config.showUnit && job.product.unit.isNotBlank()) "$base / ${job.product.unit}" else base
+            }
+            val bmp = BarcodeUtils.generateLabelBitmap(
+                shopName = shop.name,
+                productName = job.product.name,
+                priceText = priceStr,
+                barcodeValue = job.barcodeValue,
+                widthPx = 384,
+                heightPx = 224,
+                config = config
+            )
+            bmp to job.copies
+        }
+
+        val totalLabels = rendered.sumOf { it.second }
+        try {
+            var slot = 0
+            var pageNum = 1
+            var page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+            var canvas = page.canvas
+
+            for ((bmp, count) in rendered) {
+                repeat(count) {
+                    if (slot > 0 && slot % perPage == 0) {
+                        doc.finishPage(page)
+                        pageNum++
+                        page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+                        canvas = page.canvas
+                    }
+                    val idxOnPage = slot % perPage
+                    val r = idxOnPage / cols
+                    val col = idxOnPage % cols
+                    val left = marginX + col * (cellW + gapX)
+                    val top = marginY + r * (cellH + gapY)
+                    val dst = Rect(left.toInt() + 2, top.toInt() + 2, (left + cellW).toInt() - 2, (top + cellH).toInt() - 2)
+                    canvas.drawRect(left, top, left + cellW, top + cellH, borderPaint)
+                    canvas.drawBitmap(bmp, null, dst, null)
+                    slot++
+                }
+            }
+            doc.finishPage(page)
+        } finally {
+            rendered.forEach { it.first.recycle() }
+        }
+
+        val file = File(cacheDir(context), "zelvo_barcodes_${totalLabels}x_${System.currentTimeMillis()}.pdf")
+        file.outputStream().use { doc.writeTo(it) }
+        doc.close()
+        shareFile(context, file, "application/pdf", "Print / Share Barcode Labels PDF ($totalLabels)").getOrThrow()
+        totalLabels
     }
 
     fun exportCustomerStatementPdf(context: Context, shop: ShopEntity, customer: CustomerEntity, ledger: List<LedgerEntryEntity>): Result<Unit> {

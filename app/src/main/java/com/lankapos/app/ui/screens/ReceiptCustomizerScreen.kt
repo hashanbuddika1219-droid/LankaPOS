@@ -87,8 +87,12 @@ fun ReceiptCustomizerScreen(
         ) {
             // Live Preview Centered
             item {
+                val effMm = remember(draft.paperWidthMm, draft.printerName, draft.printerType) {
+                    ThermalPrinter.resolveEffectiveReceiptWidthMm(draft)
+                }
+                val widthLabel = if (draft.paperWidthMm == 0) "Auto • ${effMm}mm" else "${draft.paperWidthMm}mm"
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("LIVE RECEIPT PREVIEW (${draft.paperWidthMm}mm)", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = InkSubtle)
+                    Text("LIVE RECEIPT PREVIEW ($widthLabel)", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = InkSubtle)
                     ReceiptPreviewCard(shop = draft, sale = sampleSale, items = sampleItems)
                 }
             }
@@ -131,9 +135,10 @@ fun ReceiptCustomizerScreen(
                 PosCard {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Paper, Alignment & Text Size", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            PosChip("58mm Paper", draft.paperWidthMm == 58, { draft = draft.copy(paperWidthMm = 58) })
-                            PosChip("80mm Paper", draft.paperWidthMm == 80, { draft = draft.copy(paperWidthMm = 80) })
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            item { PosChip("Auto (Smart)", draft.paperWidthMm == 0, { draft = draft.copy(paperWidthMm = 0) }) }
+                            item { PosChip("58mm Paper", draft.paperWidthMm == 58, { draft = draft.copy(paperWidthMm = 58) }) }
+                            item { PosChip("80mm Paper", draft.paperWidthMm == 80, { draft = draft.copy(paperWidthMm = 80) }) }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             PosChip("Center Header", draft.headerAlign == "CENTER", { draft = draft.copy(headerAlign = "CENTER") })

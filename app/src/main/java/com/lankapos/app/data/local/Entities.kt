@@ -28,7 +28,7 @@ data class ShopEntity(
     val taxRate: Double = 0.0,
     val defaultPaymentMethod: String = "CASH",
     val receiptFooter: String = "Thank you! Come again.",
-    val paperWidthMm: Int = 58,
+    val paperWidthMm: Int = 0, // 0 = Auto-detect connected printer width, 58 = 58mm, 80 = 80mm
     val printerType: String = "NONE", // NONE, BLUETOOTH, BLE, WIFI, USB
     val printerName: String = "",
     val printerAddress: String = "",

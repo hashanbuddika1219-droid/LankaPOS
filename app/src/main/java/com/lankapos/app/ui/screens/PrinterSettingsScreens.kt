@@ -41,6 +41,7 @@ fun PrinterSetupScreen(
     shop: ShopEntity,
     onBack: () -> Unit,
     onOpenReceiptDesigner: () -> Unit,
+    onOpenBarcodeStudio: () -> Unit,
     onSaveShop: (ShopEntity) -> Unit,
     onNotify: (String) -> Unit
 ) {
@@ -56,6 +57,10 @@ fun PrinterSetupScreen(
     var autoPrint by remember(shop.autoPrint) { mutableStateOf(shop.autoPrint) }
     var btDevices by remember { mutableStateOf<List<DiscoveredPrinter>>(emptyList()) }
     var usbDevices by remember { mutableStateOf<List<DiscoveredPrinter>>(emptyList()) }
+
+    val autoSpec = remember(name, address, type) {
+        ThermalPrinter.detectPrinterSpec(name, address, type)
+    }
 
     val btPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         btDevices = ThermalPrinter.listPairedBluetooth(context)
@@ -88,11 +93,14 @@ fun PrinterSetupScreen(
                     PrinterConnState.Disconnected -> Triple("Not connected — tap Test Connect to verify", MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.surfaceVariant)
                 }
                 PosCard {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        StatusBadge(label, fg, bg, modifier = Modifier.weight(1f))
-                        if (connState is PrinterConnState.Connected) {
-                            TextButton(onClick = { ThermalPrinter.disconnect() }) { Text("Disconnect") }
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            StatusBadge(label, fg, bg, modifier = Modifier.weight(1f))
+                            if (connState is PrinterConnState.Connected) {
+                                TextButton(onClick = { ThermalPrinter.disconnect() }) { Text("Disconnect") }
+                            }
                         }
+                        StatusBadge(autoSpec.summary, BrandBlue, BrandBlueSoft)
                     }
                 }
             }
@@ -106,19 +114,27 @@ fun PrinterSetupScreen(
                                 item { PosChip(t, type == t, { type = t }) }
                             }
                         }
-                        Text("Paper Width", fontWeight = FontWeight.Bold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PosChip("58mm (Standard)", paperMm == 58, { paperMm = 58 })
-                            PosChip("80mm (Wide)", paperMm == 80, { paperMm = 80 })
+                        Text("Paper Size (Bills & Barcodes)", fontWeight = FontWeight.Bold)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item { PosChip("Auto (${autoSpec.paperWidthMm}mm)", paperMm == 0, { paperMm = 0 }) }
+                            item { PosChip("58mm (Standard)", paperMm == 58, { paperMm = 58 }) }
+                            item { PosChip("80mm (Wide)", paperMm == 80, { paperMm = 80 }) }
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("Auto-print receipt after checkout")
                             Switch(checked = autoPrint, onCheckedChange = { autoPrint = it })
                         }
-                        OutlinedButton(onClick = onOpenReceiptDesigner, modifier = Modifier.fillMaxWidth()) {
-                            Icon(Icons.Default.Palette, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Customize Receipt & Logo")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick = onOpenReceiptDesigner, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Default.Palette, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Receipt Design", maxLines = 1)
+                            }
+                            OutlinedButton(onClick = onOpenBarcodeStudio, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Default.QrCode2, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Barcode Print", maxLines = 1)
+                            }
                         }
                     }
                 }
@@ -132,9 +148,17 @@ fun PrinterSetupScreen(
                                 Icon(Icons.Default.Bluetooth, null); Spacer(Modifier.width(6.dp)); Text("Load Paired Bluetooth Printers")
                             }
                             btDevices.forEach { d ->
-                                PosCard(onClick = { name = d.name; address = d.address }) {
-                                    Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Column { Text(d.name, fontWeight = FontWeight.SemiBold); Text(d.address, style = MaterialTheme.typography.labelSmall, color = InkSubtle) }
+                                val dSpec = ThermalPrinter.detectPrinterSpec(d.name, d.address, type)
+                                PosCard(onClick = {
+                                    name = d.name
+                                    address = d.address
+                                    paperMm = 0 // Auto-fit to newly selected printer!
+                                }) {
+                                    Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(d.name, fontWeight = FontWeight.SemiBold)
+                                            Text("${d.address} • ${dSpec.summary}", style = MaterialTheme.typography.labelSmall, color = InkSubtle)
+                                        }
                                         if (address == d.address) StatusBadge("Selected", BrandBlue, BrandBlueTint)
                                     }
                                 }
@@ -165,9 +189,18 @@ fun PrinterSetupScreen(
                                 Icon(Icons.Default.Usb, null); Spacer(Modifier.width(6.dp)); Text("Detect USB OTG Printers")
                             }
                             usbDevices.forEach { d ->
-                                PosCard(onClick = { name = d.name; address = d.address; ThermalPrinter.requestUsbPermission(context, d.address) }) {
-                                    Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Column { Text(d.name, fontWeight = FontWeight.SemiBold); Text(d.address, style = MaterialTheme.typography.labelSmall, color = InkSubtle) }
+                                val dSpec = ThermalPrinter.detectPrinterSpec(d.name, d.address, "USB")
+                                PosCard(onClick = {
+                                    name = d.name
+                                    address = d.address
+                                    paperMm = 0
+                                    ThermalPrinter.requestUsbPermission(context, d.address)
+                                }) {
+                                    Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(d.name, fontWeight = FontWeight.SemiBold)
+                                            Text("${d.address} • ${dSpec.summary}", style = MaterialTheme.typography.labelSmall, color = InkSubtle)
+                                        }
                                         if (address == d.address) StatusBadge("Selected", BrandBlue, BrandBlueTint)
                                     }
                                 }
@@ -185,7 +218,7 @@ fun PrinterSetupScreen(
                             val st = buildShop(); onSaveShop(st)
                             scope.launch {
                                 ThermalPrinter.testConnection(context, st)
-                                    .onSuccess { onNotify("Connection verified!") }
+                                    .onSuccess { spec -> onNotify("Connected! ${spec.summary}") }
                                     .onFailure { onNotify(it.localizedMessage ?: "Connection failed") }
                             }
                         }, modifier = Modifier.weight(1f)) { Text("Test Connect") }
@@ -194,18 +227,25 @@ fun PrinterSetupScreen(
                         OutlinedButton(onClick = {
                             scope.launch {
                                 ThermalPrinter.printTestPage(context, buildShop())
-                                    .onSuccess { onNotify("Sinhala/Tamil/English test receipt sent") }
+                                    .onSuccess { onNotify("Bill test receipt sent (${ThermalPrinter.resolveEffectiveReceiptWidthMm(buildShop())}mm)") }
                                     .onFailure { onNotify(it.localizedMessage ?: "Test print failed") }
                             }
-                        }, modifier = Modifier.weight(1f)) { Text("Print Test") }
+                        }, modifier = Modifier.weight(1f)) { Text("Test Bill") }
                         OutlinedButton(onClick = {
                             scope.launch {
-                                ThermalPrinter.kickCashDrawer(context, buildShop())
-                                    .onSuccess { onNotify("Drawer signal sent") }
-                                    .onFailure { onNotify(it.localizedMessage ?: "Drawer kick failed") }
+                                ThermalPrinter.printTestBarcodeLabel(context, buildShop())
+                                    .onSuccess { sz -> onNotify("Barcode label test sent (${sz.label})") }
+                                    .onFailure { onNotify(it.localizedMessage ?: "Barcode test failed") }
                             }
-                        }, modifier = Modifier.weight(1f)) { Text("Kick Drawer") }
+                        }, modifier = Modifier.weight(1f)) { Text("Test Barcode") }
                     }
+                    OutlinedButton(onClick = {
+                        scope.launch {
+                            ThermalPrinter.kickCashDrawer(context, buildShop())
+                                .onSuccess { onNotify("Drawer signal sent") }
+                                .onFailure { onNotify(it.localizedMessage ?: "Drawer kick failed") }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Kick Cash Drawer") }
                 }
             }
         }

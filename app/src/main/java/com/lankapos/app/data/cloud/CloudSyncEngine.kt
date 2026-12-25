@@ -79,7 +79,7 @@ class CloudSyncEngine(
                     logoSize = remoteShopSnap.getString("logoSize") ?: shop.logoSize,
                     receiptFontSize = remoteShopSnap.getString("receiptFontSize") ?: shop.receiptFontSize,
                     receiptFooter = remoteShopSnap.getString("receiptFooter") ?: shop.receiptFooter,
-                    paperWidthMm = remoteShopSnap.getLong("paperWidthMm")?.toInt()?.takeIf { it == 58 || it == 80 } ?: shop.paperWidthMm,
+                    paperWidthMm = if (shop.paperWidthMm == 0) 0 else (remoteShopSnap.getLong("paperWidthMm")?.toInt()?.takeIf { it == 58 || it == 80 } ?: shop.paperWidthMm),
                     showLogo = remoteShopSnap.getBoolean("showLogo") ?: shop.showLogo,
                     showAddress = remoteShopSnap.getBoolean("showAddress") ?: shop.showAddress,
                     showPhone = remoteShopSnap.getBoolean("showPhone") ?: shop.showPhone,
@@ -101,7 +101,7 @@ class CloudSyncEngine(
                 val safeAlign = if (shop.headerAlign == "LEFT") "LEFT" else "CENTER"
                 val safeLogoSize = if (shop.logoSize in listOf("SMALL", "MEDIUM", "LARGE")) shop.logoSize else "MEDIUM"
                 val safeFontSize = if (shop.receiptFontSize in listOf("COMPACT", "NORMAL", "LARGE")) shop.receiptFontSize else "NORMAL"
-                val safePaper = if (shop.paperWidthMm == 80) 80 else 58
+                val safePaper = if (com.lankapos.app.hardware.ThermalPrinter.resolveEffectiveReceiptWidthMm(shop) >= 80) 80 else 58
                 shopRef.set(
                     mapOf(
                         "id" to shop.id, "name" to shop.name.ifBlank { "My ZELVO Shop" }.take(160), "businessType" to shop.businessType.take(100),

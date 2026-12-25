@@ -30,7 +30,7 @@ import com.lankapos.app.ui.viewmodel.CloudUserInfo
 
 enum class MoreRoute {
     HUB, ADMIN_PANEL, BILLS, SUPPLIERS, DRAWER, REPORTS, BRANCHES, BATCHES,
-    RECEIPT_DESIGN, PRINTER, STAFF, BUSINESSES, CLOUD, SETTINGS, STATUS
+    RECEIPT_DESIGN, BARCODE_PRINT, PRINTER, STAFF, BUSINESSES, CLOUD, SETTINGS, STATUS
 }
 
 @Composable
@@ -176,6 +176,7 @@ fun MoreHubScreen(
                 Column {
                     HubRow(Icons.Default.Store, s.branches, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.BRANCHES) }
                     HubRow(Icons.Default.EventAvailable, s.batches, AmberWarn, AmberBg) { onNavigate(MoreRoute.BATCHES) }
+                    HubRow(Icons.Default.QrCode2, s.barcodeLabels, EmeraldPay, EmeraldBg) { onNavigate(MoreRoute.BARCODE_PRINT) }
                     HubRow(Icons.Default.Palette, s.receiptDesign, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.RECEIPT_DESIGN) }
                     HubRow(Icons.Default.Print, s.printerSetup, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.PRINTER) }
                     HubRow(Icons.Default.Group, s.staffRoles, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.STAFF) }

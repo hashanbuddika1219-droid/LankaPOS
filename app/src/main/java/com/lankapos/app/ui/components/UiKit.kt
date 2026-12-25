@@ -362,6 +362,9 @@ fun ReceiptPreviewCard(
     val headerAlign = if (shop.headerAlign == "LEFT") TextAlign.Start else TextAlign.Center
     val headerHoriz = if (shop.headerAlign == "LEFT") Alignment.Start else Alignment.CenterHorizontally
     val cur = shop.currency
+    val effectivePaperMm = remember(shop.paperWidthMm, shop.printerName, shop.printerAddress, shop.printerType) {
+        com.lankapos.app.hardware.ThermalPrinter.resolveEffectiveReceiptWidthMm(shop)
+    }
 
     Surface(
         color = Color.White,
@@ -369,7 +372,7 @@ fun ReceiptPreviewCard(
         border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
         shadowElevation = 2.dp,
         modifier = modifier
-            .widthIn(max = if (shop.paperWidthMm >= 80) 340.dp else 276.dp)
+            .widthIn(max = if (effectivePaperMm >= 80) 340.dp else 276.dp)
             .fillMaxWidth()
     ) {
         Column(

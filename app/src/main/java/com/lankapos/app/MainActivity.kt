@@ -347,6 +347,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             onDeleteProduct = vm::deleteProduct,
                             onAdjustStock = vm::adjustStock,
                             onImportCsv = vm::importCsv,
+                            onOpenBarcodeStudio = { navigateMore(MoreRoute.BARCODE_PRINT) },
                             onNotify = vm::notify
                         )
                     }
@@ -429,10 +430,33 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             BatchesScreen(curShop, pickerProds, batches, { moreRoute = MoreRoute.HUB }, vm::saveBatch, vm::deleteBatch)
                         }
                         MoreRoute.RECEIPT_DESIGN -> ReceiptCustomizerScreen(curShop, vm::updateShop, { moreRoute = MoreRoute.HUB }, vm::notify)
+                        MoreRoute.BARCODE_PRINT -> {
+                            val bcProds by vm.barcodeProducts.collectAsStateWithLifecycle()
+                            val bcTotal by vm.barcodeTotalMatches.collectAsStateWithLifecycle()
+                            val bcSearch by vm.barcodeSearch.collectAsStateWithLifecycle()
+                            val bcCat by vm.barcodeCategory.collectAsStateWithLifecycle()
+                            BarcodePrintScreen(
+                                shop = curShop,
+                                products = bcProds,
+                                totalMatches = bcTotal,
+                                categories = categories,
+                                selectedCategory = bcCat,
+                                search = bcSearch,
+                                onCategoryChange = vm::setBarcodeCategory,
+                                onSearchChange = vm::setBarcodeSearch,
+                                onLoadMore = vm::loadMoreBarcodeProducts,
+                                onSaveProduct = vm::saveProduct,
+                                onGenerateMissingInCategory = vm::generateMissingBarcodesForCategory,
+                                onOpenPrinterSetup = { moreRoute = MoreRoute.PRINTER },
+                                onBack = { moreRoute = MoreRoute.HUB },
+                                onNotify = vm::notify
+                            )
+                        }
                         MoreRoute.PRINTER -> PrinterSetupScreen(
                             shop = curShop,
                             onBack = { moreRoute = MoreRoute.HUB },
                             onOpenReceiptDesigner = { moreRoute = MoreRoute.RECEIPT_DESIGN },
+                            onOpenBarcodeStudio = { moreRoute = MoreRoute.BARCODE_PRINT },
                             onSaveShop = vm::updateShop,
                             onNotify = vm::notify
                         )
