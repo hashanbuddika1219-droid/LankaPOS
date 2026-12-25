@@ -81,6 +81,16 @@ data class CartState(
     fun profitCents(): Long = Money.profitCents(taxableBaseCents, totalCostCents)
 }
 
+data class LastScanFeedback(
+    val barcode: String,
+    val productId: String? = null,
+    val productName: String? = null,
+    val unitPriceCents: Long = 0L,
+    val qtyInCart: Double = 0.0,
+    val found: Boolean = false,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
 data class DashboardSummary(
     val todaySalesCents: Long = 0L,
     val todayProfitCents: Long = 0L,
@@ -126,6 +136,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _unknownBarcode = MutableStateFlow<String?>(null)
     val unknownBarcode = _unknownBarcode.asStateFlow()
+
+    private val _lastScanFeedback = MutableStateFlow<LastScanFeedback?>(null)
+    val lastScanFeedback = _lastScanFeedback.asStateFlow()
 
     private val _activeStaff = MutableStateFlow<StaffEntity?>(null)
     val activeStaff = _activeStaff.asStateFlow()
@@ -686,7 +699,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun handleBarcodeScan(code: String) {
+    fun handleBarcodeScan(code: String, showUnknownDialog: Boolean = true) {
         val clean = code.trim()
         if (clean.isEmpty()) return
         val shopId = activeShopId.value
@@ -694,11 +707,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val found = repo.findProductByBarcode(shopId, clean)
             if (found != null) {
                 addProductToCart(found, 1.0)
-                notify("+1 ${found.name}")
+                val latestLine = _cart.value.lines.firstOrNull { it.productId == found.id }
+                _lastScanFeedback.value = LastScanFeedback(
+                    barcode = clean,
+                    productId = found.id,
+                    productName = found.name,
+                    unitPriceCents = latestLine?.unitPriceCents ?: found.sellingPriceCents,
+                    qtyInCart = latestLine?.qty ?: 1.0,
+                    found = true,
+                    timestampMs = System.currentTimeMillis()
+                )
             } else {
-                _unknownBarcode.value = clean
+                _lastScanFeedback.value = LastScanFeedback(
+                    barcode = clean,
+                    found = false,
+                    timestampMs = System.currentTimeMillis()
+                )
+                if (showUnknownDialog) {
+                    _unknownBarcode.value = clean
+                }
             }
         }
+    }
+
+    fun clearLastScanFeedback() {
+        _lastScanFeedback.value = null
     }
 
     fun updateCartQty(index: Int, newQty: Double) {

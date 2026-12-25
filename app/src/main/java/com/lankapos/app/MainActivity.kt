@@ -112,9 +112,11 @@ private fun ZelvoRoot(vm: MainViewModel) {
     val pendingSync by vm.pendingSyncCount.collectAsStateWithLifecycle()
     val lastSyncMs by vm.lastSyncMs.collectAsStateWithLifecycle()
     val unknownBarcode by vm.unknownBarcode.collectAsStateWithLifecycle()
+    val lastScanFeedback by vm.lastScanFeedback.collectAsStateWithLifecycle()
 
     val snackbar = remember { SnackbarHostState() }
     var tab by remember { mutableIntStateOf(0) } // 0=Dashboard, 1=POS, 2=Inventory, 3=Customers, 4=More
+    var posScanMode by remember { mutableStateOf(true) }
     var moreRoute by remember { mutableStateOf(MoreRoute.HUB) }
     var drawerInitialTab by remember { mutableIntStateOf(0) }
     var showScanner by remember { mutableStateOf(false) }
@@ -263,7 +265,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
                         adminNotice = shopAccess.adminNotice,
                         syncState = syncState, pendingSyncCount = pendingSync, lastSyncMs = lastSyncMs,
                         onStartBilling = { tab = 1 },
-                        onOpenScanner = { tab = 1; scanTarget = vm::handleBarcodeScan; showScanner = true },
+                        onOpenScanner = { posScanMode = true; tab = 1 },
                         onOpenInventory = { tab = 2 },
                         onOpenCustomers = { tab = 3 },
                         onOpenSuppliers = { navigateMore(MoreRoute.SUPPLIERS) },
@@ -295,15 +297,23 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             heldBills = heldBills,
                             cart = cart,
                             isGridMode = gridMode,
+                            scanMode = posScanMode,
+                            lastScanFeedback = lastScanFeedback,
                             isCheckingOut = checkingOut,
                             canApplyDiscount = vm.canApplyDiscount,
+                            onSetScanMode = { posScanMode = it },
                             onSearchChange = vm::setPosSearch,
                             onCategoryChange = vm::setPosCategory,
                             onLoadMore = vm::loadMorePosProducts,
                             onFindByBarcode = vm::findProductByBarcodeAsync,
                             onToggleGrid = vm::togglePosGridMode,
-                            onOpenScanner = { scanTarget = vm::handleBarcodeScan; showScanner = true },
-                            onBarcodeEntered = vm::handleBarcodeScan,
+                            onBarcodeScannedLive = { code -> vm.handleBarcodeScan(code, showUnknownDialog = false) },
+                            onBarcodeEntered = { code -> vm.handleBarcodeScan(code, showUnknownDialog = true) },
+                            onAddUnknownBarcode = { code ->
+                                vm.clearLastScanFeedback()
+                                prefillBarcode = code
+                                tab = 2
+                            },
                             onAddProduct = { p, q -> vm.addProductToCart(p, q) },
                             onAddManualItem = vm::addManualItem,
                             onUpdateQty = vm::updateCartQty,
@@ -314,7 +324,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             onHoldBill = vm::holdCurrentBill,
                             onResumeBill = vm::resumeHeldBill,
                             onDeleteHeldBill = vm::deleteHeldBill,
-                            onClearCart = vm::clearCart,
+                            onClearCart = { vm.clearCart(); vm.clearLastScanFeedback() },
                             onCompleteSale = vm::completeSale,
                             onNotify = vm::notify
                         )

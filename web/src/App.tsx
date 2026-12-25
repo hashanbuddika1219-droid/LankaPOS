@@ -431,9 +431,9 @@ export function App() {
     bankPaidCents: number;
     billDiscountCents: number;
     shouldPrint: boolean;
-  }): Promise<boolean> => {
+  }): Promise<SaleDoc | null> => {
     const u = await ensureSignedIn();
-    if (!u) return false;
+    if (!u) return null;
     const map = new Map(products.map((p) => [p.id, p]));
     const sale = await recordSaleAtomic(
       u.uid,
@@ -452,7 +452,7 @@ export function App() {
     if (args.shouldPrint) {
       printReceiptAutoSize(shop, sale, args.cart, 'AUTO');
     }
-    return true;
+    return sale;
   };
 
   const shareReceiptWhatsApp = (sale: SaleDoc) => {
@@ -709,6 +709,8 @@ export function App() {
             strings={s}
             isSignedIn={Boolean(user)}
             onCheckout={handleCheckout}
+            onPrintReceipt={(sale, items) => printReceiptAutoSize(shop, sale, items, 'AUTO')}
+            onShareReceipt={shareReceiptWhatsApp}
             onNotify={notify}
           />
         )}

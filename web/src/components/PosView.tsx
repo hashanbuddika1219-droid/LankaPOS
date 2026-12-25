@@ -1,7 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
-  ShoppingCart,
   Trash2,
   Plus,
   Minus,
@@ -9,10 +8,21 @@ import {
   CheckCircle2,
   Scale,
   X,
+  ArrowLeft,
+  ArrowRight,
+  QrCode,
+  Banknote,
+  CreditCard,
+  Share2,
+  Package,
+  Delete,
+  LayoutGrid,
+  ScanBarcode,
 } from 'lucide-react';
 import type { CartItem, CustomerDoc, ProductDoc, SaleDoc, ShopDoc } from '../types';
 import type { Strings } from '../i18n';
 import {
+  formatDateTime,
   formatMoney,
   formatPlain,
   formatQty,
@@ -20,6 +30,7 @@ import {
   isFractionalUnit,
   toCents,
 } from '../utils';
+import { LiveScannerBox, type WebScanFeedback } from './LiveScannerBox';
 
 interface Props {
   shop: ShopDoc;
@@ -37,9 +48,13 @@ interface Props {
     bankPaidCents: number;
     billDiscountCents: number;
     shouldPrint: boolean;
-  }) => Promise<boolean>;
+  }) => Promise<SaleDoc | null>;
+  onPrintReceipt: (sale: SaleDoc, items: CartItem[]) => void;
+  onShareReceipt: (sale: SaleDoc) => void;
   onNotify: (msg: string) => void;
 }
+
+type PosStage = 'order' | 'payment' | 'receipt';
 
 export const PosView: React.FC<Props> = ({
   shop,
@@ -48,19 +63,30 @@ export const PosView: React.FC<Props> = ({
   categories,
   strings,
   onCheckout,
+  onPrintReceipt,
+  onShareReceipt,
   onNotify,
 }) => {
+  const [stage, setStage] = useState<PosStage>('order');
+  const [mobileMode, setMobileMode] = useState<'scan' | 'catalog'>('scan');
   const [search, setSearch] = useState('');
   const [cat, setCat] = useState('All');
   const [cart, setCart] = useState<CartItem[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
   const [billDiscountStr, setBillDiscountStr] = useState('');
+  const [showDiscInput, setShowDiscInput] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<SaleDoc['paymentMethod']>('CASH');
   const [tenderedStr, setTenderedStr] = useState('');
   const [unitModalProd, setUnitModalProd] = useState<ProductDoc | null>(null);
   const [customWeightQty, setCustomWeightQty] = useState('');
   const [byAmountStr, setByAmountStr] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const [lastScan, setLastScan] = useState<WebScanFeedback | null>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const [completedSale, setCompletedSale] = useState<{ sale: SaleDoc; items: CartItem[] } | null>(null);
+
+  const itemRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const cur = shop.currency || 'LKR';
 
@@ -80,15 +106,16 @@ export const PosView: React.FC<Props> = ({
       .sort((a, b) => (b.soldCount || 0) - (a.soldCount || 0) || a.name.localeCompare(b.name));
   }, [products, search, cat]);
 
-  const addToCart = (p: ProductDoc, qty = 1) => {
+  const addToCart = (p: ProductDoc, qty = 1, fromScan = false) => {
     const cleanQty = Math.round(qty * 1000) / 1000;
     if (cleanQty <= 0) return;
+
+    let nextQtyForFeedback = cleanQty;
     setCart((prev) => {
       const idx = prev.findIndex((l) => l.productId === p.id);
       if (idx >= 0) {
-        return prev.map((l, i) =>
-          i === idx ? { ...l, qty: Math.round((l.qty + cleanQty) * 1000) / 1000 } : l
-        );
+        nextQtyForFeedback = Math.round((prev[idx].qty + cleanQty) * 1000) / 1000;
+        return prev.map((l, i) => (i === idx ? { ...l, qty: nextQtyForFeedback } : l));
       }
       return [
         ...prev,
@@ -104,6 +131,48 @@ export const PosView: React.FC<Props> = ({
         },
       ];
     });
+
+    if (fromScan) {
+      setHighlightedId(p.id);
+      setLastScan({
+        barcode: p.barcode || p.sku,
+        title: p.name,
+        subtitle: `${formatMoney(p.sellingPriceCents, cur)} (×${formatQty(nextQtyForFeedback)})`,
+        found: true,
+        timestampMs: Date.now(),
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (!highlightedId) return;
+    const el = itemRefs.current[highlightedId];
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    const t = setTimeout(() => setHighlightedId(null), 2800);
+    return () => clearTimeout(t);
+  }, [highlightedId, lastScan?.timestampMs]);
+
+  const handleLiveBarcode = (rawCode: string) => {
+    const code = rawCode.trim().toLowerCase();
+    if (!code) return;
+    const exact = products.find(
+      (p) =>
+        !p.isDeleted &&
+        (p.barcode.trim().toLowerCase() === code || p.sku.trim().toLowerCase() === code)
+    );
+    if (exact) {
+      addToCart(exact, 1, true);
+    } else {
+      setLastScan({
+        barcode: rawCode.trim(),
+        title: `Not found: ${rawCode.trim()}`,
+        found: false,
+        timestampMs: Date.now(),
+      });
+      onNotify(`Barcode ${rawCode.trim()} not in inventory`);
+    }
   };
 
   const handleProductClick = (p: ProductDoc) => {
@@ -112,29 +181,31 @@ export const PosView: React.FC<Props> = ({
       setCustomWeightQty('');
       setByAmountStr('');
     } else {
-      addToCart(p, 1);
+      addToCart(p, 1, false);
     }
   };
 
   const handleBarcodeEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter') return;
-    const code = search.trim().toLowerCase();
+    const code = search.trim();
     if (!code) return;
     const exact = products.find(
       (p) =>
         !p.isDeleted &&
-        (p.barcode.toLowerCase() === code || p.sku.toLowerCase() === code)
+        (p.barcode.trim().toLowerCase() === code.toLowerCase() ||
+          p.sku.trim().toLowerCase() === code.toLowerCase())
     );
     if (exact) {
-      addToCart(exact, 1);
+      addToCart(exact, 1, true);
       setSearch('');
-      onNotify(`Added ${exact.name}`);
     }
   };
 
   const updateCartQty = (idx: number, nextQty: number) => {
     const r = Math.round(nextQty * 1000) / 1000;
-    setCart((prev) => (r <= 0 ? prev.filter((_, i) => i !== idx) : prev.map((l, i) => (i === idx ? { ...l, qty: r } : l))));
+    setCart((prev) =>
+      r <= 0 ? prev.filter((_, i) => i !== idx) : prev.map((l, i) => (i === idx ? { ...l, qty: r } : l))
+    );
   };
 
   const subtotalCents = cart.reduce((s, l) => s + Math.round(l.qty * l.unitPriceCents), 0);
@@ -142,6 +213,7 @@ export const PosView: React.FC<Props> = ({
   const taxable = Math.max(0, subtotalCents - billDiscountCents);
   const taxCents = shop.taxEnabled ? Math.round((taxable * (shop.taxRate || 0)) / 100) : 0;
   const grandTotalCents = Math.max(0, taxable + taxCents);
+  const totalQtyCount = cart.reduce((s, l) => s + l.qty, 0);
 
   const tenderedCents =
     paymentMethod === 'CREDIT'
@@ -155,7 +227,14 @@ export const PosView: React.FC<Props> = ({
 
   const selectedCustomer = customers.find((c) => c.id === selectedCustomerId) || null;
 
-  const submitSale = async (shouldPrint: boolean) => {
+  const openPaymentStage = () => {
+    if (cart.length === 0) return;
+    setPaymentMethod('CASH');
+    setTenderedStr(formatPlain(grandTotalCents));
+    setStage('payment');
+  };
+
+  const submitSale = async () => {
     if (cart.length === 0 || busy) return;
     if (creditDueCents > 0 && !selectedCustomer) {
       onNotify('Select a customer for Credit / Partial bill');
@@ -163,162 +242,324 @@ export const PosView: React.FC<Props> = ({
     }
     setBusy(true);
     try {
-      const ok = await onCheckout({
-        cart,
+      const itemsSnapshot = [...cart];
+      const savedSale = await onCheckout({
+        cart: itemsSnapshot,
         customer: selectedCustomer,
         paymentMethod,
         cashPaidCents: paymentMethod === 'CASH' ? tenderedCents : 0,
         cardPaidCents: paymentMethod === 'CARD' ? tenderedCents : 0,
         bankPaidCents: paymentMethod === 'BANK' ? tenderedCents : 0,
         billDiscountCents,
-        shouldPrint,
+        shouldPrint: false,
       });
-      if (ok) {
+      if (savedSale) {
+        setCompletedSale({ sale: savedSale, items: itemsSnapshot });
         setCart([]);
         setBillDiscountStr('');
+        setShowDiscInput(false);
         setTenderedStr('');
         setSelectedCustomerId('');
+        setStage('receipt');
       }
     } finally {
       setBusy(false);
     }
   };
 
-  return (
-    <div className="pos-layout">
-      {/* Left: Catalog */}
-      <div className="col" style={{ gap: 10 }}>
-        <div className="card col" style={{ gap: 8, padding: 12 }}>
-          <div style={{ position: 'relative' }}>
-            <Search size={16} style={{ position: 'absolute', left: 12, top: 13, color: 'var(--blue)' }} />
-            <input
-              className="input"
-              style={{ paddingLeft: 36 }}
-              placeholder="Scan barcode or search item name..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={handleBarcodeEnter}
-            />
-          </div>
-          <div className="chip-bar">
-            {categories.map((c) => (
-              <button key={c} className={`chip ${cat === c ? 'active' : ''}`} onClick={() => setCat(c)}>
-                {c}
-              </button>
-            ))}
-          </div>
+  // =========================================================================
+  // STAGE 3: INSTANT RECEIPT PREVIEW SCREEN (Photo 3)
+  // =========================================================================
+  if (stage === 'receipt' && completedSale) {
+    const { sale, items } = completedSale;
+    const payLabel =
+      sale.paymentMethod === 'BANK'
+        ? 'LankaQR'
+        : sale.paymentMethod === 'CASH'
+          ? 'Cash'
+          : sale.paymentMethod === 'CARD'
+            ? 'Card'
+            : sale.paymentMethod === 'CREDIT'
+              ? 'Credit'
+              : sale.paymentMethod;
+    const receiptTotalQty = items.reduce((sum, i) => sum + i.qty, 0);
+
+    return (
+      <div className="receipt-screen col">
+        <div className="row-between" style={{ padding: '4px 0' }}>
+          <span style={{ width: 32 }} />
+          <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>Receipt</h2>
+          <button
+            className="btn btn-outline btn-sm"
+            style={{ padding: 6 }}
+            onClick={() => {
+              setCompletedSale(null);
+              setStage('order');
+            }}
+          >
+            <X size={16} />
+          </button>
         </div>
 
-        {visibleProducts.length === 0 ? (
-          <div className="card" style={{ textAlign: 'center', padding: 30, color: 'var(--text-subtle)' }}>
-            No matching items. Add items in the <strong>Items</strong> tab to start billing!
+        {/* Crisp Paper Receipt Card */}
+        <div className="receipt-paper">
+          <div style={{ textAlign: 'center', marginBottom: 10 }}>
+            <div style={{ fontWeight: 900, fontSize: 18, color: '#0f172a' }}>{shop.name}</div>
+            {shop.address && <div style={{ fontSize: 12, color: '#475569' }}>{shop.address}</div>}
+            {shop.phone && <div style={{ fontSize: 12, color: '#475569' }}>Tel: {shop.phone}</div>}
           </div>
-        ) : (
-          <div className="grid-pos">
-            {visibleProducts.slice(0, 120).map((p) => {
-              const frac = isFractionalUnit(p.unit);
-              return (
-                <button key={p.id} className="pos-tile" onClick={() => handleProductClick(p)}>
-                  <div className="row-between" style={{ width: '100%' }}>
-                    <span className="badge badge-blue" style={{ fontSize: 10.5 }}>
-                      {p.unit || 'pcs'}
-                    </span>
-                    <span style={{ fontSize: 11, color: p.stockQty <= p.minStock ? 'var(--rose)' : 'var(--text-subtle)', fontWeight: 700 }}>
-                      {formatQty(p.stockQty)}
-                    </span>
-                  </div>
-                  <div className="pos-tile-name">{p.name}</div>
-                  <div className="row-between" style={{ width: '100%' }}>
-                    <span className="pos-tile-price">{formatMoney(p.sellingPriceCents, cur)}</span>
-                    {frac && <Scale size={14} color="var(--blue)" />}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
 
-      {/* Right: Cart & Checkout */}
-      <div className="card col" style={{ gap: 10, marginTop: 10 }}>
-        <div className="row-between">
-          <div className="row" style={{ gap: 7 }}>
-            <ShoppingCart size={18} color="var(--blue)" />
-            <span style={{ fontWeight: 800, fontSize: 16 }}>Bill Cart ({cart.length})</span>
-          </div>
-          {cart.length > 0 && (
-            <button className="btn btn-outline btn-sm" onClick={() => setCart([])}>
-              <Trash2 size={13} /> Clear
-            </button>
-          )}
-        </div>
+          <div className="receipt-hr" />
 
-        {cart.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '20px 8px', color: 'var(--text-subtle)', fontSize: 13 }}>
-            Tap items or scan a barcode to add to bill
+          <div className="row-between" style={{ fontSize: 12, marginBottom: 6 }}>
+            <div>
+              <div className="receipt-meta-label">BILL</div>
+              <div className="receipt-mono" style={{ fontWeight: 700 }}>#{sale.invoiceNumber}</div>
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <div className="receipt-meta-label">DATE &amp; TIME</div>
+              <div className="receipt-mono">{formatDateTime(sale.createdAt)}</div>
+            </div>
           </div>
-        ) : (
-          <div className="col" style={{ gap: 7, maxHeight: 280, overflowY: 'auto' }}>
-            {cart.map((line, i) => (
-              <div
-                key={`${line.productId}_${i}`}
-                style={{
-                  background: 'var(--surface-alt)',
-                  borderRadius: 11,
-                  padding: '8px 10px',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: 8,
-                }}
-              >
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ fontWeight: 700, fontSize: 13.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {line.name}
-                  </div>
-                  <div style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>
-                    {formatQty(line.qty)} {line.unit} × {formatPlain(line.unitPriceCents)}
-                  </div>
-                </div>
-                <div className="row" style={{ gap: 5 }}>
-                  <button className="btn btn-outline btn-sm" style={{ padding: '4px 7px' }} onClick={() => updateCartQty(i, line.qty - 1)}>
-                    <Minus size={12} />
-                  </button>
-                  <span className="tnum" style={{ fontWeight: 800, fontSize: 13, minWidth: 56, textAlign: 'right' }}>
-                    {formatPlain(Math.round(line.qty * line.unitPriceCents))}
+
+          <div className="row-between" style={{ fontSize: 12 }}>
+            <div>
+              <div className="receipt-meta-label">CASHIER</div>
+              <div style={{ fontWeight: 600 }}>{sale.cashierName || 'Owner'}</div>
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <div className="receipt-meta-label">PAYMENT METHOD</div>
+              <div style={{ fontWeight: 700 }}>{payLabel}</div>
+            </div>
+          </div>
+
+          <div className="receipt-hr" />
+
+          <div className="row-between" style={{ fontSize: 11, fontWeight: 800, color: '#475569', marginBottom: 6 }}>
+            <span>ITEM</span>
+            <span>AMOUNT ({cur})</span>
+          </div>
+
+          <div className="col" style={{ gap: 7 }}>
+            {items.map((it, i) => (
+              <div key={`${it.productId}_${i}`}>
+                <div style={{ fontWeight: 700, fontSize: 13.5, color: '#0f172a' }}>{it.name}</div>
+                <div className="row-between receipt-mono" style={{ fontSize: 12, color: '#475569' }}>
+                  <span>
+                    {formatQty(it.qty)} {it.unit !== 'pcs' ? `${it.unit} ` : ''}× {formatPlain(it.unitPriceCents)}
                   </span>
-                  <button className="btn btn-outline btn-sm" style={{ padding: '4px 7px' }} onClick={() => updateCartQty(i, line.qty + 1)}>
-                    <Plus size={12} />
-                  </button>
+                  <span style={{ fontWeight: 800, color: '#0f172a' }}>
+                    {formatPlain(Math.round(it.qty * it.unitPriceCents))}
+                  </span>
                 </div>
               </div>
             ))}
           </div>
-        )}
 
-        <div className="divider" />
+          <div className="receipt-hr-bold" />
 
-        {/* Customer & Discount */}
-        <div className="grid-2">
-          <div>
-            <label className="label">Customer</label>
-            <select
-              className="select"
-              value={selectedCustomerId}
-              onChange={(e) => setSelectedCustomerId(e.target.value)}
-            >
-              <option value="">{strings.walkIn}</option>
-              {customers
-                .filter((c) => !c.isDeleted)
-                .map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-            </select>
+          {sale.billDiscountCents > 0 && (
+            <div className="row-between receipt-mono" style={{ fontSize: 12.5, marginBottom: 4 }}>
+              <span>Discount</span>
+              <span>-{formatPlain(sale.billDiscountCents)}</span>
+            </div>
+          )}
+          <div className="row-between" style={{ fontSize: 19, fontWeight: 900, color: '#0f172a', marginBottom: 6 }}>
+            <span>TOTAL</span>
+            <span className="tnum">{formatMoney(sale.grandTotalCents, cur)}</span>
           </div>
+
+          {sale.cashPaidCents > 0 && (
+            <div className="row-between receipt-mono" style={{ fontSize: 13, color: '#334155', marginBottom: 3 }}>
+              <span>Cash tendered</span>
+              <span>{formatPlain(sale.cashPaidCents)}</span>
+            </div>
+          )}
+          {sale.bankPaidCents > 0 && (
+            <div className="row-between receipt-mono" style={{ fontSize: 13, color: '#334155', marginBottom: 3 }}>
+              <span>LankaQR / Bank</span>
+              <span>{formatPlain(sale.bankPaidCents)}</span>
+            </div>
+          )}
+          {sale.changeAmountCents > 0 && (
+            <div className="row-between receipt-mono" style={{ fontSize: 15, fontWeight: 900, color: '#0f172a' }}>
+              <span>Change</span>
+              <span>{formatPlain(sale.changeAmountCents)}</span>
+            </div>
+          )}
+          {sale.creditAmountCents > 0 && (
+            <div className="row-between receipt-mono" style={{ fontSize: 15, fontWeight: 900, color: 'var(--rose)' }}>
+              <span>Balance Due</span>
+              <span>{formatPlain(sale.creditAmountCents)}</span>
+            </div>
+          )}
+
+          <div style={{ textAlign: 'center', fontSize: 12, color: '#475569', marginTop: 12 }}>
+            Items: {items.length} &nbsp;•&nbsp; Qty: {formatQty(receiptTotalQty)}
+          </div>
+          <div style={{ textAlign: 'center', fontSize: 12, color: '#334155', marginTop: 6, whiteSpace: 'pre-line' }}>
+            {shop.receiptFooter || 'ස්තූතියි, නැවත එන්න!\nThank you, come again!'}
+          </div>
+        </div>
+
+        {/* Order Saved Confirmation Pill */}
+        <div style={{ display: 'flex', justifyContent: 'center' }}>
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              background: '#1e293b',
+              color: '#fff',
+              padding: '7px 16px',
+              borderRadius: 999,
+              fontSize: 13,
+              fontWeight: 700,
+            }}
+          >
+            <CheckCircle2 size={15} color="#4ade80" /> Order saved
+          </span>
+        </div>
+
+        {/* Bottom Actions matching Photo 3 */}
+        <div className="col" style={{ gap: 10 }}>
+          <button
+            className="btn btn-primary"
+            style={{ width: '100%', height: 50, borderRadius: 999, fontSize: 15.5 }}
+            onClick={() => onPrintReceipt(sale, items)}
+          >
+            <Printer size={18} /> Print Receipt
+          </button>
+          <div className="grid-2">
+            <button
+              className="btn btn-outline"
+              style={{ height: 48, borderRadius: 999 }}
+              onClick={() => onShareReceipt(sale)}
+            >
+              <Share2 size={16} /> Share Receipt
+            </button>
+            <button
+              className="btn btn-primary"
+              style={{ height: 48, borderRadius: 999, background: '#1e40af' }}
+              onClick={() => {
+                setCompletedSale(null);
+                setStage('order');
+              }}
+            >
+              New Sale
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // STAGE 2: PAYMENT SETTLEMENT SCREEN (Photo 2)
+  // =========================================================================
+  if (stage === 'payment') {
+    return (
+      <div className="payment-screen col" style={{ gap: 13 }}>
+        <div className="row-between">
+          <div className="row" style={{ gap: 10 }}>
+            <button
+              className="btn btn-outline btn-sm"
+              style={{ borderRadius: 999, padding: 8 }}
+              onClick={() => setStage('order')}
+            >
+              <ArrowLeft size={17} />
+            </button>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>Payment Settlement</h2>
+              <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>
+                {shop.name} • Current order ({cart.length} {cart.length === 1 ? 'item' : 'items'})
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Big Primary Payment Cards: Cash & LankaQR */}
+        <div className="grid-2">
+          <button
+            className={`pay-big-card ${paymentMethod === 'CASH' ? 'active' : ''}`}
+            onClick={() => {
+              setPaymentMethod('CASH');
+              setTenderedStr(formatPlain(grandTotalCents));
+            }}
+          >
+            <Banknote size={24} />
+            <span>Cash</span>
+          </button>
+          <button
+            className={`pay-big-card ${paymentMethod === 'BANK' ? 'active' : ''}`}
+            onClick={() => {
+              setPaymentMethod('BANK');
+              setTenderedStr(formatPlain(grandTotalCents));
+            }}
+          >
+            <QrCode size={24} />
+            <span>LankaQR</span>
+          </button>
+        </div>
+
+        <div className="row" style={{ gap: 8 }}>
+          <button
+            className={`chip ${paymentMethod === 'CARD' ? 'active' : ''}`}
+            onClick={() => {
+              setPaymentMethod('CARD');
+              setTenderedStr(formatPlain(grandTotalCents));
+            }}
+          >
+            <CreditCard size={13} style={{ verticalAlign: -2, marginRight: 4 }} />
+            {strings.card}
+          </button>
+          <button
+            className={`chip ${paymentMethod === 'CREDIT' ? 'active' : ''}`}
+            onClick={() => {
+              setPaymentMethod('CREDIT');
+              setTenderedStr('');
+            }}
+          >
+            {strings.credit}
+          </button>
+        </div>
+
+        {/* Summary Card: Subtotal / Discount / Total */}
+        <div className="payment-summary-box">
+          <div className="row-between" style={{ fontSize: 14, color: 'var(--text-muted)' }}>
+            <span>{strings.subtotal}</span>
+            <span className="tnum" style={{ fontWeight: 700, color: 'var(--text)' }}>
+              {formatMoney(subtotalCents, cur)}
+            </span>
+          </div>
+          <div
+            className="row-between"
+            style={{ fontSize: 14, color: 'var(--blue)', cursor: 'pointer', marginTop: 6 }}
+            onClick={() => setShowDiscInput((v) => !v)}
+          >
+            <span>{strings.discount} (tap to edit)</span>
+            <span className="tnum" style={{ fontWeight: 700 }}>
+              {billDiscountCents > 0 ? `-${formatMoney(billDiscountCents, cur)}` : formatMoney(0, cur)}
+            </span>
+          </div>
+          {taxCents > 0 && (
+            <div className="row-between" style={{ fontSize: 14, color: 'var(--text-muted)', marginTop: 6 }}>
+              <span>Tax ({shop.taxRate}%)</span>
+              <span className="tnum">{formatMoney(taxCents, cur)}</span>
+            </div>
+          )}
+          <div className="divider" style={{ margin: '10px 0' }} />
+          <div className="row-between" style={{ alignItems: 'center' }}>
+            <span style={{ fontSize: 16, fontWeight: 800 }}>{strings.total}</span>
+            <span className="tnum" style={{ fontSize: 24, fontWeight: 900, color: '#1e3a8a' }}>
+              {formatMoney(grandTotalCents, cur)}
+            </span>
+          </div>
+        </div>
+
+        {showDiscInput && (
           <div>
-            <label className="label">{strings.discount} ({cur})</label>
+            <label className="label">Bill Discount ({cur})</label>
             <input
               className="input tnum"
               type="number"
@@ -328,79 +569,351 @@ export const PosView: React.FC<Props> = ({
               onChange={(e) => setBillDiscountStr(e.target.value)}
             />
           </div>
-        </div>
+        )}
 
-        {/* Payment Method */}
-        <div className="chip-bar">
-          {(['CASH', 'CARD', 'BANK', 'CREDIT'] as const).map((m) => (
-            <button key={m} className={`chip ${paymentMethod === m ? 'active' : ''}`} onClick={() => setPaymentMethod(m)}>
-              {m === 'CASH' ? strings.cash : m === 'CARD' ? strings.card : m === 'BANK' ? strings.bank : strings.credit}
-            </button>
-          ))}
-        </div>
-
+        {/* Cash Tendered + Clear + Quick Presets */}
         {paymentMethod !== 'CREDIT' && (
-          <div>
-            <label className="label">Received ({cur}) — leave blank for exact</label>
-            <input
-              className="input tnum"
-              type="number"
-              min={0}
-              placeholder={formatPlain(grandTotalCents)}
-              value={tenderedStr}
-              onChange={(e) => setTenderedStr(e.target.value)}
-            />
+          <div className="col" style={{ gap: 8 }}>
+            <div className="row-between">
+              <label className="label" style={{ margin: 0, fontSize: 14, color: 'var(--text)' }}>
+                {paymentMethod === 'CASH' ? 'Cash tendered' : 'Amount received'}
+              </label>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                style={{ border: 'none', color: 'var(--blue)', background: 'transparent' }}
+                onClick={() => setTenderedStr('')}
+              >
+                <Delete size={15} /> Clear
+              </button>
+            </div>
+            <div style={{ position: 'relative' }}>
+              <span
+                style={{
+                  position: 'absolute',
+                  left: 14,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  fontWeight: 800,
+                  fontSize: 17,
+                  color: 'var(--text-muted)',
+                }}
+              >
+                {cur}
+              </span>
+              <input
+                className="input tnum"
+                type="number"
+                min={0}
+                inputMode="decimal"
+                placeholder={formatPlain(grandTotalCents)}
+                value={tenderedStr}
+                onChange={(e) => setTenderedStr(e.target.value)}
+                style={{ paddingLeft: 56, fontSize: 20, fontWeight: 800, height: 54 }}
+              />
+            </div>
+
+            {paymentMethod === 'CASH' && (
+              <>
+                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-subtle)' }}>Quick presets</div>
+                <div className="chip-bar">
+                  <button className="chip" onClick={() => setTenderedStr(formatPlain(grandTotalCents))}>
+                    Exact
+                  </button>
+                  {[500, 1000, 2000, 5000, 10000].map((note) => (
+                    <button key={note} className="chip" onClick={() => setTenderedStr(String(note))}>
+                      {cur} {note}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         )}
 
-        {/* Totals */}
-        <div style={{ background: 'var(--blue-soft)', borderRadius: 12, padding: 12 }}>
-          <div className="row-between" style={{ fontSize: 13 }}>
-            <span>{strings.subtotal}</span>
-            <span className="tnum">{formatMoney(subtotalCents, cur)}</span>
+        {/* Live Change or Balance Due */}
+        {changeCents > 0 && (
+          <div
+            className="row-between"
+            style={{ background: 'var(--emerald-bg)', color: 'var(--emerald)', padding: '13px 16px', borderRadius: 14 }}
+          >
+            <span style={{ fontWeight: 800, fontSize: 15 }}>Change (ඉතිරි මුදල)</span>
+            <span className="tnum" style={{ fontWeight: 900, fontSize: 22 }}>
+              {formatMoney(changeCents, cur)}
+            </span>
           </div>
-          {taxCents > 0 && (
-            <div className="row-between" style={{ fontSize: 13 }}>
-              <span>Tax ({shop.taxRate}%)</span>
-              <span className="tnum">{formatMoney(taxCents, cur)}</span>
-            </div>
-          )}
-          <div className="row-between" style={{ fontSize: 19, fontWeight: 800, color: 'var(--blue)', marginTop: 4 }}>
-            <span>{strings.total}</span>
-            <span className="tnum">{formatMoney(grandTotalCents, cur)}</span>
+        )}
+        {creditDueCents > 0 && (
+          <div
+            className="row-between"
+            style={{ background: 'var(--rose-bg)', color: 'var(--rose)', padding: '13px 16px', borderRadius: 14 }}
+          >
+            <span style={{ fontWeight: 800, fontSize: 15 }}>{strings.balanceDue}</span>
+            <span className="tnum" style={{ fontWeight: 900, fontSize: 20 }}>
+              {formatMoney(creditDueCents, cur)}
+            </span>
           </div>
-          {changeCents > 0 && (
-            <div className="row-between" style={{ fontSize: 13, fontWeight: 700, color: 'var(--emerald)', marginTop: 3 }}>
-              <span>{strings.change}</span>
-              <span className="tnum">{formatMoney(changeCents, cur)}</span>
-            </div>
-          )}
-          {creditDueCents > 0 && (
-            <div className="row-between" style={{ fontSize: 13, fontWeight: 700, color: 'var(--rose)', marginTop: 3 }}>
-              <span>{strings.balanceDue}</span>
-              <span className="tnum">{formatMoney(creditDueCents, cur)}</span>
-            </div>
-          )}
+        )}
+
+        <div>
+          <label className="label">
+            {creditDueCents > 0 && !selectedCustomer ? 'Customer (Required for Credit)*' : 'Customer (Optional)'}
+          </label>
+          <select
+            className="select"
+            value={selectedCustomerId}
+            onChange={(e) => setSelectedCustomerId(e.target.value)}
+            style={creditDueCents > 0 && !selectedCustomer ? { borderColor: 'var(--rose)' } : undefined}
+          >
+            <option value="">{strings.walkIn}</option>
+            {customers
+              .filter((c) => !c.isDeleted)
+              .map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+          </select>
         </div>
 
-        <div className="row">
+        <button
+          className="btn btn-primary"
+          style={{ width: '100%', height: 54, borderRadius: 999, fontSize: 16, marginTop: 4 }}
+          disabled={cart.length === 0 || busy || (creditDueCents > 0 && !selectedCustomer)}
+          onClick={submitSale}
+        >
+          {busy ? 'Saving...' : `Complete Sale • ${formatMoney(grandTotalCents, cur)}`}
+        </button>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // STAGE 1: SPLIT-SCREEN LIVE SCANNER + CURRENT ACTIVE ORDER (Photo 1)
+  // =========================================================================
+  const ActiveOrderCard = (
+    <div className="active-order-sheet col">
+      <div className="sheet-handle" />
+      <div className="row-between">
+        <div>
+          <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>Current Active Order</h2>
+          <div style={{ fontSize: 12.5, color: 'var(--text-subtle)', fontWeight: 600 }}>
+            {cart.length === 0
+              ? 'Ready to scan items'
+              : `${cart.length} ${cart.length === 1 ? 'item' : 'items'} • Qty ${formatQty(totalQtyCount)}`}
+          </div>
+        </div>
+        <div className="row" style={{ gap: 6 }}>
           <button
-            className="btn btn-outline"
-            style={{ flex: 1 }}
-            disabled={cart.length === 0 || busy}
-            onClick={() => submitSale(false)}
+            className="btn btn-outline btn-sm mobile-only-btn"
+            style={{ borderRadius: 999 }}
+            onClick={() => setMobileMode(mobileMode === 'scan' ? 'catalog' : 'scan')}
           >
-            <CheckCircle2 size={16} /> Save Bill
+            {mobileMode === 'scan' ? <LayoutGrid size={14} /> : <ScanBarcode size={14} />}
+            {mobileMode === 'scan' ? 'Catalog' : 'Scan'}
           </button>
+          {cart.length > 0 && (
+            <button
+              className="btn btn-outline btn-sm"
+              style={{ padding: '7px 9px', borderRadius: 10 }}
+              title="Clear Order"
+              onClick={() => {
+                setCart([]);
+                setLastScan(null);
+              }}
+            >
+              <Trash2 size={16} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {cart.length === 0 ? (
+        <div style={{ textAlign: 'center', padding: '28px 12px', color: 'var(--text-subtle)' }}>
+          <div style={{ fontWeight: 700, color: 'var(--text)', fontSize: 14.5, marginBottom: 4 }}>
+            Scan barcode above or tap items from Catalog
+          </div>
+          <div style={{ fontSize: 12.5, marginBottom: 12 }}>
+            Every scanned product appears clearly right here with price &amp; quantity controls.
+          </div>
           <button
-            className="btn btn-emerald"
-            style={{ flex: 1.3 }}
-            disabled={cart.length === 0 || busy}
-            onClick={() => submitSale(true)}
+            className="btn btn-outline btn-sm mobile-only-btn"
+            style={{ borderRadius: 999 }}
+            onClick={() => setMobileMode('catalog')}
           >
-            <Printer size={16} /> {strings.pay}
+            <LayoutGrid size={14} /> Browse Catalog
           </button>
         </div>
+      ) : (
+        <div className="col active-order-list">
+          {cart.map((line, i) => {
+            const isHighlighted = highlightedId === line.productId;
+            return (
+              <div
+                key={`${line.productId}_${i}`}
+                ref={(el) => {
+                  itemRefs.current[line.productId] = el;
+                }}
+                className={`active-order-item ${isHighlighted ? 'highlighted' : ''}`}
+              >
+                <div className="active-order-icon">
+                  <Package size={19} />
+                </div>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div className="active-order-name">{line.name}</div>
+                  <div className="active-order-price tnum">
+                    {line.qty === 1 && line.unit === 'pcs'
+                      ? formatMoney(line.unitPriceCents, cur)
+                      : `${formatMoney(line.unitPriceCents, cur)} • ${formatMoney(Math.round(line.qty * line.unitPriceCents), cur)}`}
+                  </div>
+                </div>
+                <div className="row" style={{ gap: 8 }}>
+                  <button
+                    className="qty-minus-btn"
+                    onClick={() => updateCartQty(i, line.qty - 1)}
+                    aria-label="Decrease quantity"
+                  >
+                    <Minus size={17} />
+                  </button>
+                  <span className="tnum" style={{ fontWeight: 800, fontSize: 15.5, minWidth: 22, textAlign: 'center' }}>
+                    {line.unit === 'pcs' ? formatQty(line.qty) : `${formatQty(line.qty)}${line.unit}`}
+                  </span>
+                  <button
+                    className="qty-plus-circle"
+                    onClick={() => updateCartQty(i, line.qty + 1)}
+                    aria-label="Increase quantity"
+                  >
+                    <Plus size={18} />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="divider" style={{ margin: '6px 0' }} />
+
+      <div className="row-between" style={{ padding: '2px 2px 4px' }}>
+        <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-subtle)' }}>
+          {cart.length} {cart.length === 1 ? 'item' : 'items'}
+        </span>
+        <span className="tnum" style={{ fontSize: 25, fontWeight: 900, color: 'var(--text)' }}>
+          {formatMoney(grandTotalCents, cur)}
+        </span>
+      </div>
+
+      <button
+        className="btn btn-primary"
+        style={{ width: '100%', height: 52, borderRadius: 999, fontSize: 16 }}
+        disabled={cart.length === 0}
+        onClick={openPaymentStage}
+      >
+        {cart.length === 0 ? 'Scan items to start billing' : `Checkout • ${formatMoney(grandTotalCents, cur)}`}
+        {cart.length > 0 && <ArrowRight size={18} />}
+      </button>
+    </div>
+  );
+
+  return (
+    <>
+      <div className={`pos-split-layout ${mobileMode === 'scan' ? 'mode-scan' : 'mode-catalog'}`}>
+        {/* Left / Top Zone: Live Camera Scanner + Catalog */}
+        <div className="col pos-left-zone" style={{ gap: 10 }}>
+          {/* Embedded Live Camera Scanner (shown on top in Scan mode on mobile & always available on desktop) */}
+          <div className={mobileMode === 'catalog' ? 'desktop-only-block' : ''}>
+            <LiveScannerBox
+              isPaused={stage !== 'order' || Boolean(unitModalProd)}
+              feedback={lastScan}
+              onDetected={handleLiveBarcode}
+              onOpenCatalog={() => setMobileMode('catalog')}
+              showCatalogToggle={true}
+            />
+          </div>
+
+          {/* Search & Catalog (shown in Catalog mode on mobile, and directly below scanner on desktop!) */}
+          <div className={mobileMode === 'scan' ? 'desktop-only-block' : ''}>
+            <div className="card col" style={{ gap: 8, padding: 12 }}>
+              <div className="row" style={{ gap: 8 }}>
+                <div style={{ position: 'relative', flex: 1 }}>
+                  <Search size={16} style={{ position: 'absolute', left: 12, top: 13, color: 'var(--blue)' }} />
+                  <input
+                    className="input"
+                    style={{ paddingLeft: 36 }}
+                    placeholder="Scan barcode or search item name..."
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    onKeyDown={handleBarcodeEnter}
+                  />
+                </div>
+                <button
+                  className="btn btn-primary mobile-only-btn"
+                  onClick={() => setMobileMode('scan')}
+                  style={{ height: 42 }}
+                >
+                  <ScanBarcode size={17} /> Scan
+                </button>
+              </div>
+              <div className="chip-bar">
+                {categories.map((c) => (
+                  <button key={c} className={`chip ${cat === c ? 'active' : ''}`} onClick={() => setCat(c)}>
+                    {c}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {visibleProducts.length === 0 ? (
+              <div className="card" style={{ textAlign: 'center', padding: 26, color: 'var(--text-subtle)', marginTop: 10 }}>
+                No matching items. Add items in the <strong>Items</strong> tab to start billing!
+              </div>
+            ) : (
+              <div className="grid-pos" style={{ marginTop: 10 }}>
+                {visibleProducts.slice(0, 120).map((p) => {
+                  const frac = isFractionalUnit(p.unit);
+                  const inCart = cart.find((l) => l.productId === p.id)?.qty || 0;
+                  return (
+                    <button
+                      key={p.id}
+                      className="pos-tile"
+                      style={inCart > 0 ? { borderColor: 'var(--blue)', borderWidth: 2 } : undefined}
+                      onClick={() => handleProductClick(p)}
+                    >
+                      <div className="row-between" style={{ width: '100%' }}>
+                        <span className="badge badge-blue" style={{ fontSize: 10.5 }}>
+                          {p.unit || 'pcs'}
+                        </span>
+                        {inCart > 0 ? (
+                          <span className="badge" style={{ background: 'var(--blue)', color: '#fff' }}>
+                            ×{formatQty(inCart)}
+                          </span>
+                        ) : (
+                          <span
+                            style={{
+                              fontSize: 11,
+                              color: p.stockQty <= p.minStock ? 'var(--rose)' : 'var(--text-subtle)',
+                              fontWeight: 700,
+                            }}
+                          >
+                            {formatQty(p.stockQty)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="pos-tile-name">{p.name}</div>
+                      <div className="row-between" style={{ width: '100%' }}>
+                        <span className="pos-tile-price">{formatMoney(p.sellingPriceCents, cur)}</span>
+                        {frac && <Scale size={14} color="var(--blue)" />}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right / Bottom Zone: Current Active Order (Photo 1!) */}
+        <div className="pos-right-zone">{ActiveOrderCard}</div>
       </div>
 
       {/* Auto Unit & Weight Calculator Modal (kg/g, L/ml, m/cm/ft, doz/pcs + By Amount Rs.) */}
@@ -496,6 +1009,6 @@ export const PosView: React.FC<Props> = ({
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 };
