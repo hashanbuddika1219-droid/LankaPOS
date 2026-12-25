@@ -1,0 +1,458 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  setDoc,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
+import type { User } from 'firebase/auth';
+import {
+  APP_VERSION,
+  db,
+  handleFirestoreError,
+  isSuperAdminEmail,
+  OperationType,
+} from './firebase';
+import type {
+  CartItem,
+  CustomerDoc,
+  ExpenseDoc,
+  GlobalAppConfigDoc,
+  ProductDoc,
+  RegisteredShopDoc,
+  SaleDoc,
+  ShopDoc,
+} from './types';
+import { detectDeviceLabel, generateEan13, makeId } from './utils';
+
+export function buildDefaultShop(uid: string, label?: string | null): ShopDoc {
+  const now = Date.now();
+  return {
+    id: 'default_shop',
+    name: label ? `${label}'s Shop` : 'My ZELVO Shop',
+    businessType: 'Grocery / Retail',
+    address: '',
+    phone: '',
+    brn: '',
+    tin: '',
+    currency: 'LKR',
+    timeZone: 'Asia/Colombo',
+    invoicePrefix: 'INV',
+    lastBillNumber: 0,
+    taxEnabled: false,
+    taxRate: 0,
+    ownerUid: uid,
+    updatedAt: now,
+    headerNote: '',
+    headerAlign: 'CENTER',
+    logoSize: 'MEDIUM',
+    receiptFontSize: 'NORMAL',
+    receiptFooter: 'Thank you! Come again.',
+    paperWidthMm: 58,
+    showLogo: true,
+    showAddress: true,
+    showPhone: true,
+    showBrn: true,
+    showTin: true,
+    showDateTime: true,
+    showCashier: true,
+    showCustomer: true,
+    showDiscounts: true,
+    showPaymentBreakdown: true,
+    showBarcode: true,
+    showAppBranding: true,
+  };
+}
+
+export async function saveShopDoc(uid: string, shop: ShopDoc): Promise<void> {
+  const path = `users/${uid}/shops/${shop.id}`;
+  const safePaper: 58 | 80 = shop.paperWidthMm === 80 ? 80 : 58;
+  const payload: ShopDoc = {
+    id: shop.id,
+    name: (shop.name || 'My ZELVO Shop').trim().slice(0, 160),
+    businessType: (shop.businessType || 'Grocery / Retail').slice(0, 100),
+    address: (shop.address || '').slice(0, 400),
+    phone: (shop.phone || '').slice(0, 40),
+    brn: (shop.brn || '').slice(0, 80),
+    tin: (shop.tin || '').slice(0, 80),
+    currency: (shop.currency || 'LKR').slice(0, 10),
+    timeZone: (shop.timeZone || 'Asia/Colombo').slice(0, 64),
+    invoicePrefix: (shop.invoicePrefix || 'INV').trim().slice(0, 20) || 'INV',
+    lastBillNumber: Math.max(0, Math.round(shop.lastBillNumber || 0)),
+    taxEnabled: Boolean(shop.taxEnabled),
+    taxRate: Math.min(100, Math.max(0, Number(shop.taxRate) || 0)),
+    ownerUid: uid,
+    updatedAt: Date.now(),
+    headerNote: (shop.headerNote || '').slice(0, 200),
+    headerAlign: shop.headerAlign === 'LEFT' ? 'LEFT' : 'CENTER',
+    logoSize: ['SMALL', 'MEDIUM', 'LARGE'].includes(shop.logoSize) ? shop.logoSize : 'MEDIUM',
+    receiptFontSize: ['COMPACT', 'NORMAL', 'LARGE'].includes(shop.receiptFontSize)
+      ? shop.receiptFontSize
+      : 'NORMAL',
+    receiptFooter: (shop.receiptFooter || '').slice(0, 500),
+    paperWidthMm: safePaper,
+    showLogo: Boolean(shop.showLogo),
+    showAddress: Boolean(shop.showAddress),
+    showPhone: Boolean(shop.showPhone),
+    showBrn: Boolean(shop.showBrn),
+    showTin: Boolean(shop.showTin),
+    showDateTime: Boolean(shop.showDateTime),
+    showCashier: Boolean(shop.showCashier),
+    showCustomer: Boolean(shop.showCustomer),
+    showDiscounts: Boolean(shop.showDiscounts),
+    showPaymentBreakdown: Boolean(shop.showPaymentBreakdown),
+    showBarcode: Boolean(shop.showBarcode),
+    showAppBranding: Boolean(shop.showAppBranding),
+  };
+  try {
+    await setDoc(doc(db, 'users', uid, 'shops', shop.id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function saveProductDoc(uid: string, shopId: string, product: ProductDoc): Promise<void> {
+  const id = product.id || makeId('prd');
+  const path = `users/${uid}/shops/${shopId}/products/${id}`;
+  const payload: ProductDoc = {
+    id,
+    shopId,
+    ownerUid: uid,
+    name: product.name.trim().slice(0, 200),
+    barcode: (product.barcode || '').trim().slice(0, 128),
+    extraBarcodes: (product.extraBarcodes || '').slice(0, 1000),
+    sku: (product.sku || '').trim().slice(0, 128),
+    category: (product.category || 'General').trim().slice(0, 100) || 'General',
+    brand: (product.brand || '').trim().slice(0, 100),
+    unit: (product.unit || 'pcs').trim().slice(0, 40) || 'pcs',
+    purchasePriceCents: Math.max(0, Math.round(product.purchasePriceCents || 0)),
+    sellingPriceCents: Math.max(0, Math.round(product.sellingPriceCents || 0)),
+    wholesalePriceCents: Math.max(0, Math.round(product.wholesalePriceCents || 0)),
+    wholesaleMinQty: Math.max(0, Number(product.wholesaleMinQty) || 0),
+    stockQty: Number.isFinite(product.stockQty) ? product.stockQty : 0,
+    minStock: Math.max(0, Number(product.minStock) || 0),
+    soldCount: Math.max(0, Number(product.soldCount) || 0),
+    batchNumber: (product.batchNumber || '').slice(0, 100),
+    expiryDateMillis: product.expiryDateMillis ?? null,
+    isDeleted: Boolean(product.isDeleted),
+    updatedAt: Date.now(),
+  };
+  try {
+    await setDoc(doc(db, 'users', uid, 'shops', shopId, 'products', id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function generateMissingBarcodesBatch(
+  uid: string,
+  shopId: string,
+  products: ProductDoc[]
+): Promise<number> {
+  const targets = products.filter((p) => !p.isDeleted && !p.barcode.trim());
+  if (targets.length === 0) return 0;
+  const now = Date.now();
+  const batch = writeBatch(db);
+  targets.slice(0, 400).forEach((p, idx) => {
+    const updated: ProductDoc = {
+      ...p,
+      ownerUid: uid,
+      shopId,
+      barcode: generateEan13(now + idx * 17),
+      updatedAt: now,
+    };
+    batch.set(doc(db, 'users', uid, 'shops', shopId, 'products', p.id), updated);
+  });
+  try {
+    await batch.commit();
+    return Math.min(targets.length, 400);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${uid}/shops/${shopId}/products`);
+  }
+}
+
+export async function saveCustomerDoc(uid: string, shopId: string, customer: CustomerDoc): Promise<void> {
+  const id = customer.id || makeId('cus');
+  const path = `users/${uid}/shops/${shopId}/customers/${id}`;
+  const payload: CustomerDoc = {
+    id,
+    shopId,
+    ownerUid: uid,
+    name: customer.name.trim().slice(0, 160),
+    phone: (customer.phone || '').trim().slice(0, 40),
+    address: (customer.address || '').trim().slice(0, 400),
+    creditLimitCents: Math.max(0, Math.round(customer.creditLimitCents || 0)),
+    discountPercent: Math.min(100, Math.max(0, Number(customer.discountPercent) || 0)),
+    totalPurchasesCents: Math.max(0, Math.round(customer.totalPurchasesCents || 0)),
+    totalPaidCents: Math.max(0, Math.round(customer.totalPaidCents || 0)),
+    outstandingCents: Math.max(0, Math.round(customer.outstandingCents || 0)),
+    isDeleted: Boolean(customer.isDeleted),
+    updatedAt: Date.now(),
+  };
+  try {
+    await setDoc(doc(db, 'users', uid, 'shops', shopId, 'customers', id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function recordSaleAtomic(
+  uid: string,
+  shop: ShopDoc,
+  cart: CartItem[],
+  productsMap: Map<string, ProductDoc>,
+  customer: CustomerDoc | null,
+  paymentMethod: SaleDoc['paymentMethod'],
+  cashPaidCents: number,
+  cardPaidCents: number,
+  bankPaidCents: number,
+  billDiscountCents: number,
+  cashierName: string
+): Promise<SaleDoc> {
+  const now = Date.now();
+  const nextBillNo = Math.max(0, Math.round(shop.lastBillNumber || 0)) + 1;
+  const datePart = new Date(now).toISOString().slice(2, 10).replace(/-/g, '');
+  const invoiceNumber = `${(shop.invoicePrefix || 'INV').trim() || 'INV'}-${datePart}-${String(nextBillNo).padStart(4, '0')}`;
+
+  const subtotalCents = cart.reduce((s, l) => s + Math.round(l.qty * l.unitPriceCents), 0);
+  const itemDiscountCents = cart.reduce((s, l) => s + Math.max(0, Math.round(l.discountCents)), 0);
+  const afterItem = Math.max(0, subtotalCents - itemDiscountCents);
+  const safeBillDisc = Math.min(afterItem, Math.max(0, Math.round(billDiscountCents)));
+  const taxable = Math.max(0, afterItem - safeBillDisc);
+  const taxCents = shop.taxEnabled ? Math.round((taxable * (shop.taxRate || 0)) / 100) : 0;
+  const grandTotalCents = Math.max(0, taxable + taxCents);
+  const totalCostCents = cart.reduce((s, l) => s + Math.round(l.qty * l.purchasePriceCents), 0);
+  const profitCents = taxable - totalCostCents;
+
+  const tenderedTotal = Math.max(0, Math.round(cashPaidCents)) + Math.max(0, Math.round(cardPaidCents)) + Math.max(0, Math.round(bankPaidCents));
+  const paidAmountCents = Math.min(grandTotalCents, tenderedTotal);
+  const creditAmountCents = Math.max(0, grandTotalCents - paidAmountCents);
+  const changeAmountCents = Math.max(0, tenderedTotal - grandTotalCents);
+
+  const status: SaleDoc['status'] =
+    creditAmountCents <= 0 ? 'COMPLETED' : paidAmountCents > 0 ? 'PARTIAL' : 'CREDIT';
+
+  const itemSummary = cart
+    .map((l) => `${l.name} (${l.qty} ${l.unit})`)
+    .join(', ')
+    .slice(0, 1000);
+
+  const saleId = makeId('sal');
+  const sale: SaleDoc = {
+    id: saleId,
+    shopId: shop.id,
+    ownerUid: uid,
+    invoiceNumber,
+    status,
+    customerId: customer?.id ?? '',
+    customerName: customer?.name ?? '',
+    cashierName: (cashierName || 'Owner').slice(0, 120),
+    branchName: 'Main',
+    subtotalCents,
+    itemDiscountCents,
+    billDiscountCents: safeBillDisc,
+    taxCents,
+    grandTotalCents,
+    totalCostCents,
+    profitCents,
+    returnedTotalCents: 0,
+    paymentMethod,
+    cashPaidCents: Math.max(0, Math.round(cashPaidCents)),
+    cardPaidCents: Math.max(0, Math.round(cardPaidCents)),
+    bankPaidCents: Math.max(0, Math.round(bankPaidCents)),
+    paidAmountCents,
+    creditAmountCents,
+    changeAmountCents,
+    notes: itemSummary,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'users', uid, 'shops', shop.id, 'sales', saleId), sale);
+
+  // Update shop lastBillNumber cleanly
+  const updatedShop: ShopDoc = { ...shop, lastBillNumber: nextBillNo, ownerUid: uid, updatedAt: now };
+  batch.set(doc(db, 'users', uid, 'shops', shop.id), updatedShop);
+
+  // Deduct stock & increment soldCount for inventory items
+  for (const line of cart) {
+    const existing = productsMap.get(line.productId);
+    if (existing) {
+      const updatedProd: ProductDoc = {
+        ...existing,
+        ownerUid: uid,
+        shopId: shop.id,
+        stockQty: Math.round((existing.stockQty - line.qty) * 1000) / 1000,
+        soldCount: Math.round((existing.soldCount + line.qty) * 1000) / 1000,
+        updatedAt: now,
+      };
+      batch.set(doc(db, 'users', uid, 'shops', shop.id, 'products', existing.id), updatedProd);
+    }
+  }
+
+  // Update customer purchases & credit balance
+  if (customer) {
+    const updatedCustomer: CustomerDoc = {
+      ...customer,
+      ownerUid: uid,
+      shopId: shop.id,
+      totalPurchasesCents: Math.round(customer.totalPurchasesCents + grandTotalCents),
+      totalPaidCents: Math.round(customer.totalPaidCents + paidAmountCents),
+      outstandingCents: Math.round(customer.outstandingCents + creditAmountCents),
+      updatedAt: now,
+    };
+    batch.set(doc(db, 'users', uid, 'shops', shop.id, 'customers', customer.id), updatedCustomer);
+  }
+
+  try {
+    await batch.commit();
+    return sale;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${uid}/shops/${shop.id}/sales/${saleId}`);
+  }
+}
+
+export async function addExpenseDoc(
+  uid: string,
+  shopId: string,
+  category: ExpenseDoc['category'],
+  description: string,
+  amountCents: number,
+  actorName: string
+): Promise<void> {
+  const id = makeId('exp');
+  const path = `users/${uid}/shops/${shopId}/expenses/${id}`;
+  const payload: ExpenseDoc = {
+    id,
+    shopId,
+    ownerUid: uid,
+    category,
+    description: description.trim().slice(0, 500),
+    amountCents: Math.max(0, Math.round(amountCents)),
+    deductFromDrawer: true,
+    actorName: (actorName || 'Owner').slice(0, 120),
+    createdAt: Date.now(),
+  };
+  try {
+    await setDoc(doc(db, 'users', uid, 'shops', shopId, 'expenses', id), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function syncShopRegistryHeartbeat(
+  user: User,
+  shop: ShopDoc,
+  counts: { productCount: number; salesCount: number; todaySalesCents: number; customerCount: number },
+  isOnline: boolean
+): Promise<void> {
+  const uid = user.uid;
+  const email = (user.email || '').trim();
+  const isAdmin = isSuperAdminEmail(email);
+  const regRef = doc(db, 'registered_shops', uid);
+  const now = Date.now();
+  try {
+    const snap = await getDoc(regRef);
+    if (!snap.exists()) {
+      // Check global requireApprovalForNewShops flag for non-admin creation compliance
+      let initialStatus: RegisteredShopDoc['status'] = 'ACTIVE';
+      if (!isAdmin) {
+        const cfgSnap = await getDoc(doc(db, 'app_config', 'global'));
+        if (cfgSnap.exists() && cfgSnap.data()?.requireApprovalForNewShops === true) {
+          initialStatus = 'PENDING';
+        }
+      }
+      const docData: RegisteredShopDoc = {
+        uid,
+        email,
+        displayName: (user.displayName || '').slice(0, 120),
+        shopId: shop.id,
+        shopName: (shop.name || 'My ZELVO Shop').slice(0, 160),
+        businessType: (shop.businessType || 'Grocery / Retail').slice(0, 100),
+        phone: (shop.phone || '').slice(0, 40),
+        address: (shop.address || '').slice(0, 400),
+        isOnline,
+        lastSeenAt: now,
+        lastSyncAt: now,
+        productCount: Math.max(0, counts.productCount),
+        salesCount: Math.max(0, counts.salesCount),
+        todaySalesCents: Math.max(0, Math.round(counts.todaySalesCents)),
+        customerCount: Math.max(0, counts.customerCount),
+        appVersion: `${APP_VERSION}-web`,
+        deviceModel: detectDeviceLabel().slice(0, 120),
+        createdAt: now,
+        updatedAt: now,
+        status: initialStatus,
+        plan: 'FREE',
+        expiresAt: null,
+        suspendedReason: '',
+        adminNotice: '',
+        cloudSyncAllowed: true,
+        forceSignOutAt: 0,
+      };
+      await setDoc(regRef, docData);
+    } else {
+      // Update strictly shop-owned telemetry fields so admin fields remain untouched
+      await updateDoc(regRef, {
+        displayName: (user.displayName || '').slice(0, 120),
+        shopId: shop.id,
+        shopName: (shop.name || 'My ZELVO Shop').slice(0, 160),
+        businessType: (shop.businessType || 'Grocery / Retail').slice(0, 100),
+        phone: (shop.phone || '').slice(0, 40),
+        address: (shop.address || '').slice(0, 400),
+        isOnline,
+        lastSeenAt: now,
+        lastSyncAt: now,
+        productCount: Math.max(0, counts.productCount),
+        salesCount: Math.max(0, counts.salesCount),
+        todaySalesCents: Math.max(0, Math.round(counts.todaySalesCents)),
+        customerCount: Math.max(0, counts.customerCount),
+        appVersion: `${APP_VERSION}-web`,
+        deviceModel: detectDeviceLabel().slice(0, 120),
+        updatedAt: now,
+      });
+    }
+  } catch (err) {
+    console.warn('Heartbeat sync skipped:', err);
+  }
+}
+
+export async function adminUpdateRegisteredShop(
+  targetUid: string,
+  patch: Partial<Pick<RegisteredShopDoc, 'status' | 'plan' | 'expiresAt' | 'suspendedReason' | 'adminNotice' | 'cloudSyncAllowed'>>
+): Promise<void> {
+  const path = `registered_shops/${targetUid}`;
+  try {
+    await updateDoc(doc(db, 'registered_shops', targetUid), {
+      ...patch,
+      updatedAt: Date.now(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminSaveGlobalConfig(cfg: GlobalAppConfigDoc): Promise<void> {
+  const path = 'app_config/global';
+  const payload: GlobalAppConfigDoc = {
+    requireApprovalForNewShops: Boolean(cfg.requireApprovalForNewShops),
+    maintenanceMode: Boolean(cfg.maintenanceMode),
+    maintenanceMessage: (cfg.maintenanceMessage || '').slice(0, 400),
+    globalBanner: (cfg.globalBanner || '').slice(0, 400),
+    ownerSupportPhone: (cfg.ownerSupportPhone || '').slice(0, 40),
+    ownerSupportEmail: (cfg.ownerSupportEmail || '').slice(0, 160),
+    minAppVersion: (cfg.minAppVersion || '1.5.0').slice(0, 40),
+    updatedAt: Date.now(),
+  };
+  try {
+    await setDoc(doc(db, 'app_config', 'global'), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export function getShopSubcollection(uid: string, shopId: string, sub: string) {
+  return collection(db, 'users', uid, 'shops', shopId, sub);
+}
