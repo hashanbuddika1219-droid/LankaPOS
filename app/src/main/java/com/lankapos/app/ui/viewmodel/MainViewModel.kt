@@ -15,12 +15,17 @@ import com.lankapos.app.core.PinCrypto
 import com.lankapos.app.data.CartLine
 import com.lankapos.app.data.cloud.CloudSyncState
 import com.lankapos.app.data.cloud.FirebaseBootstrap
+import com.lankapos.app.data.cloud.GlobalAppConfig
+import com.lankapos.app.data.cloud.OwnerAdminConfig
+import com.lankapos.app.data.cloud.RegisteredShopInfo
+import com.lankapos.app.data.cloud.ShopAccessState
 import com.lankapos.app.data.local.*
 import com.lankapos.app.export.ReceiptAndReportExporter
 import com.lankapos.app.hardware.ThermalPrinter
 import com.lankapos.app.i18n.AppLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
@@ -39,6 +44,7 @@ data class CloudUserInfo(
 ) {
     val label: String get() = displayName.ifBlank { email.substringBefore("@").ifBlank { "Account" } }
     val initial: String get() = label.trim().take(1).uppercase().ifBlank { "U" }
+    val isSuperAdmin: Boolean get() = OwnerAdminConfig.isSuperAdminEmail(email)
 }
 
 private fun FirebaseUser.toCloudUserInfo(): CloudUserInfo = CloudUserInfo(
@@ -95,16 +101,23 @@ data class DashboardSummary(
     val weeklySalesCents: List<Pair<String, Long>> = emptyList()
 )
 
-@OptIn(ExperimentalCoroutinesApi::class)
+private data class PosQueryParams(val shopId: String, val category: String, val q: String, val limit: Int)
+private data class InvQueryParams(val shopId: String, val q: String, val tab: Int, val limit: Int)
+
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as LankaPosApp
     private val repo = app.repository
     private val db = app.database
     private val prefs = app.preferences
     private val sync = app.syncEngine
+    private val registry = app.registryManager
 
     private val checkoutGuard = AtomicBoolean(false)
     private var autoSyncJob: Job? = null
+    private var presenceJob: Job? = null
+    private var isInForeground: Boolean = true
+
     private val _isCheckingOut = MutableStateFlow(false)
     val isCheckingOut = _isCheckingOut.asStateFlow()
 
@@ -131,8 +144,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val showLoginGate: StateFlow<Boolean> = _showLoginGate.asStateFlow()
 
     private val authListener = FirebaseAuth.AuthStateListener { fa ->
-        _currentUser.value = fa.currentUser?.toCloudUserInfo()
+        val info = fa.currentUser?.toCloudUserInfo()
+        _currentUser.value = info
+        if (info != null) {
+            startUserRegistryPresence(info)
+        } else {
+            presenceJob?.cancel()
+            registry.stopWatchingUser()
+            registry.stopWatchingAllShopsForAdmin()
+        }
     }
+
+    val isSuperAdmin: StateFlow<Boolean> = currentUser
+        .map { it?.isSuperAdmin == true }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, _currentUser.value?.isSuperAdmin == true)
+
+    val globalAppConfig: StateFlow<GlobalAppConfig> = registry.globalConfig
+    val allRegisteredShops: StateFlow<List<RegisteredShopInfo>> = registry.allShops
+    val adminLoading: StateFlow<Boolean> = registry.adminLoading
+    val adminError: StateFlow<String?> = registry.adminError
+
+    // Combines live Firestore access doc + locally cached access prefs (so turning off internet can't bypass suspension!)
+    val shopAccessState: StateFlow<ShopAccessState> = combine(
+        currentUser,
+        registry.myAccess,
+        prefs.cachedAccessFlow
+    ) { user, cloud, cached ->
+        if (user == null || user.isSuperAdmin) {
+            ShopAccessState(status = "ACTIVE", cloudSyncAllowed = true, syncedFromCloud = true)
+        } else if (cloud.syncedFromCloud) {
+            cloud
+        } else if (cached.uid == user.uid) {
+            ShopAccessState(
+                status = cached.status,
+                expiresAt = cached.expiresAt.takeIf { it > 0L },
+                suspendedReason = cached.suspendedReason,
+                adminNotice = cached.adminNotice,
+                cloudSyncAllowed = cached.cloudSyncAllowed,
+                syncedFromCloud = false
+            )
+        } else {
+            ShopAccessState(status = "ACTIVE", cloudSyncAllowed = true, syncedFromCloud = false)
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, ShopAccessState())
 
     val language = prefs.languageFlow.stateIn(viewModelScope, SharingStarted.Eagerly, AppLanguage.ENGLISH)
     val darkMode = prefs.darkModeFlow.stateIn(viewModelScope, SharingStarted.Eagerly, false)
@@ -154,11 +208,84 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .flatMapLatest { db.shopDao().observeShop(it) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    // ---------- HIGH-SCALE SQLITE-PAGED PRODUCT FLOWS (50,000+ ITEMS WITH ZERO LAG) ----------
+    private val statsDayAnchor: Long = System.currentTimeMillis()
+    val productStats: StateFlow<ProductStatsRow> = activeShopId
+        .flatMapLatest { sid ->
+            val now = System.currentTimeMillis()
+            db.productDao().observeProductStats(sid, now, now + 30L * 86_400_000L)
+        }
+        .conflate()
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ProductStatsRow())
+
+    private val _posSearch = MutableStateFlow("")
+    val posSearch: StateFlow<String> = _posSearch.asStateFlow()
+    private val _posCategory = MutableStateFlow("All")
+    val posCategory: StateFlow<String> = _posCategory.asStateFlow()
+    private val _posLimit = MutableStateFlow(60)
+
+    private val debouncedPosQuery: Flow<String> = _posSearch
+        .map { it.trim() }
+        .debounce { q -> if (q.isEmpty()) 0L else 90L }
+        .distinctUntilChanged()
+
+    val posProducts: StateFlow<List<ProductEntity>> = combine(
+        activeShopId, _posCategory, debouncedPosQuery, _posLimit
+    ) { sid, cat, q, lim -> PosQueryParams(sid, cat, q, lim) }
+        .flatMapLatest { p -> db.productDao().observePosProductsPaged(p.shopId, p.category, p.q, p.limit) }
+        .conflate()
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val posTotalMatches: StateFlow<Int> = combine(activeShopId, _posCategory, debouncedPosQuery) { sid, cat, q ->
+        Triple(sid, cat, q)
+    }.flatMapLatest { (sid, cat, q) -> db.productDao().observePosProductsCount(sid, cat, q) }
+        .conflate()
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    private val _invSearch = MutableStateFlow("")
+    val invSearch: StateFlow<String> = _invSearch.asStateFlow()
+    private val _invTab = MutableStateFlow(0)
+    val invTab: StateFlow<Int> = _invTab.asStateFlow()
+    private val _invLimit = MutableStateFlow(60)
+
+    private val debouncedInvQuery: Flow<String> = _invSearch
+        .map { it.trim() }
+        .debounce { q -> if (q.isEmpty()) 0L else 90L }
+        .distinctUntilChanged()
+
+    val inventoryProducts: StateFlow<List<ProductEntity>> = combine(
+        activeShopId, debouncedInvQuery, _invTab, _invLimit
+    ) { sid, q, tab, lim -> InvQueryParams(sid, q, tab, lim) }
+        .flatMapLatest { p ->
+            val now = statsDayAnchor
+            db.productDao().observeInventoryProductsPaged(p.shopId, p.q, p.tab, now, now + 30L * 86_400_000L, p.limit)
+        }
+        .conflate()
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val inventoryTotalMatches: StateFlow<Int> = combine(activeShopId, debouncedInvQuery, _invTab) { sid, q, tab ->
+        Triple(sid, q, tab)
+    }.flatMapLatest { (sid, q, tab) ->
+        val now = statsDayAnchor
+        db.productDao().observeInventoryProductsCount(sid, q, tab, now, now + 30L * 86_400_000L)
+    }.conflate()
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    // Bounded picker list (top 500) used lazily ONLY when Branches / Batches / PO / Reports screens open
+    val pickerProducts: StateFlow<List<ProductEntity>> = activeShopId
+        .flatMapLatest { db.productDao().observeTopProducts(it, 500) }
+        .conflate()
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val branches = activeShopId.flatMapLatest { db.branchDao().observeBranches(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val staff = activeShopId.flatMapLatest { db.staffDao().observeStaff(it) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-    val products = activeShopId.flatMapLatest { db.productDao().observeAllProducts(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val categories = activeShopId.flatMapLatest { db.productDao().observeCategories(it) }
         .map { listOf("All") + it }
@@ -209,27 +336,188 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val isFirebaseConfigured: Boolean get() = FirebaseBootstrap.isConfigured(app)
 
+    // Dashboard uses 1-row SQLite aggregate productStats instead of scanning 50,000 products in Kotlin!
     val dashboardSummary: StateFlow<DashboardSummary> = combine(
-        products, sales, expenses, customers, suppliers
-    ) { prods, sls, exps, custs, sups ->
-        computeDashboard(prods, sls, exps, custs, sups)
-    }.flowOn(Dispatchers.Default)
+        productStats, sales, expenses, customers, suppliers
+    ) { stats, sls, exps, custs, sups ->
+        computeDashboard(stats, sls, exps, custs, sups)
+    }.conflate()
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DashboardSummary())
 
     init {
         firebaseAuth?.addAuthStateListener(authListener)
         viewModelScope.launch {
             val shop = repo.ensureDefaultShop()
-            if (firebaseAuth?.currentUser != null && shop.autoSyncEnabled) {
-                delay(1200L)
-                syncCloudNow(silent = true)
+            val curUser = firebaseAuth?.currentUser?.toCloudUserInfo()
+            if (curUser != null) {
+                startUserRegistryPresence(curUser)
+                if (shop.autoSyncEnabled) {
+                    delay(1200L)
+                    syncCloudNow(silent = true)
+                }
             }
         }
     }
 
     override fun onCleared() {
+        presenceJob?.cancel()
+        registry.stopWatchingUser()
+        registry.stopWatchingAllShopsForAdmin()
         firebaseAuth?.removeAuthStateListener(authListener)
         super.onCleared()
+    }
+
+    // ---------- POS & INVENTORY SQLITE QUERY CONTROLS ----------
+    fun setPosSearch(q: String) {
+        _posSearch.value = q
+        _posLimit.value = 60
+    }
+
+    fun setPosCategory(cat: String) {
+        _posCategory.value = cat
+        _posLimit.value = 60
+    }
+
+    fun loadMorePosProducts() {
+        val current = _posLimit.value
+        if (current < posTotalMatches.value) {
+            _posLimit.value = current + 60
+        }
+    }
+
+    fun setInvSearch(q: String) {
+        _invSearch.value = q
+        _invLimit.value = 60
+    }
+
+    fun setInvTab(tab: Int) {
+        _invTab.value = tab
+        _invLimit.value = 60
+    }
+
+    fun loadMoreInventoryProducts() {
+        val current = _invLimit.value
+        if (current < inventoryTotalMatches.value) {
+            _invLimit.value = current + 60
+        }
+    }
+
+    suspend fun findProductByBarcodeAsync(code: String): ProductEntity? =
+        repo.findProductByBarcode(activeShopId.value, code)
+
+    suspend fun getAllProductsForExport(): List<ProductEntity> =
+        db.productDao().getAllNow(activeShopId.value)
+
+    // ---------- ONLINE PRESENCE & ADMIN PANEL ----------
+    fun onAppForeground() {
+        isInForeground = true
+        _currentUser.value?.let { startUserRegistryPresence(it) }
+    }
+
+    fun onAppBackground() {
+        isInForeground = false
+        presenceJob?.cancel()
+        val uid = _currentUser.value?.uid ?: return
+        viewModelScope.launch { registry.markOffline(uid) }
+    }
+
+    private fun startUserRegistryPresence(user: CloudUserInfo) {
+        registry.startWatchingUser(
+            uid = user.uid,
+            email = user.email,
+            onForceSignOut = {
+                viewModelScope.launch {
+                    notify("Admin signed out this device")
+                    signOut(app, openWelcomeAfter = true)
+                }
+            }
+        )
+        presenceJob?.cancel()
+        presenceJob = viewModelScope.launch {
+            while (isInForeground) {
+                pushHeartbeatOnce(user, isOnline = true)
+                delay(60_000L)
+            }
+        }
+    }
+
+    private suspend fun pushHeartbeatOnce(user: CloudUserInfo, isOnline: Boolean) {
+        val shop = activeShop.value ?: db.shopDao().getShop(activeShopId.value) ?: return
+        val prodCount = runCatching { db.productDao().getProductCountNow(shop.id) }.getOrDefault(0)
+        val salesCount = runCatching { db.saleDao().getSalesCountNow(shop.id) }.getOrDefault(0)
+        val custCount = runCatching { db.partyDao().getCustomerCountNow(shop.id) }.getOrDefault(0)
+        registry.pushPresenceHeartbeat(
+            uid = user.uid,
+            email = user.email,
+            displayName = user.displayName,
+            shop = shop,
+            productCount = prodCount,
+            salesCount = salesCount,
+            todaySalesCents = dashboardSummary.value.todaySalesCents,
+            customerCount = custCount,
+            lastSyncAt = lastSyncMs.value,
+            isOnline = isOnline
+        )
+    }
+
+    fun refreshMyAccessStatus() {
+        val uid = _currentUser.value?.uid ?: return
+        viewModelScope.launch {
+            registry.refreshAccessNow(uid)
+                .onSuccess { st ->
+                    if (st.status == "ACTIVE" && !st.isExpired()) notify("Account active ✓")
+                    else notify("Current status: ${st.status}")
+                }
+                .onFailure { notify("Could not reach server — check internet") }
+        }
+    }
+
+    fun startAdminWatch() { registry.startWatchingAllShopsForAdmin() }
+    fun stopAdminWatch() { registry.stopWatchingAllShopsForAdmin() }
+
+    fun adminQuickSetShopStatus(target: RegisteredShopInfo, newStatus: String, reason: String) {
+        viewModelScope.launch {
+            registry.adminQuickSetStatus(target, newStatus, reason)
+                .onSuccess {
+                    notify(if (newStatus == "ACTIVE") "Activated ${target.shopName.ifBlank { target.email }}" else "Deactivated ${target.shopName.ifBlank { target.email }}")
+                }
+                .onFailure { notify(it.localizedMessage ?: "Admin update failed") }
+        }
+    }
+
+    fun adminUpdateShop(
+        target: RegisteredShopInfo,
+        status: String,
+        plan: String,
+        expiresAt: Long?,
+        reason: String,
+        note: String,
+        notice: String,
+        cloudAllowed: Boolean,
+        forceSignOut: Boolean
+    ) {
+        viewModelScope.launch {
+            registry.adminUpdateShop(target, status, plan, expiresAt, reason, note, notice, cloudAllowed, forceSignOut)
+                .onSuccess { notify("Updated ${target.shopName.ifBlank { target.email }}") }
+                .onFailure { notify(it.localizedMessage ?: "Update failed") }
+        }
+    }
+
+    fun adminDeleteShop(target: RegisteredShopInfo) {
+        viewModelScope.launch {
+            registry.adminDeleteShopRecord(target)
+                .onSuccess { notify("Removed ${target.shopName.ifBlank { target.email }}") }
+                .onFailure { notify(it.localizedMessage ?: "Remove failed") }
+        }
+    }
+
+    fun adminSaveGlobalConfig(config: GlobalAppConfig) {
+        viewModelScope.launch {
+            registry.adminSaveGlobalConfig(config)
+                .onSuccess { notify("Global ZELVO controls saved ✓") }
+                .onFailure { notify(it.localizedMessage ?: "Failed to save global controls") }
+        }
     }
 
     fun notify(msg: String) {
@@ -248,19 +536,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefs.setAuthSkippedOffline(true) }
     }
 
-    fun openLoginGate() {
-        _showLoginGate.value = true
-    }
-
-    fun closeLoginGate() {
-        _showLoginGate.value = false
-    }
+    fun openLoginGate() { _showLoginGate.value = true }
+    fun closeLoginGate() { _showLoginGate.value = false }
 
     fun onAuthSignedIn() {
-        _currentUser.value = firebaseAuth?.currentUser?.toCloudUserInfo()
+        val user = firebaseAuth?.currentUser?.toCloudUserInfo()
+        _currentUser.value = user
         _showLoginGate.value = false
         viewModelScope.launch {
+            prefs.recordSignInTime(System.currentTimeMillis())
             prefs.setAuthSkippedOffline(true)
+            if (user != null) {
+                pushHeartbeatOnce(user, isOnline = true)
+                startUserRegistryPresence(user)
+            }
             if (activeShop.value?.autoSyncEnabled != false) {
                 syncCloudNow(silent = false)
             }
@@ -268,9 +557,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun signOut(context: Context, openWelcomeAfter: Boolean = true) {
-        firebaseAuth?.signOut()
-        _currentUser.value = null
+        val prevUid = _currentUser.value?.uid
+        presenceJob?.cancel()
+        registry.stopWatchingUser()
+        registry.stopWatchingAllShopsForAdmin()
         viewModelScope.launch {
+            if (!prevUid.isNullOrBlank()) {
+                registry.markOffline(prevUid)
+            }
+            firebaseAuth?.signOut()
+            _currentUser.value = null
+            prefs.clearCachedAccess()
+            prefs.resetDeltaPullCursors()
             runCatching {
                 CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
             }
@@ -285,6 +583,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun scheduleAutoSync() {
         if (firebaseAuth?.currentUser == null) return
         if (activeShop.value?.autoSyncEnabled != true) return
+        if (!isSuperAdmin.value && !shopAccessState.value.cloudSyncAllowed) return
         autoSyncJob?.cancel()
         autoSyncJob = viewModelScope.launch {
             delay(4000L)
@@ -407,17 +706,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleWholesale() {
-        _cart.update { cur ->
-            val next = !cur.wholesaleMode
-            val map = products.value.associateBy { it.id }
-            val repriced = cur.lines.map { line ->
-                val p = map[line.productId]
-                if (p != null) {
-                    val price = if (next && p.wholesalePriceCents > 0L) p.wholesalePriceCents else p.sellingPriceCents
-                    line.copy(unitPriceCents = price)
-                } else line
+        val currentLines = _cart.value.lines
+        val next = !_cart.value.wholesaleMode
+        val ids = currentLines.mapNotNull { it.productId.takeIf { id -> id.isNotBlank() } }.distinct()
+        if (ids.isEmpty()) {
+            _cart.update { it.copy(wholesaleMode = next) }
+            return
+        }
+        viewModelScope.launch {
+            val map = db.productDao().getByIds(ids).associateBy { it.id }
+            _cart.update { cur ->
+                val repriced = cur.lines.map { line ->
+                    val p = map[line.productId]
+                    if (p != null) {
+                        val price = if (next && p.wholesalePriceCents > 0L) p.wholesalePriceCents else p.sellingPriceCents
+                        line.copy(unitPriceCents = price)
+                    } else line
+                }
+                cur.copy(wholesaleMode = next, lines = repriced)
             }
-            cur.copy(wholesaleMode = next, lines = repriced)
         }
     }
 
@@ -435,9 +742,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _cart.update { it.copy(billDiscountRaw = raw.coerceAtLeast(0.0), billDiscountIsPercent = isPercent) }
     }
 
-    fun clearCart() {
-        _cart.value = CartState()
-    }
+    fun clearCart() { _cart.value = CartState() }
 
     fun holdCurrentBill(label: String) {
         val shop = activeShop.value ?: return
@@ -556,9 +861,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val shopId = activeShopId.value
         val actor = activeCashierName.value
         viewModelScope.launch {
-            list.forEach { p ->
-                repo.saveProduct(p.copy(shopId = shopId), actorName = actor)
-            }
+            repo.saveProductsBatchAtomic(list.map { it.copy(shopId = shopId) }, actorName = actor)
             notify(if (list.size == 1) "Saved '${list.first().name}'" else "Saved ${list.size} products!")
             scheduleAutoSync()
         }
@@ -843,6 +1146,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             db.shopDao().upsert(updated.copy(updatedAt = System.currentTimeMillis(), syncStatus = SyncStatus.PENDING))
             notify("Saved")
             scheduleAutoSync()
+            _currentUser.value?.let { pushHeartbeatOnce(it, isOnline = isInForeground) }
         }
     }
 
@@ -867,10 +1171,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun syncCloudNow(silent: Boolean = false) {
         val shopId = activeShopId.value
+        val allowSync = isSuperAdmin.value || shopAccessState.value.cloudSyncAllowed
         viewModelScope.launch {
-            sync.syncNow(shopId)
+            sync.syncNow(shopId, allowCloudSync = allowSync)
                 .onSuccess { count ->
                     prefs.setLastSyncMs(System.currentTimeMillis())
+                    _currentUser.value?.let { pushHeartbeatOnce(it, isOnline = isInForeground) }
                     if (!silent || count > 0) {
                         notify(if (count > 0) "Synced $count records with cloud" else "Cloud is up to date ✓")
                     }
@@ -882,14 +1188,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun computeDashboard(
-        prods: List<ProductEntity>,
+        stats: ProductStatsRow,
         sls: List<SaleEntity>,
         exps: List<ExpenseEntity>,
         custs: List<CustomerEntity>,
         sups: List<SupplierEntity>
     ): DashboardSummary {
         val cal = Calendar.getInstance()
-        val now = cal.timeInMillis
         cal.set(Calendar.HOUR_OF_DAY, 0); cal.set(Calendar.MINUTE, 0)
         cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0)
         val todayStart = cal.timeInMillis
@@ -924,28 +1229,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         val expCents = exps.filter { it.createdAt >= todayStart }.sumOf { it.amountCents }
-        val thirtyDays = now + 30L * dayMs
-        var stockVal = 0L; var low = 0; var out = 0; var expiring = 0; var expired = 0
-        for (p in prods) {
-            if (p.stockQty > 0.0) {
-                val unitRate = p.purchasePriceCents.takeIf { it > 0L } ?: p.sellingPriceCents
-                stockVal += Money.multiplyQtyCents(p.stockQty, unitRate)
-            }
-            if (p.stockQty <= 0.0) out++ else if (p.stockQty <= p.minStock) low++
-            val e = p.expiryDateMillis
-            if (e != null && e in 1 until now) expired++
-            else if (e != null && e in now..thirtyDays) expiring++
-        }
         return DashboardSummary(
             todaySalesCents = salesCents,
             todayProfitCents = profitCents,
             todayExpensesCents = expCents,
             todayBills = bills,
             cashSalesCents = cash, cardSalesCents = card, bankSalesCents = bank, creditSalesCents = credit,
-            lowStockCount = low, outOfStockCount = out, expiringCount = expiring, expiredCount = expired,
+            lowStockCount = stats.lowStockCount,
+            outOfStockCount = stats.outOfStockCount,
+            expiringCount = stats.expiringCount,
+            expiredCount = stats.expiredCount,
             customerDueCents = custs.sumOf { it.outstandingCents.coerceAtLeast(0L) },
             supplierDueCents = sups.sumOf { it.outstandingCents.coerceAtLeast(0L) },
-            stockValueCents = stockVal, productCount = prods.size,
+            stockValueCents = stats.stockValueCents,
+            productCount = stats.totalCount,
             weeklySalesCents = List(7) { labels[it] to dailySums[it] }
         )
     }

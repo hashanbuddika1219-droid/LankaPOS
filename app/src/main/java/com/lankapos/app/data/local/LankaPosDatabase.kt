@@ -30,7 +30,7 @@ import androidx.room.RoomDatabase
         AuditLogEntity::class,
         SyncRecordEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class LankaPosDatabase : RoomDatabase() {
@@ -72,6 +72,18 @@ abstract class LankaPosDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_prod_shop_del_name` ON `products` (`shopId`, `isDeleted`, `name`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_prod_shop_del_sold` ON `products` (`shopId`, `isDeleted`, `soldCount`, `name`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_prod_shop_del_cat` ON `products` (`shopId`, `isDeleted`, `category`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_prod_shop_sync` ON `products` (`shopId`, `syncStatus`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_cust_shop_sync` ON `customers` (`shopId`, `syncStatus`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_sales_shop_sync` ON `sales` (`shopId`, `syncStatus`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_exp_shop_sync` ON `expenses` (`shopId`, `syncStatus`)")
+            }
+        }
+
         fun get(context: Context): LankaPosDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -80,7 +92,7 @@ abstract class LankaPosDatabase : RoomDatabase() {
                     "lankapos.db"
                 )
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigrationOnDowngrade(true)
                     .build()
                     .also { INSTANCE = it }

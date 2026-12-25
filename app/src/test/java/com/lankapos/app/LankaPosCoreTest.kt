@@ -125,4 +125,27 @@ class LankaPosCoreTest {
         val mSummary = com.lankapos.app.core.UnitUtils.breakdownSummary("m", 30000L, "LKR")
         assertTrue(mSummary.contains("50cm = LKR 150"))
     }
+
+    @Test
+    fun ownerAdminConfig_emailPresenceAndExpiryLogic() {
+        assertTrue(com.lankapos.app.data.cloud.OwnerAdminConfig.isSuperAdminEmail("hashanbuddika1219@gmail.com"))
+        assertTrue(com.lankapos.app.data.cloud.OwnerAdminConfig.isSuperAdminEmail("  HASHANBUDDIKA1219@GMAIL.COM "))
+        assertFalse(com.lankapos.app.data.cloud.OwnerAdminConfig.isSuperAdminEmail("other@gmail.com"))
+        assertFalse(com.lankapos.app.data.cloud.OwnerAdminConfig.isSuperAdminEmail(""))
+        assertFalse(com.lankapos.app.data.cloud.OwnerAdminConfig.isSuperAdminEmail(null))
+
+        val now = 1_766_600_000_000L
+        val onlineShop = com.lankapos.app.data.cloud.RegisteredShopInfo(
+            uid = "u1", isOnline = true, lastSeenAt = now - 60_000L, expiresAt = now + 86_400_000L
+        )
+        assertTrue(onlineShop.isCurrentlyOnline(now))
+        assertFalse(onlineShop.isExpired(now))
+
+        val staleShop = onlineShop.copy(lastSeenAt = now - 300_000L, expiresAt = now - 1_000L)
+        assertFalse(staleShop.isCurrentlyOnline(now))
+        assertTrue(staleShop.isExpired(now))
+
+        val spoofedFuture = onlineShop.copy(lastSeenAt = now + 3_600_000L)
+        assertFalse(spoofedFuture.isCurrentlyOnline(now))
+    }
 }

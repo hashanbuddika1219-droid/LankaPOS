@@ -8,9 +8,20 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.lankapos.app.i18n.AppLanguage
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.lankaDataStore by preferencesDataStore(name = "lankapos_prefs")
+
+data class CachedShopAccessPrefs(
+    val uid: String = "",
+    val status: String = "ACTIVE", // ACTIVE, SUSPENDED, PENDING
+    val suspendedReason: String = "",
+    val expiresAt: Long = 0L, // 0 = no expiry
+    val cloudSyncAllowed: Boolean = true,
+    val adminNotice: String = "",
+    val signInAtMs: Long = 0L
+)
 
 class AppPreferences(private val context: Context) {
     private object Keys {
@@ -23,6 +34,19 @@ class AppPreferences(private val context: Context) {
         val OWNER_PIN_SALT = stringPreferencesKey("owner_pin_salt")
         val LAST_SYNC_MS = longPreferencesKey("last_sync_ms")
         val AUTH_SKIPPED_OFFLINE = booleanPreferencesKey("auth_skipped_offline")
+        // Delta sync cursors
+        val LAST_PULL_UID = stringPreferencesKey("last_pull_uid")
+        val LAST_PULL_SHOP_ID = stringPreferencesKey("last_pull_shop_id")
+        val LAST_PRODUCT_PULL_MS = longPreferencesKey("last_product_pull_ms")
+        val LAST_CUSTOMER_PULL_MS = longPreferencesKey("last_customer_pull_ms")
+        // Cached admin access control state (prevents offline bypass after suspension)
+        val CACHED_ACCESS_UID = stringPreferencesKey("cached_access_uid")
+        val CACHED_ACCESS_STATUS = stringPreferencesKey("cached_access_status")
+        val CACHED_SUSPENDED_REASON = stringPreferencesKey("cached_suspended_reason")
+        val CACHED_EXPIRES_AT = longPreferencesKey("cached_expires_at")
+        val CACHED_CLOUD_SYNC_ALLOWED = booleanPreferencesKey("cached_cloud_sync_allowed")
+        val CACHED_ADMIN_NOTICE = stringPreferencesKey("cached_admin_notice")
+        val LAST_SIGN_IN_MS = longPreferencesKey("last_sign_in_ms")
     }
 
     val languageFlow: Flow<AppLanguage> = context.lankaDataStore.data.map {
@@ -37,25 +61,23 @@ class AppPreferences(private val context: Context) {
     val lastSyncMsFlow: Flow<Long> = context.lankaDataStore.data.map { it[Keys.LAST_SYNC_MS] ?: 0L }
     val authSkippedOfflineFlow: Flow<Boolean> = context.lankaDataStore.data.map { it[Keys.AUTH_SKIPPED_OFFLINE] ?: false }
 
-    suspend fun setLanguage(lang: AppLanguage) {
-        context.lankaDataStore.edit { it[Keys.LANG] = lang.code }
+    val cachedAccessFlow: Flow<CachedShopAccessPrefs> = context.lankaDataStore.data.map { p ->
+        CachedShopAccessPrefs(
+            uid = p[Keys.CACHED_ACCESS_UID] ?: "",
+            status = p[Keys.CACHED_ACCESS_STATUS] ?: "ACTIVE",
+            suspendedReason = p[Keys.CACHED_SUSPENDED_REASON] ?: "",
+            expiresAt = p[Keys.CACHED_EXPIRES_AT] ?: 0L,
+            cloudSyncAllowed = p[Keys.CACHED_CLOUD_SYNC_ALLOWED] ?: true,
+            adminNotice = p[Keys.CACHED_ADMIN_NOTICE] ?: "",
+            signInAtMs = p[Keys.LAST_SIGN_IN_MS] ?: 0L
+        )
     }
 
-    suspend fun setDarkMode(enabled: Boolean) {
-        context.lankaDataStore.edit { it[Keys.DARK_MODE] = enabled }
-    }
-
-    suspend fun setActiveShopId(shopId: String) {
-        context.lankaDataStore.edit { it[Keys.ACTIVE_SHOP_ID] = shopId }
-    }
-
-    suspend fun setPosGridMode(grid: Boolean) {
-        context.lankaDataStore.edit { it[Keys.POS_GRID_MODE] = grid }
-    }
-
-    suspend fun setLockEnabled(enabled: Boolean) {
-        context.lankaDataStore.edit { it[Keys.LOCK_ENABLED] = enabled }
-    }
+    suspend fun setLanguage(lang: AppLanguage) { context.lankaDataStore.edit { it[Keys.LANG] = lang.code } }
+    suspend fun setDarkMode(enabled: Boolean) { context.lankaDataStore.edit { it[Keys.DARK_MODE] = enabled } }
+    suspend fun setActiveShopId(shopId: String) { context.lankaDataStore.edit { it[Keys.ACTIVE_SHOP_ID] = shopId } }
+    suspend fun setPosGridMode(grid: Boolean) { context.lankaDataStore.edit { it[Keys.POS_GRID_MODE] = grid } }
+    suspend fun setLockEnabled(enabled: Boolean) { context.lankaDataStore.edit { it[Keys.LOCK_ENABLED] = enabled } }
 
     suspend fun setOwnerPin(hash: String, salt: String) {
         context.lankaDataStore.edit {
@@ -65,11 +87,67 @@ class AppPreferences(private val context: Context) {
         }
     }
 
-    suspend fun setLastSyncMs(ms: Long) {
-        context.lankaDataStore.edit { it[Keys.LAST_SYNC_MS] = ms }
+    suspend fun setLastSyncMs(ms: Long) { context.lankaDataStore.edit { it[Keys.LAST_SYNC_MS] = ms } }
+    suspend fun setAuthSkippedOffline(skipped: Boolean) { context.lankaDataStore.edit { it[Keys.AUTH_SKIPPED_OFFLINE] = skipped } }
+
+    suspend fun recordSignInTime(ms: Long) {
+        context.lankaDataStore.edit { it[Keys.LAST_SIGN_IN_MS] = ms }
     }
 
-    suspend fun setAuthSkippedOffline(skipped: Boolean) {
-        context.lankaDataStore.edit { it[Keys.AUTH_SKIPPED_OFFLINE] = skipped }
+    suspend fun getLastSignInMs(): Long = context.lankaDataStore.data.first()[Keys.LAST_SIGN_IN_MS] ?: 0L
+
+    suspend fun saveCachedAccess(
+        uid: String,
+        status: String,
+        suspendedReason: String,
+        expiresAt: Long?,
+        cloudSyncAllowed: Boolean,
+        adminNotice: String
+    ) {
+        context.lankaDataStore.edit {
+            it[Keys.CACHED_ACCESS_UID] = uid
+            it[Keys.CACHED_ACCESS_STATUS] = status
+            it[Keys.CACHED_SUSPENDED_REASON] = suspendedReason
+            it[Keys.CACHED_EXPIRES_AT] = expiresAt ?: 0L
+            it[Keys.CACHED_CLOUD_SYNC_ALLOWED] = cloudSyncAllowed
+            it[Keys.CACHED_ADMIN_NOTICE] = adminNotice
+        }
+    }
+
+    suspend fun clearCachedAccess() {
+        context.lankaDataStore.edit {
+            it[Keys.CACHED_ACCESS_UID] = ""
+            it[Keys.CACHED_ACCESS_STATUS] = "ACTIVE"
+            it[Keys.CACHED_SUSPENDED_REASON] = ""
+            it[Keys.CACHED_EXPIRES_AT] = 0L
+            it[Keys.CACHED_CLOUD_SYNC_ALLOWED] = true
+            it[Keys.CACHED_ADMIN_NOTICE] = ""
+        }
+    }
+
+    suspend fun getDeltaPullCursors(uid: String, shopId: String): Pair<Long, Long> {
+        val prefs = context.lankaDataStore.data.first()
+        if (prefs[Keys.LAST_PULL_UID] != uid || prefs[Keys.LAST_PULL_SHOP_ID] != shopId) {
+            return 0L to 0L
+        }
+        return (prefs[Keys.LAST_PRODUCT_PULL_MS] ?: 0L) to (prefs[Keys.LAST_CUSTOMER_PULL_MS] ?: 0L)
+    }
+
+    suspend fun saveDeltaPullCursors(uid: String, shopId: String, productPullMs: Long, customerPullMs: Long) {
+        context.lankaDataStore.edit {
+            it[Keys.LAST_PULL_UID] = uid
+            it[Keys.LAST_PULL_SHOP_ID] = shopId
+            it[Keys.LAST_PRODUCT_PULL_MS] = productPullMs
+            it[Keys.LAST_CUSTOMER_PULL_MS] = customerPullMs
+        }
+    }
+
+    suspend fun resetDeltaPullCursors() {
+        context.lankaDataStore.edit {
+            it[Keys.LAST_PULL_UID] = ""
+            it[Keys.LAST_PULL_SHOP_ID] = ""
+            it[Keys.LAST_PRODUCT_PULL_MS] = 0L
+            it[Keys.LAST_CUSTOMER_PULL_MS] = 0L
+        }
     }
 }

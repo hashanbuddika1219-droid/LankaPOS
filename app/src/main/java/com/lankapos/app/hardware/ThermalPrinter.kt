@@ -155,7 +155,7 @@ object ThermalPrinter {
 
         // Logo
         if (shop.showLogo && shop.logoPath.isNotBlank()) {
-            MediaStoreHelper.loadBitmap(shop.logoPath)?.let { raw ->
+            MediaStoreHelper.loadBitmapUncached(shop.logoPath)?.let { raw ->
                 val maxH = when (shop.logoSize) { "SMALL" -> 64; "LARGE" -> 150; else -> 104 }
                 val targetW = ((raw.width.toFloat() / raw.height.coerceAtLeast(1)) * maxH).toInt().coerceIn(48, innerW)
                 val b = Bitmap.createBitmap(w, maxH + 10, Bitmap.Config.ARGB_8888)
@@ -167,7 +167,7 @@ object ThermalPrinter {
             }
         }
 
-        addTextBlock(shop.name.ifBlank { "LankaPOS" }, baseSize + 6f, bold = true, alignment = align)
+        addTextBlock(shop.name.ifBlank { "ZELVO" }, baseSize + 6f, bold = true, alignment = align)
         if (shop.headerNote.isNotBlank()) addTextBlock(shop.headerNote, baseSize - 2f, alignment = align)
         if (shop.showAddress && shop.address.isNotBlank()) addTextBlock(shop.address, baseSize - 2f, alignment = align)
         if (shop.showPhone && shop.phone.isNotBlank()) addTextBlock("Tel: ${shop.phone}", baseSize - 2f, alignment = align)
@@ -217,7 +217,7 @@ object ThermalPrinter {
             }
         }
         if (shop.receiptFooter.isNotBlank()) addTextBlock(shop.receiptFooter, baseSize - 1f, alignment = Layout.Alignment.ALIGN_CENTER)
-        if (shop.showAppBranding) addTextBlock("Powered by LankaPOS", baseSize - 4f, alignment = Layout.Alignment.ALIGN_CENTER)
+        if (shop.showAppBranding) addTextBlock("Powered by ZELVO", baseSize - 4f, alignment = Layout.Alignment.ALIGN_CENTER)
 
         val totalH = blocks.sumOf { it.height } + 24
         val merged = Bitmap.createBitmap(w, totalH, Bitmap.Config.ARGB_8888)

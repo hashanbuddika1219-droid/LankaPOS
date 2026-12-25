@@ -29,7 +29,7 @@ import com.lankapos.app.ui.theme.*
 import com.lankapos.app.ui.viewmodel.CloudUserInfo
 
 enum class MoreRoute {
-    HUB, BILLS, SUPPLIERS, DRAWER, REPORTS, BRANCHES, BATCHES,
+    HUB, ADMIN_PANEL, BILLS, SUPPLIERS, DRAWER, REPORTS, BRANCHES, BATCHES,
     RECEIPT_DESIGN, PRINTER, STAFF, BUSINESSES, CLOUD, SETTINGS, STATUS
 }
 
@@ -58,6 +58,37 @@ fun MoreHubScreen(
             Column(Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
                 Text(s.navMore, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold))
                 Text("$shopName • $activeCashier", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        // Owner Super Admin Control Panel — ONLY visible to hashanbuddika1219@gmail.com!
+        if (currentUser?.isSuperAdmin == true) {
+            item {
+                Surface(
+                    onClick = { onNavigate(MoreRoute.ADMIN_PANEL) },
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF0F172A),
+                    border = BorderStroke(1.dp, BrandBlue),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier.size(42.dp).background(Color(0xFF1E293B), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.AdminPanelSettings, null, tint = Color(0xFF4ADE80), modifier = Modifier.size(24.dp))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text("ZELVO Owner Admin Panel", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                            Text("Activate / Deactivate shops • Live Online monitor", color = Color.White.copy(alpha = 0.78f), fontSize = 11.5.sp)
+                        }
+                        Icon(Icons.Default.ChevronRight, null, tint = Color.White)
+                    }
+                }
             }
         }
 
@@ -163,7 +194,7 @@ fun MoreHubScreen(
             }
         }
         item {
-            Text("LankaPOS v${BuildConfig.VERSION_NAME} • Offline-First Room SQLite", style = MaterialTheme.typography.labelSmall, color = InkSubtle, modifier = Modifier.padding(4.dp))
+            Text("ZELVO v${BuildConfig.VERSION_NAME} • Smart POS & Billing", style = MaterialTheme.typography.labelSmall, color = InkSubtle, modifier = Modifier.padding(4.dp))
         }
     }
 

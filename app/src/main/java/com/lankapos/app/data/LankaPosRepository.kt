@@ -34,7 +34,7 @@ class LankaPosRepository(val db: LankaPosDatabase) {
         val now = System.currentTimeMillis()
         val shop = ShopEntity(
             id = "default_shop",
-            name = "My LankaPOS Shop",
+            name = "My ZELVO Shop",
             businessType = "Grocery & Retail",
             currency = Money.DEFAULT_CURRENCY,
             timeZone = Money.DEFAULT_TIMEZONE,
@@ -49,7 +49,7 @@ class LankaPosRepository(val db: LankaPosDatabase) {
             db.branchDao().upsert(
                 BranchEntity(id = "main", shopId = shop.id, name = "Main Branch", isDefault = true, updatedAt = now)
             )
-            // Seed a few quick-start sample products ONLY if DB is brand new? No — keep catalog genuinely clean & empty!
+            // Keep catalog clean & empty on fresh installs
         }
         return shop
     }
@@ -86,6 +86,34 @@ class LankaPosRepository(val db: LankaPosDatabase) {
                 )
             }
             db.auditAndSyncDao().enqueue(SyncRecordEntity(id("syn"), "products", doc.id, "UPSERT", createdAt = now))
+        }
+    }
+
+    /** Inserts or updates an entire batch of products in ONE atomic SQLite transaction (instant even at 50k+ rows). */
+    suspend fun saveProductsBatchAtomic(products: List<ProductEntity>, actorName: String = "Owner") {
+        if (products.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val docs = products.mapIndexed { i, p ->
+            p.copy(
+                id = p.id.ifBlank { id("prd") },
+                updatedAt = now + i,
+                syncStatus = SyncStatus.PENDING
+            )
+        }
+        db.withTransaction {
+            val existingIds = docs.map { it.id }.chunked(400).flatMap { db.productDao().getByIds(it) }.map { it.id }.toHashSet()
+            docs.chunked(400).forEach { db.productDao().upsertAll(it) }
+            val movements = docs.filter { it.id !in existingIds && it.stockQty != 0.0 }.map { doc ->
+                StockMovementEntity(
+                    id = id("mov"), shopId = doc.shopId, branchId = doc.branchId,
+                    productId = doc.id, productName = doc.name, type = "OPENING",
+                    qtyDelta = doc.stockQty, reason = "Opening stock",
+                    actorName = actorName, createdAt = now
+                )
+            }
+            if (movements.isNotEmpty()) {
+                movements.chunked(400).forEach { db.stockDao().insertMovements(it) }
+            }
         }
     }
 

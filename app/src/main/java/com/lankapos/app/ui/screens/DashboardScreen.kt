@@ -28,7 +28,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.lankapos.app.core.MediaStoreHelper
+import androidx.compose.ui.res.painterResource
+import com.lankapos.app.R
 import com.lankapos.app.core.Money
 import com.lankapos.app.data.cloud.CloudSyncState
 import com.lankapos.app.data.local.CashDrawerSessionEntity
@@ -36,6 +37,7 @@ import com.lankapos.app.data.local.ShopEntity
 import com.lankapos.app.i18n.LocalAppStrings
 import com.lankapos.app.ui.components.PosCard
 import com.lankapos.app.ui.components.StatusBadge
+import com.lankapos.app.ui.components.rememberCachedBitmap
 import com.lankapos.app.ui.theme.*
 import com.lankapos.app.ui.viewmodel.CloudUserInfo
 import com.lankapos.app.ui.viewmodel.DashboardSummary
@@ -47,6 +49,9 @@ fun DashboardScreen(
     openSession: CashDrawerSessionEntity?,
     activeCashier: String,
     currentUser: CloudUserInfo?,
+    isSuperAdmin: Boolean,
+    globalBanner: String,
+    adminNotice: String,
     syncState: CloudSyncState,
     pendingSyncCount: Int,
     lastSyncMs: Long,
@@ -62,6 +67,7 @@ fun DashboardScreen(
     onOpenLock: () -> Unit,
     onOpenSignIn: () -> Unit,
     onOpenSync: () -> Unit,
+    onOpenAdminPanel: () -> Unit,
     onSyncNow: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -85,7 +91,7 @@ fun DashboardScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header with unmistakable Sign In button / Signed-in Account Avatar
+        // Header with ZELVO/Shop Logo, Owner Admin shortcut (strictly owner-only), and Sign In / Account Avatar
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -93,11 +99,18 @@ fun DashboardScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val logoBmp = remember(shop.logoPath) { if (shop.logoPath.isNotBlank()) MediaStoreHelper.loadBitmap(shop.logoPath) else null }
+                    val logoBmp = rememberCachedBitmap(shop.logoPath, maxPx = 140)
                     if (logoBmp != null) {
                         Image(
                             bitmap = logoBmp.asImageBitmap(),
                             contentDescription = shop.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(10.dp))
+                        )
+                    } else {
+                        Image(
+                            painter = painterResource(R.drawable.zelvo_logo),
+                            contentDescription = "ZELVO",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.size(42.dp).clip(RoundedCornerShape(10.dp))
                         )
@@ -121,6 +134,22 @@ fun DashboardScreen(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (isSuperAdmin) {
+                        Surface(
+                            onClick = onOpenAdminPanel,
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xFF0F172A)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Default.AdminPanelSettings, null, tint = Color(0xFF4ADE80), modifier = Modifier.size(15.dp))
+                                Text("Admin", color = Color.White, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold), maxLines = 1)
+                            }
+                        }
+                    }
                     if (currentUser != null) {
                         Surface(
                             onClick = { showAccountSheet = true },
@@ -129,19 +158,21 @@ fun DashboardScreen(
                             border = BorderStroke(1.dp, BrandBlueTint)
                         ) {
                             Row(
-                                modifier = Modifier.padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+                                modifier = Modifier.padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Box(Modifier.size(26.dp).background(BrandBlue, CircleShape), contentAlignment = Alignment.Center) {
                                     Text(currentUser.initial, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
                                 }
-                                Text(
-                                    currentUser.label.take(10),
-                                    color = BrandBlueDark,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    maxLines = 1
-                                )
+                                if (!isSuperAdmin) {
+                                    Text(
+                                        currentUser.label.take(10),
+                                        color = BrandBlueDark,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     } else {
@@ -160,8 +191,32 @@ fun DashboardScreen(
                             }
                         }
                     }
-                    IconButton(onClick = onOpenLock, modifier = Modifier.size(38.dp)) {
+                    IconButton(onClick = onOpenLock, modifier = Modifier.size(36.dp)) {
                         Icon(Icons.Default.Lock, "Lock", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+        }
+
+        // Optional Global Broadcast Banner or Direct Admin Notice to this shop
+        if (globalBanner.isNotBlank() || adminNotice.isNotBlank()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (globalBanner.isNotBlank()) {
+                        Surface(color = BrandBlueSoft, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, BrandBlueTint), modifier = Modifier.fillMaxWidth()) {
+                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.Campaign, null, tint = BrandBlue, modifier = Modifier.size(20.dp))
+                                Text(globalBanner, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = BrandBlueDark, modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                    if (adminNotice.isNotBlank()) {
+                        Surface(color = AmberBg, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
+                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.NotificationsActive, null, tint = AmberWarn, modifier = Modifier.size(20.dp))
+                                Text(adminNotice, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = Color(0xFF92400E), modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
             }

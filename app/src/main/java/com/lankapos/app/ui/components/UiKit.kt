@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.graphics.Bitmap
 import com.lankapos.app.core.BarcodeUtils
 import com.lankapos.app.core.MediaStoreHelper
 import com.lankapos.app.core.Money
@@ -36,6 +37,27 @@ import com.lankapos.app.data.local.SaleEntity
 import com.lankapos.app.data.local.SaleItemEntity
 import com.lankapos.app.data.local.ShopEntity
 import com.lankapos.app.ui.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * Loads a product/logo thumbnail off the main UI thread backed by MediaStoreHelper's LruCache.
+ * Returns immediately on cache hit (zero flicker) and decodes downsampled RGB_565 on Dispatchers.IO otherwise.
+ */
+@Composable
+fun rememberCachedBitmap(path: String, maxPx: Int = 180): Bitmap? {
+    val cached = remember(path, maxPx) {
+        if (path.isBlank()) null else MediaStoreHelper.getCachedBitmap(path, maxPx)
+    }
+    val loaded by produceState(initialValue = cached, key1 = path, key2 = maxPx) {
+        if (path.isBlank()) {
+            value = null
+        } else if (value == null) {
+            value = withContext(Dispatchers.IO) { MediaStoreHelper.loadBitmap(path, maxPx) }
+        }
+    }
+    return loaded
+}
 
 data class PosDropdownOption(
     val value: String,
@@ -322,9 +344,7 @@ fun ReceiptPreviewCard(
     items: List<SaleItemEntity>,
     modifier: Modifier = Modifier
 ) {
-    val logoBmp = remember(shop.logoPath, shop.showLogo) {
-        if (shop.showLogo && shop.logoPath.isNotBlank()) MediaStoreHelper.loadBitmap(shop.logoPath) else null
-    }
+    val logoBmp = rememberCachedBitmap(if (shop.showLogo) shop.logoPath else "", maxPx = 240)
     val barcodeBmp = remember(sale.invoiceNumber, shop.showBarcode) {
         if (shop.showBarcode) BarcodeUtils.generateBarcodeBitmap(sale.invoiceNumber, 360, 68) else null
     }
@@ -455,7 +475,7 @@ fun ReceiptPreviewCard(
                 Text(shop.receiptFooter, fontSize = (baseSp - 0.5f).sp, color = Color(0xFF334155), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             }
             if (shop.showAppBranding) {
-                Text("Powered by LankaPOS", fontSize = 9.sp, color = Color(0xFF94A3B8), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 2.dp))
+                Text("Powered by ZELVO", fontSize = 9.sp, color = Color(0xFF94A3B8), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 2.dp))
             }
         }
     }

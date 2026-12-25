@@ -101,7 +101,11 @@ data class StaffEntity(
         Index(value = ["shopId", "name"]),
         Index(value = ["shopId", "category"]),
         Index(value = ["shopId", "stockQty"]),
-        Index(value = ["shopId", "expiryDateMillis"])
+        Index(value = ["shopId", "expiryDateMillis"]),
+        Index(value = ["shopId", "isDeleted", "name"], name = "idx_prod_shop_del_name"),
+        Index(value = ["shopId", "isDeleted", "soldCount", "name"], name = "idx_prod_shop_del_sold"),
+        Index(value = ["shopId", "isDeleted", "category"], name = "idx_prod_shop_del_cat"),
+        Index(value = ["shopId", "syncStatus"], name = "idx_prod_shop_sync")
     ]
 )
 data class ProductEntity(
@@ -187,7 +191,14 @@ data class StockTransferEntity(
     val syncStatus: String = SyncStatus.PENDING
 )
 
-@Entity(tableName = "customers", indices = [Index(value = ["shopId", "name"]), Index(value = ["shopId", "phone"])])
+@Entity(
+    tableName = "customers",
+    indices = [
+        Index(value = ["shopId", "name"]),
+        Index(value = ["shopId", "phone"]),
+        Index(value = ["shopId", "syncStatus"], name = "idx_cust_shop_sync")
+    ]
+)
 data class CustomerEntity(
     @PrimaryKey val id: String,
     val shopId: String,
@@ -241,7 +252,8 @@ data class LedgerEntryEntity(
         Index(value = ["shopId", "invoiceNumber"], unique = true),
         Index(value = ["shopId", "createdAt"]),
         Index(value = ["shopId", "customerId"]),
-        Index(value = ["shopId", "status"])
+        Index(value = ["shopId", "status"]),
+        Index(value = ["shopId", "syncStatus"], name = "idx_sales_shop_sync")
     ]
 )
 data class SaleEntity(
@@ -353,7 +365,14 @@ data class PurchaseItemEntity(
     val totalCents: Long
 )
 
-@Entity(tableName = "expenses", indices = [Index("shopId"), Index("createdAt")])
+@Entity(
+    tableName = "expenses",
+    indices = [
+        Index("shopId"),
+        Index("createdAt"),
+        Index(value = ["shopId", "syncStatus"], name = "idx_exp_shop_sync")
+    ]
+)
 data class ExpenseEntity(
     @PrimaryKey val id: String,
     val shopId: String,

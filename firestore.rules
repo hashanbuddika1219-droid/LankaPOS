@@ -1,22 +1,51 @@
 rules_version = '2';
 
 // ===============================================================
-// LankaPOS Cloud Firestore Security Rules (v2 — Prototype)
+// LankaPOS / ZELVO Cloud Firestore Security Rules (v2 — Prototype)
 // ===============================================================
 //
-// Tenant Isolation Model:
-//   Every document belongs strictly to a single Firebase Auth user's
-//   tenant subtree: /users/{uid}/shops/{shopId}/...
+// Tenant Isolation & Server-Side Access Enforcement:
+//   Every operational POS document belongs strictly to a single
+//   Firebase Auth user's tenant subtree: /users/{uid}/shops/{shopId}/...
 //   Only the authenticated owner (request.auth.uid == uid) can read
-//   or write inside that subtree. There are no public collections,
-//   no cross-tenant reads, and no open wildcards.
+//   or write inside that subtree, AND non-admin owners must also pass
+//   server-side `isShopCloudAccessAllowed(uid)` (enforcing global
+//   maintenanceMode, ACTIVE status, cloudSyncAllowed == true, plan
+//   expiry, and requireApprovalForNewShops). Even the Super Admin has
+//   NO cross-tenant read/write access into another user's private
+//   /users/{uid}/shops/... financial documents. There are no public
+//   collections, no cross-tenant reads, and no open wildcards.
+//
+// ZELVO Super Admin Panel & Shop Registry:
+//   - Super Admin authority is derived strictly from the verified
+//     Firebase Auth ID token email claim (`isSuperAdmin()`), never
+//     from client-supplied document fields.
+//   - /registered_shops/{uid}: Shop registry & live telemetry docs
+//     (exact 26 fields). Owners can `get` their own doc, `create` it
+//     with locked-down FREE defaults (honoring global approval toggle),
+//     and `update` only shop-owned telemetry fields (all 7 admin-
+//     controlled fields plus `uid` and `createdAt` are immutable to
+//     non-admins). Non-admin `email` must match `request.auth.token.email`
+//     (or '' when no auth email exists) and cannot claim the Super Admin
+//     email; non-admin telemetry timestamps are capped at
+//     `request.time.toMillis() + 300000` (5 min clock-skew allowance).
+//     Only Super Admin can `list`, manage admin fields, or `delete`.
+//   - /registered_shops_private/{uid}: Strictly Super-Admin-only
+//     private admin notes (exact 3 fields: uid, adminNote, updatedAt).
+//     Shop owners have zero read or write access.
+//   - /app_config/global: Global app control singleton readable via
+//     `get` by any authenticated user (`configId == 'global'`, holding
+//     only non-sensitive app settings & public support contact info),
+//     listable/writable only by Super Admin, never deletable.
 //
 // Offline-First Sync Assumptions (see CloudSyncEngine.kt & Entities.kt):
-//   - Timestamps (createdAt, updatedAt, expiryDateMillis,
-//     manufacturingDateMillis) are stored as Kotlin Long epoch millis
-//     (CEL `int`), NOT Firestore Timestamp objects, and are generated
-//     offline on the device (so `request.time` recency checks are not
-//     applied — queued offline writes may sync hours or days later).
+//   - Operational POS timestamps (createdAt, updatedAt,
+//     expiryDateMillis, manufacturingDateMillis) are stored as Kotlin
+//     Long epoch millis (CEL `int`), NOT Firestore Timestamp objects,
+//     and are generated offline on the device (so `request.time`
+//     recency checks are not applied to POS records — queued offline
+//     writes may sync hours or days later). Telemetry timestamps on
+//     `/registered_shops/{uid}` ARE capped against far-future values.
 //   - Integer monetary amounts (`*Cents`) are strictly `int` and
 //     non-negative (`>= 0`, capped at 9,999,999,999,999 cents), except
 //     `profitCents` which may be negative when selling below cost.
@@ -171,6 +200,54 @@ rules_version = '2';
 //   - auditLogs/{logId}  [append-only]
 //   - returns/{returnId}
 //
+// Path: /registered_shops/{uid}  [ZELVO Shop Registry & Live Telemetry]
+//   Exact fields (26):
+//   Shop-owned / telemetry fields (19):
+//   - uid: string (required, 1..128, == uid, immutable)
+//   - email: string (required, 0..160, empty or valid email; non-admin must match auth token email and != super admin) [PII]
+//   - displayName: string (required, 0..120)
+//   - shopId: string (required, 1..128)
+//   - shopName: string (required, 1..160)
+//   - businessType: string (required, 0..100)
+//   - phone: string (required, 0..40) [PII]
+//   - address: string (required, 0..400) [PII]
+//   - isOnline: bool (required)
+//   - lastSeenAt: int (required, epoch millis; non-admin <= request.time + 5m)
+//   - lastSyncAt: int (required, epoch millis; non-admin <= request.time + 5m)
+//   - productCount: int (required, 0..10000000)
+//   - salesCount: int (required, 0..10000000)
+//   - todaySalesCents: int (required, 0..9999999999999)
+//   - customerCount: int (required, 0..10000000)
+//   - appVersion: string (required, 0..40)
+//   - deviceModel: string (required, 0..120)
+//   - createdAt: int (required, epoch millis, immutable; non-admin <= request.time + 5m on create)
+//   - updatedAt: int (required, epoch millis >= createdAt; non-admin <= request.time + 5m)
+//   Admin-controlled fields (7, immutable to non-admin owners on update):
+//   - status: string (required, enum ACTIVE|SUSPENDED|PENDING)
+//   - plan: string (required, enum FREE|TRIAL|MONTHLY|YEARLY|LIFETIME)
+//   - expiresAt: int | null (required key, 0..9999999999999 or null)
+//   - suspendedReason: string (required, 0..400)
+//   - adminNotice: string (required, 0..400)
+//   - cloudSyncAllowed: bool (required)
+//   - forceSignOutAt: int (required, epoch millis 0..9999999999999)
+//
+// Path: /registered_shops_private/{uid}  [Super-Admin-Only Private Admin Notes]
+//   Exact fields (3):
+//   - uid: string (required, 1..128, == uid, immutable)
+//   - adminNote: string (required, 0..500)
+//   - updatedAt: int (required, epoch millis 0..9999999999999)
+//
+// Path: /app_config/{configId}  [ZELVO Global App Config Singleton; configId == 'global']
+//   Exact fields (8):
+//   - requireApprovalForNewShops: bool (required)
+//   - maintenanceMode: bool (required)
+//   - maintenanceMessage: string (required, 0..400)
+//   - globalBanner: string (required, 0..400)
+//   - ownerSupportPhone: string (required, 0..40)
+//   - ownerSupportEmail: string (required, 0..160, empty or valid email)
+//   - minAppVersion: string (required, 0..40)
+//   - updatedAt: int (required, epoch millis 0..9999999999999)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -271,6 +348,73 @@ service cloud.firestore {
         (prevStatus == 'DRAFT' && nextStatus in ['ORDERED', 'CONFIRMED', 'RETURNED']) ||
         (prevStatus == 'ORDERED' && nextStatus in ['CONFIRMED', 'RETURNED']) ||
         (prevStatus == 'CONFIRMED' && nextStatus == 'RETURNED');
+    }
+
+    // Verified ZELVO Super Admin identity (from Firebase Auth token only).
+    function isSuperAdmin() {
+      return request.auth != null &&
+        'email' in request.auth.token &&
+        request.auth.token.email != null &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'hashanbuddika1219@gmail.com' &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email_verified == true;
+    }
+
+    // Verify client-supplied email strictly matches the Firebase Auth token email
+    // (or is empty when the auth provider supplies no email claim).
+    function matchesAuthEmail(email) {
+      return request.auth != null && (
+        ('email' in request.auth.token && request.auth.token.email != null && request.auth.token.email is string)
+          ? (email is string && email.lower() == request.auth.token.email.lower())
+          : (email == '')
+      );
+    }
+
+    // Cap non-admin telemetry timestamps against far-future manipulation (+5m skew allowance).
+    function isNotFarFutureMillis(val) {
+      return isEpochMillis(val) && val <= request.time.toMillis() + 300000;
+    }
+
+    // Global approval toggle from /app_config/global for newly registered shops.
+    function requiresNewShopApproval() {
+      return exists(/databases/$(database)/documents/app_config/global) &&
+        get(/databases/$(database)/documents/app_config/global).data.get('requireApprovalForNewShops', false) == true;
+    }
+
+    // Global maintenance mode flag from /app_config/global.
+    function isMaintenanceMode() {
+      return exists(/databases/$(database)/documents/app_config/global) &&
+        get(/databases/$(database)/documents/app_config/global).data.get('maintenanceMode', false) == true;
+    }
+
+    // Verify an existing /registered_shops/{uid} document is ACTIVE, allowed to sync, and not expired.
+    function isActiveRegisteredShop(uid) {
+      let reg = get(/databases/$(database)/documents/registered_shops/$(uid)).data;
+      return reg.get('status', '') == 'ACTIVE' &&
+        reg.get('cloudSyncAllowed', false) == true &&
+        (
+          reg.get('expiresAt', null) == null ||
+          reg.get('expiresAt', null) == 0 ||
+          (reg.get('expiresAt', null) is int && reg.get('expiresAt', null) > request.time.toMillis())
+        );
+    }
+
+    // Server-side enforcement of maintenance mode, suspension, cloudSyncAllowed,
+    // plan expiry, and new-shop approval on /users/{uid}/shops/{shopId}/...
+    function isShopCloudAccessAllowed(uid) {
+      return isSuperAdmin() || (
+        !isMaintenanceMode() &&
+        (
+          exists(/databases/$(database)/documents/registered_shops/$(uid))
+            ? isActiveRegisteredShop(uid)
+            : !requiresNewShopApproval()
+        )
+      );
+    }
+
+    function isBoundedInt(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
     }
 
     // ===============================================================
@@ -405,6 +549,7 @@ service cloud.firestore {
         isBoundedString(data.shopId, 1, 128) &&
         data.ownerUid == uid &&
         isBoundedString(data.invoiceNumber, 1, 64) &&
+        data.status is string &&
         data.status in ['COMPLETED', 'PARTIAL', 'CREDIT', 'PARTIAL_RETURN', 'RETURNED', 'CANCELLED'] &&
         isBoundedString(data.customerId, 0, 128) &&
         isBoundedString(data.customerName, 0, 160) &&
@@ -419,6 +564,7 @@ service cloud.firestore {
         isSignedCents(data.profitCents) &&
         isNonNegCents(data.returnedTotalCents) &&
         data.returnedTotalCents <= data.grandTotalCents &&
+        data.paymentMethod is string &&
         data.paymentMethod in ['CASH', 'CARD', 'BANK', 'CREDIT', 'SPLIT'] &&
         isNonNegCents(data.cashPaidCents) &&
         isNonNegCents(data.cardPaidCents) &&
@@ -444,6 +590,7 @@ service cloud.firestore {
         data.shopId == shopId &&
         isBoundedString(data.shopId, 1, 128) &&
         data.ownerUid == uid &&
+        data.category is string &&
         data.category in ['RENT', 'UTILITIES', 'SALARY', 'TRANSPORT', 'SUPPLIES', 'MAINTENANCE', 'OTHER'] &&
         isBoundedString(data.description, 0, 500) &&
         isNonNegCents(data.amountCents) &&
@@ -527,6 +674,7 @@ service cloud.firestore {
         isBoundedString(data.shopId, 1, 128) &&
         data.ownerUid == uid &&
         isBoundedString(data.sessionId, 1, 128) &&
+        data.type is string &&
         data.type in ['CASH_IN', 'CASH_OUT', 'EXPENSE', 'REFUND'] &&
         isNonNegCents(data.amountCents) &&
         isBoundedString(data.reason, 0, 500) &&
@@ -570,6 +718,7 @@ service cloud.firestore {
         isBoundedString(data.purchaseNumber, 1, 64) &&
         isBoundedString(data.supplierId, 1, 128) &&
         isBoundedString(data.supplierName, 1, 160) &&
+        data.status is string &&
         data.status in ['DRAFT', 'ORDERED', 'CONFIRMED', 'RETURNED'] &&
         isNonNegCents(data.totalCents) &&
         isOptionalNonNegCents(data, 'discountCents') &&
@@ -602,6 +751,7 @@ service cloud.firestore {
         data.ownerUid == uid &&
         isBoundedString(data.name, 1, 120) &&
         (!('email' in data) || data.email == '' || isValidEmail(data.email)) &&
+        data.role is string &&
         data.role in ['OWNER', 'MANAGER', 'CASHIER', 'INVENTORY', 'CUSTOM'] &&
         isOptionalBoundedString(data, 'pinHash', 0, 256) &&
         isOptionalBoundedString(data, 'pinSalt', 0, 128) &&
@@ -652,6 +802,74 @@ service cloud.firestore {
         isEpochMillis(data.createdAt);
     }
 
+    function isValidRegisteredShop(data, uid) {
+      return hasExactFields(data, [
+          'uid', 'email', 'displayName', 'shopId', 'shopName',
+          'businessType', 'phone', 'address', 'isOnline',
+          'lastSeenAt', 'lastSyncAt', 'productCount', 'salesCount',
+          'todaySalesCents', 'customerCount', 'appVersion', 'deviceModel',
+          'createdAt', 'updatedAt',
+          'status', 'plan', 'expiresAt', 'suspendedReason',
+          'adminNotice', 'cloudSyncAllowed', 'forceSignOutAt'
+        ]) &&
+        data.uid == uid &&
+        isBoundedString(data.uid, 1, 128) &&
+        isBoundedString(data.email, 0, 160) &&
+        (data.email == '' || isValidEmail(data.email)) &&
+        isBoundedString(data.displayName, 0, 120) &&
+        isBoundedString(data.shopId, 1, 128) &&
+        isBoundedString(data.shopName, 1, 160) &&
+        isBoundedString(data.businessType, 0, 100) &&
+        isBoundedString(data.phone, 0, 40) &&
+        isBoundedString(data.address, 0, 400) &&
+        data.isOnline is bool &&
+        isEpochMillis(data.lastSeenAt) &&
+        isEpochMillis(data.lastSyncAt) &&
+        isBoundedInt(data.productCount, 0, 10000000) &&
+        isBoundedInt(data.salesCount, 0, 10000000) &&
+        isNonNegCents(data.todaySalesCents) &&
+        isBoundedInt(data.customerCount, 0, 10000000) &&
+        isBoundedString(data.appVersion, 0, 40) &&
+        isBoundedString(data.deviceModel, 0, 120) &&
+        isEpochMillis(data.createdAt) &&
+        isEpochMillis(data.updatedAt) &&
+        data.updatedAt >= data.createdAt &&
+        data.status is string &&
+        data.status in ['ACTIVE', 'SUSPENDED', 'PENDING'] &&
+        data.plan is string &&
+        data.plan in ['FREE', 'TRIAL', 'MONTHLY', 'YEARLY', 'LIFETIME'] &&
+        isNullableEpochMillis(data.expiresAt) &&
+        isBoundedString(data.suspendedReason, 0, 400) &&
+        isBoundedString(data.adminNotice, 0, 400) &&
+        data.cloudSyncAllowed is bool &&
+        isEpochMillis(data.forceSignOutAt);
+    }
+
+    function isValidRegisteredShopPrivate(data, uid) {
+      return hasExactFields(data, ['uid', 'adminNote', 'updatedAt']) &&
+        data.uid == uid &&
+        isBoundedString(data.uid, 1, 128) &&
+        isBoundedString(data.adminNote, 0, 500) &&
+        isEpochMillis(data.updatedAt);
+    }
+
+    function isValidAppConfig(data) {
+      return hasExactFields(data, [
+          'requireApprovalForNewShops', 'maintenanceMode', 'maintenanceMessage',
+          'globalBanner', 'ownerSupportPhone', 'ownerSupportEmail',
+          'minAppVersion', 'updatedAt'
+        ]) &&
+        data.requireApprovalForNewShops is bool &&
+        data.maintenanceMode is bool &&
+        isBoundedString(data.maintenanceMessage, 0, 400) &&
+        isBoundedString(data.globalBanner, 0, 400) &&
+        isBoundedString(data.ownerSupportPhone, 0, 40) &&
+        isBoundedString(data.ownerSupportEmail, 0, 160) &&
+        (data.ownerSupportEmail == '' || isValidEmail(data.ownerSupportEmail)) &&
+        isBoundedString(data.minAppVersion, 0, 40) &&
+        isEpochMillis(data.updatedAt);
+    }
+
     // ===============================================================
     // Default Deny All Paths
     // ===============================================================
@@ -663,148 +881,253 @@ service cloud.firestore {
     // Owner-Isolated Shop Tenant Subtree
     // ===============================================================
     match /users/{uid}/shops/{shopId} {
-      allow read: if isOwner(uid);
+      allow read: if isOwner(uid) && isShopCloudAccessAllowed(uid);
       allow create: if isOwner(uid) &&
+        isShopCloudAccessAllowed(uid) &&
         isValidShop(request.resource.data, uid, shopId);
       allow update: if isOwner(uid) &&
+        isShopCloudAccessAllowed(uid) &&
         areImmutableFieldsUnchanged(['id', 'ownerUid']) &&
         isValidShop(request.resource.data, uid, shopId);
-      allow delete: if isOwner(uid);
+      allow delete: if isOwner(uid) && isShopCloudAccessAllowed(uid);
 
       // --- Active CloudSyncEngine Subcollections ---
 
       match /products/{productId} {
-        allow read: if isOwner(uid);
+        allow read: if isOwner(uid) && isShopCloudAccessAllowed(uid);
         allow create: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           isValidProduct(request.resource.data, uid, shopId, productId);
         allow update: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid']) &&
           isValidProduct(request.resource.data, uid, shopId, productId);
-        allow delete: if isOwner(uid);
+        allow delete: if isOwner(uid) && isShopCloudAccessAllowed(uid);
       }
 
       match /customers/{customerId} {
-        allow read: if isOwner(uid);
+        allow read: if isOwner(uid) && isShopCloudAccessAllowed(uid);
         allow create: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           isValidCustomer(request.resource.data, uid, shopId, customerId);
         allow update: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid']) &&
           isValidCustomer(request.resource.data, uid, shopId, customerId);
-        allow delete: if isOwner(uid);
+        allow delete: if isOwner(uid) && isShopCloudAccessAllowed(uid);
       }
 
       match /sales/{saleId} {
-        allow read: if isOwner(uid);
+        allow read: if isOwner(uid) && isShopCloudAccessAllowed(uid);
         allow create: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           isValidSale(request.resource.data, uid, shopId, saleId);
         allow update: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid', 'createdAt']) &&
-          isValidSaleStatusTransition(resource.data.status, request.resource.data.status) &&
-          isValidSale(request.resource.data, uid, shopId, saleId);
+          isValidSale(request.resource.data, uid, shopId, saleId) &&
+          isValidSaleStatusTransition(resource.data.status, request.resource.data.status);
         // Preserve financial history; use status='CANCELLED'/'RETURNED' instead.
         allow delete: if false;
       }
 
       match /expenses/{expenseId} {
-        allow read: if isOwner(uid);
+        allow read: if isOwner(uid) && isShopCloudAccessAllowed(uid);
         allow create: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           isValidExpense(request.resource.data, uid, shopId, expenseId);
         allow update: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid', 'createdAt']) &&
           isValidExpense(request.resource.data, uid, shopId, expenseId);
-        allow delete: if isOwner(uid);
+        allow delete: if isOwner(uid) && isShopCloudAccessAllowed(uid);
       }
 
       // --- Optional Future Subcollections ---
 
       match /branches/{branchId} {
-        allow read: if isOwner(uid);
+        allow read: if isOwner(uid) && isShopCloudAccessAllowed(uid);
         allow create: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           isValidBranch(request.resource.data, uid, shopId, branchId);
         allow update: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid']) &&
           isValidBranch(request.resource.data, uid, shopId, branchId);
-        allow delete: if isOwner(uid);
+        allow delete: if isOwner(uid) && isShopCloudAccessAllowed(uid);
       }
 
       match /batches/{batchId} {
-        allow read: if isOwner(uid);
+        allow read: if isOwner(uid) && isShopCloudAccessAllowed(uid);
         allow create: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           isValidBatch(request.resource.data, uid, shopId, batchId);
         allow update: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid']) &&
           isValidBatch(request.resource.data, uid, shopId, batchId);
-        allow delete: if isOwner(uid);
+        allow delete: if isOwner(uid) && isShopCloudAccessAllowed(uid);
       }
 
       match /stockTransfers/{transferId} {
-        allow read: if isOwner(uid);
+        allow read: if isOwner(uid) && isShopCloudAccessAllowed(uid);
         allow create: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           isValidStockTransfer(request.resource.data, uid, shopId, transferId);
         allow update: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid', 'createdAt']) &&
           isValidStockTransfer(request.resource.data, uid, shopId, transferId);
         allow delete: if false;
       }
 
       match /cashDrawerEntries/{entryId} {
-        allow read: if isOwner(uid);
+        allow read: if isOwner(uid) && isShopCloudAccessAllowed(uid);
         allow create: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           isValidCashDrawerEntry(request.resource.data, uid, shopId, entryId);
         allow update: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid', 'createdAt']) &&
           isValidCashDrawerEntry(request.resource.data, uid, shopId, entryId);
         allow delete: if false;
       }
 
       match /suppliers/{supplierId} {
-        allow read: if isOwner(uid);
+        allow read: if isOwner(uid) && isShopCloudAccessAllowed(uid);
         allow create: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           isValidSupplier(request.resource.data, uid, shopId, supplierId);
         allow update: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid']) &&
           isValidSupplier(request.resource.data, uid, shopId, supplierId);
-        allow delete: if isOwner(uid);
+        allow delete: if isOwner(uid) && isShopCloudAccessAllowed(uid);
       }
 
       match /purchases/{purchaseId} {
-        allow read: if isOwner(uid);
+        allow read: if isOwner(uid) && isShopCloudAccessAllowed(uid);
         allow create: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           isValidPurchase(request.resource.data, uid, shopId, purchaseId);
         allow update: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid', 'createdAt']) &&
-          isValidPurchaseStatusTransition(resource.data.status, request.resource.data.status) &&
-          isValidPurchase(request.resource.data, uid, shopId, purchaseId);
+          isValidPurchase(request.resource.data, uid, shopId, purchaseId) &&
+          isValidPurchaseStatusTransition(resource.data.status, request.resource.data.status);
         allow delete: if false;
       }
 
       match /staff/{staffId} {
-        allow read: if isOwner(uid);
+        allow read: if isOwner(uid) && isShopCloudAccessAllowed(uid);
         allow create: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           isValidStaff(request.resource.data, uid, shopId, staffId);
         allow update: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid']) &&
           isValidStaff(request.resource.data, uid, shopId, staffId);
-        allow delete: if isOwner(uid);
+        allow delete: if isOwner(uid) && isShopCloudAccessAllowed(uid);
       }
 
       match /auditLogs/{logId} {
-        allow read: if isOwner(uid);
+        allow read: if isOwner(uid) && isShopCloudAccessAllowed(uid);
         allow create: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           isValidAuditLog(request.resource.data, uid, shopId, logId);
         // Append-only audit trail.
         allow update, delete: if false;
       }
 
       match /returns/{returnId} {
-        allow read: if isOwner(uid);
+        allow read: if isOwner(uid) && isShopCloudAccessAllowed(uid);
         allow create: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           isValidReturn(request.resource.data, uid, shopId, returnId);
         allow update: if isOwner(uid) &&
+          isShopCloudAccessAllowed(uid) &&
           areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid', 'createdAt']) &&
           isValidReturn(request.resource.data, uid, shopId, returnId);
         allow delete: if false;
       }
+    }
+
+    // ===============================================================
+    // ZELVO Super Admin Panel: Shop Registry & Live Telemetry
+    // ===============================================================
+    match /registered_shops/{uid} {
+      allow get: if isOwner(uid) || isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if (isSuperAdmin() || isOwner(uid)) &&
+        isValidRegisteredShop(request.resource.data, uid) &&
+        (
+          isSuperAdmin() ||
+          (
+            isOwner(uid) &&
+            matchesAuthEmail(request.resource.data.email) &&
+            request.resource.data.email.lower() != 'hashanbuddika1219@gmail.com' &&
+            isNotFarFutureMillis(request.resource.data.createdAt) &&
+            isNotFarFutureMillis(request.resource.data.updatedAt) &&
+            isNotFarFutureMillis(request.resource.data.lastSeenAt) &&
+            isNotFarFutureMillis(request.resource.data.lastSyncAt) &&
+            request.resource.data.plan == 'FREE' &&
+            request.resource.data.expiresAt == null &&
+            request.resource.data.suspendedReason == '' &&
+            request.resource.data.adminNotice == '' &&
+            request.resource.data.cloudSyncAllowed == true &&
+            request.resource.data.forceSignOutAt == 0 &&
+            (
+              requiresNewShopApproval()
+                ? request.resource.data.status == 'PENDING'
+                : request.resource.data.status in ['ACTIVE', 'PENDING']
+            )
+          )
+        );
+      allow update: if (isSuperAdmin() || isOwner(uid)) &&
+        areImmutableFieldsUnchanged(['uid', 'createdAt']) &&
+        isValidRegisteredShop(request.resource.data, uid) &&
+        (
+          isSuperAdmin() ||
+          (
+            isOwner(uid) &&
+            matchesAuthEmail(request.resource.data.email) &&
+            request.resource.data.email.lower() != 'hashanbuddika1219@gmail.com' &&
+            isNotFarFutureMillis(request.resource.data.updatedAt) &&
+            isNotFarFutureMillis(request.resource.data.lastSeenAt) &&
+            isNotFarFutureMillis(request.resource.data.lastSyncAt) &&
+            areImmutableFieldsUnchanged([
+              'uid', 'createdAt', 'status', 'plan', 'expiresAt',
+              'suspendedReason', 'adminNotice',
+              'cloudSyncAllowed', 'forceSignOutAt'
+            ])
+          )
+        );
+      allow delete: if isSuperAdmin();
+    }
+
+    // ===============================================================
+    // ZELVO Super Admin Panel: Strictly Private Admin Notes
+    // ===============================================================
+    match /registered_shops_private/{uid} {
+      allow get, list: if isSuperAdmin();
+      allow create: if isSuperAdmin() &&
+        isValidRegisteredShopPrivate(request.resource.data, uid);
+      allow update: if isSuperAdmin() &&
+        areImmutableFieldsUnchanged(['uid']) &&
+        isValidRegisteredShopPrivate(request.resource.data, uid);
+      allow delete: if isSuperAdmin();
+    }
+
+    // ===============================================================
+    // ZELVO Super Admin Panel: Global App Configuration Singleton
+    // ===============================================================
+    match /app_config/{configId} {
+      allow get: if request.auth != null && configId == 'global';
+      allow list: if isSuperAdmin();
+      allow create, update: if isSuperAdmin() &&
+        configId == 'global' &&
+        isValidAppConfig(request.resource.data);
+      allow delete: if false;
     }
   }
 }

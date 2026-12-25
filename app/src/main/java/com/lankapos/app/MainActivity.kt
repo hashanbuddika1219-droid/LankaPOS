@@ -17,6 +17,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.lankapos.app.hardware.BarcodeScannerDialog
@@ -44,21 +47,36 @@ class MainActivity : ComponentActivity() {
                 else enableEdgeToEdge(SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT), SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT))
             }
             LankaPosTheme(darkTheme = darkMode) {
-                LankaPosRoot(vm)
+                ZelvoRoot(vm)
             }
         }
     }
 }
 
 @Composable
-private fun LankaPosRoot(vm: MainViewModel) {
+private fun ZelvoRoot(vm: MainViewModel) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Live online/offline presence tracking for ZELVO Owner Admin Panel
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> vm.onAppForeground()
+                Lifecycle.Event.ON_STOP -> vm.onAppBackground()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
     val language by vm.language.collectAsStateWithLifecycle()
     val darkMode by vm.darkMode.collectAsStateWithLifecycle()
     val shop by vm.activeShop.collectAsStateWithLifecycle()
     val allShops by vm.allShops.collectAsStateWithLifecycle()
     val summary by vm.dashboardSummary.collectAsStateWithLifecycle()
-    val products by vm.products.collectAsStateWithLifecycle()
+    val productStats by vm.productStats.collectAsStateWithLifecycle()
     val categories by vm.categories.collectAsStateWithLifecycle()
     val customers by vm.customers.collectAsStateWithLifecycle()
     val suppliers by vm.suppliers.collectAsStateWithLifecycle()
@@ -85,6 +103,9 @@ private fun LankaPosRoot(vm: MainViewModel) {
     val ownerPinHash by vm.ownerPinHash.collectAsStateWithLifecycle()
     val activeCashier by vm.activeCashierName.collectAsStateWithLifecycle()
     val currentUser by vm.currentUser.collectAsStateWithLifecycle()
+    val isSuperAdmin by vm.isSuperAdmin.collectAsStateWithLifecycle()
+    val shopAccess by vm.shopAccessState.collectAsStateWithLifecycle()
+    val globalConfig by vm.globalAppConfig.collectAsStateWithLifecycle()
     val authSkippedOffline by vm.authSkippedOffline.collectAsStateWithLifecycle()
     val showLoginGate by vm.showLoginGate.collectAsStateWithLifecycle()
     val syncState by vm.syncState.collectAsStateWithLifecycle()
@@ -122,11 +143,6 @@ private fun LankaPosRoot(vm: MainViewModel) {
 
     CompositionLocalProvider(LocalAppStrings provides stringsFor(language)) {
         val s = LocalAppStrings.current
-        if (isLocked) {
-            val hasPin = ownerPinHash.isNotBlank() || staff.any { it.active && it.pinHash.isNotBlank() }
-            LockScreenOverlay(curShop.name, activeCashier, hasPin, vm::unlockWithPin, vm::unlockIfNoPin)
-            return@CompositionLocalProvider
-        }
 
         val shouldShowWelcome = showLoginGate || (vm.isFirebaseConfigured && currentUser == null && authSkippedOffline == false)
         if (shouldShowWelcome) {
@@ -147,6 +163,36 @@ private fun LankaPosRoot(vm: MainViewModel) {
             return@CompositionLocalProvider
         }
 
+        // Real-time Admin Enforcement Gate (NEVER blocks the Owner Super Admin account!)
+        if (!isSuperAdmin && currentUser != null) {
+            val blockMode = when {
+                globalConfig.maintenanceMode -> "MAINTENANCE"
+                shopAccess.status == "SUSPENDED" -> "SUSPENDED"
+                shopAccess.status == "PENDING" -> "PENDING"
+                shopAccess.isExpired() -> "EXPIRED"
+                else -> null
+            }
+            if (blockMode != null) {
+                AccountAccessGateScreen(
+                    mode = blockMode,
+                    email = currentUser?.email.orEmpty(),
+                    reason = if (blockMode == "MAINTENANCE") globalConfig.maintenanceMessage else shopAccess.suspendedReason,
+                    expiresAt = shopAccess.expiresAt,
+                    supportPhone = globalConfig.ownerSupportPhone,
+                    supportEmail = globalConfig.ownerSupportEmail,
+                    onRefreshStatus = vm::refreshMyAccessStatus,
+                    onSignOut = { vm.signOut(context, openWelcomeAfter = true) }
+                )
+                return@CompositionLocalProvider
+            }
+        }
+
+        if (isLocked) {
+            val hasPin = ownerPinHash.isNotBlank() || staff.any { it.active && it.pinHash.isNotBlank() }
+            LockScreenOverlay(curShop.name, activeCashier, hasPin, vm::unlockWithPin, vm::unlockIfNoPin)
+            return@CompositionLocalProvider
+        }
+
         if (tab == 4 && moreRoute != MoreRoute.HUB) {
             BackHandler { moreRoute = MoreRoute.HUB }
         } else if (tab != 0) {
@@ -154,6 +200,10 @@ private fun LankaPosRoot(vm: MainViewModel) {
         }
 
         fun navigateMore(route: MoreRoute) {
+            if (route == MoreRoute.ADMIN_PANEL && !isSuperAdmin) {
+                vm.notify("Owner access required")
+                return
+            }
             if (route == MoreRoute.REPORTS && !vm.canViewReports) {
                 vm.notify("Your staff role cannot access Financial Reports")
                 return
@@ -208,6 +258,9 @@ private fun LankaPosRoot(vm: MainViewModel) {
                     0 -> DashboardScreen(
                         shop = curShop, summary = summary, openSession = openSession,
                         activeCashier = activeCashier, currentUser = currentUser,
+                        isSuperAdmin = isSuperAdmin,
+                        globalBanner = globalConfig.globalBanner,
+                        adminNotice = shopAccess.adminNotice,
                         syncState = syncState, pendingSyncCount = pendingSync, lastSyncMs = lastSyncMs,
                         onStartBilling = { tab = 1 },
                         onOpenScanner = { tab = 1; scanTarget = vm::handleBarcodeScan; showScanner = true },
@@ -221,38 +274,82 @@ private fun LankaPosRoot(vm: MainViewModel) {
                         onOpenLock = vm::lockNow,
                         onOpenSignIn = vm::openLoginGate,
                         onOpenSync = { navigateMore(MoreRoute.CLOUD) },
+                        onOpenAdminPanel = { navigateMore(MoreRoute.ADMIN_PANEL) },
                         onSyncNow = { vm.syncCloudNow(silent = false) },
                         onSignOut = { vm.signOut(context, openWelcomeAfter = true) }
                     )
-                    1 -> PosScreen(
-                        shop = curShop, products = products, categories = categories, customers = customers,
-                        heldBills = heldBills, cart = cart, isGridMode = gridMode, isCheckingOut = checkingOut,
-                        canApplyDiscount = vm.canApplyDiscount,
-                        onToggleGrid = vm::togglePosGridMode,
-                        onOpenScanner = { scanTarget = vm::handleBarcodeScan; showScanner = true },
-                        onBarcodeEntered = vm::handleBarcodeScan,
-                        onAddProduct = { p, q -> vm.addProductToCart(p, q) },
-                        onAddManualItem = vm::addManualItem,
-                        onUpdateQty = vm::updateCartQty,
-                        onUpdateLine = vm::updateCartLine,
-                        onSetCustomer = vm::setCartCustomer,
-                        onToggleWholesale = vm::toggleWholesale,
-                        onSetBillDiscount = vm::setBillDiscount,
-                        onHoldBill = vm::holdCurrentBill,
-                        onResumeBill = vm::resumeHeldBill,
-                        onDeleteHeldBill = vm::deleteHeldBill,
-                        onClearCart = vm::clearCart,
-                        onCompleteSale = vm::completeSale,
-                        onNotify = vm::notify
-                    )
-                    2 -> InventoryScreen(
-                        shop = curShop, products = products, categories = categories, suppliers = suppliers, movements = movements,
-                        prefillBarcode = prefillBarcode, onConsumePrefill = { prefillBarcode = null },
-                        onOpenScannerForBarcode = { cb -> scanTarget = cb; showScanner = true },
-                        onSaveProduct = vm::saveProduct, onSaveProductsBatch = vm::saveProductsBatch,
-                        onDeleteProduct = vm::deleteProduct,
-                        onAdjustStock = vm::adjustStock, onImportCsv = vm::importCsv, onNotify = vm::notify
-                    )
+                    1 -> {
+                        val posProducts by vm.posProducts.collectAsStateWithLifecycle()
+                        val posTotal by vm.posTotalMatches.collectAsStateWithLifecycle()
+                        val posSearch by vm.posSearch.collectAsStateWithLifecycle()
+                        val posCat by vm.posCategory.collectAsStateWithLifecycle()
+                        PosScreen(
+                            shop = curShop,
+                            products = posProducts,
+                            totalMatches = posTotal,
+                            totalCatalogCount = productStats.totalCount,
+                            search = posSearch,
+                            selectedCat = posCat,
+                            categories = categories,
+                            customers = customers,
+                            heldBills = heldBills,
+                            cart = cart,
+                            isGridMode = gridMode,
+                            isCheckingOut = checkingOut,
+                            canApplyDiscount = vm.canApplyDiscount,
+                            onSearchChange = vm::setPosSearch,
+                            onCategoryChange = vm::setPosCategory,
+                            onLoadMore = vm::loadMorePosProducts,
+                            onFindByBarcode = vm::findProductByBarcodeAsync,
+                            onToggleGrid = vm::togglePosGridMode,
+                            onOpenScanner = { scanTarget = vm::handleBarcodeScan; showScanner = true },
+                            onBarcodeEntered = vm::handleBarcodeScan,
+                            onAddProduct = { p, q -> vm.addProductToCart(p, q) },
+                            onAddManualItem = vm::addManualItem,
+                            onUpdateQty = vm::updateCartQty,
+                            onUpdateLine = vm::updateCartLine,
+                            onSetCustomer = vm::setCartCustomer,
+                            onToggleWholesale = vm::toggleWholesale,
+                            onSetBillDiscount = vm::setBillDiscount,
+                            onHoldBill = vm::holdCurrentBill,
+                            onResumeBill = vm::resumeHeldBill,
+                            onDeleteHeldBill = vm::deleteHeldBill,
+                            onClearCart = vm::clearCart,
+                            onCompleteSale = vm::completeSale,
+                            onNotify = vm::notify
+                        )
+                    }
+                    2 -> {
+                        val invProducts by vm.inventoryProducts.collectAsStateWithLifecycle()
+                        val invTotal by vm.inventoryTotalMatches.collectAsStateWithLifecycle()
+                        val invSearch by vm.invSearch.collectAsStateWithLifecycle()
+                        val invTab by vm.invTab.collectAsStateWithLifecycle()
+                        InventoryScreen(
+                            shop = curShop,
+                            products = invProducts,
+                            totalMatches = invTotal,
+                            stats = productStats,
+                            search = invSearch,
+                            tab = invTab,
+                            categories = categories,
+                            suppliers = suppliers,
+                            movements = movements,
+                            prefillBarcode = prefillBarcode,
+                            onConsumePrefill = { prefillBarcode = null },
+                            onSearchChange = vm::setInvSearch,
+                            onTabChange = vm::setInvTab,
+                            onLoadMore = vm::loadMoreInventoryProducts,
+                            onFindByBarcode = vm::findProductByBarcodeAsync,
+                            onExportAllProducts = vm::getAllProductsForExport,
+                            onOpenScannerForBarcode = { cb -> scanTarget = cb; showScanner = true },
+                            onSaveProduct = vm::saveProduct,
+                            onSaveProductsBatch = vm::saveProductsBatch,
+                            onDeleteProduct = vm::deleteProduct,
+                            onAdjustStock = vm::adjustStock,
+                            onImportCsv = vm::importCsv,
+                            onNotify = vm::notify
+                        )
+                    }
                     3 -> CustomersScreen(
                         shop = curShop, customers = customers, ledger = ledger, sales = sales,
                         onSave = vm::saveCustomer, onDelete = vm::deleteCustomer, onPayDebt = vm::payCustomerDebt,
@@ -271,6 +368,25 @@ private fun LankaPosRoot(vm: MainViewModel) {
                             onSignOut = { vm.signOut(context, openWelcomeAfter = true) },
                             onLockNow = vm::lockNow
                         )
+                        MoreRoute.ADMIN_PANEL -> {
+                            val registeredShops by vm.allRegisteredShops.collectAsStateWithLifecycle()
+                            val adminBusy by vm.adminLoading.collectAsStateWithLifecycle()
+                            val adminErr by vm.adminError.collectAsStateWithLifecycle()
+                            OwnerAdminPanelScreen(
+                                currentUser = currentUser,
+                                shops = registeredShops,
+                                globalConfig = globalConfig,
+                                isLoading = adminBusy,
+                                errorMessage = adminErr,
+                                onStartWatch = vm::startAdminWatch,
+                                onStopWatch = vm::stopAdminWatch,
+                                onQuickSetStatus = vm::adminQuickSetShopStatus,
+                                onUpdateShop = vm::adminUpdateShop,
+                                onDeleteShop = vm::adminDeleteShop,
+                                onSaveGlobalConfig = vm::adminSaveGlobalConfig,
+                                onBack = { moreRoute = MoreRoute.HUB }
+                            )
+                        }
                         MoreRoute.BILLS -> BillsAndReturnsScreen(
                             shop = curShop, sales = sales, allItems = saleItems, canRefund = vm.canRefundCancel,
                             onBack = { moreRoute = MoreRoute.HUB },
@@ -280,15 +396,18 @@ private fun LankaPosRoot(vm: MainViewModel) {
                             onCancelSale = vm::cancelSale,
                             onNotify = vm::notify
                         )
-                        MoreRoute.SUPPLIERS -> SuppliersAndPurchasesScreen(
-                            shop = curShop, suppliers = suppliers, purchases = purchases, products = products,
-                            onBack = { moreRoute = MoreRoute.HUB },
-                            onSaveSupplier = vm::saveSupplier,
-                            onDeleteSupplier = vm::deleteSupplier,
-                            onPaySupplier = vm::paySupplierDebt,
-                            onCreatePurchase = vm::createPurchase,
-                            onReceivePo = vm::receivePo
-                        )
+                        MoreRoute.SUPPLIERS -> {
+                            val pickerProds by vm.pickerProducts.collectAsStateWithLifecycle()
+                            SuppliersAndPurchasesScreen(
+                                shop = curShop, suppliers = suppliers, purchases = purchases, products = pickerProds,
+                                onBack = { moreRoute = MoreRoute.HUB },
+                                onSaveSupplier = vm::saveSupplier,
+                                onDeleteSupplier = vm::deleteSupplier,
+                                onPaySupplier = vm::paySupplierDebt,
+                                onCreatePurchase = vm::createPurchase,
+                                onReceivePo = vm::receivePo
+                            )
+                        }
                         MoreRoute.DRAWER -> ExpensesAndDrawerScreen(
                             shop = curShop, expenses = expenses, openSession = openSession,
                             sessions = sessions, entries = drawerEntries, initialTab = drawerInitialTab,
@@ -297,9 +416,18 @@ private fun LankaPosRoot(vm: MainViewModel) {
                             onOpenSession = vm::openDrawerSession, onCashMove = vm::drawerCashMove,
                             onCloseSession = vm::closeDrawerSession
                         )
-                        MoreRoute.REPORTS -> ReportsScreen(curShop, products, sales, expenses, customers, suppliers, { moreRoute = MoreRoute.HUB }, vm::notify)
-                        MoreRoute.BRANCHES -> BranchesScreen(curShop, branches, products, transfers, { moreRoute = MoreRoute.HUB }, vm::selectBranch, vm::saveBranch, vm::deleteBranch, vm::transferStock)
-                        MoreRoute.BATCHES -> BatchesScreen(curShop, products, batches, { moreRoute = MoreRoute.HUB }, vm::saveBatch, vm::deleteBatch)
+                        MoreRoute.REPORTS -> {
+                            val pickerProds by vm.pickerProducts.collectAsStateWithLifecycle()
+                            ReportsScreen(curShop, pickerProds, sales, expenses, customers, suppliers, { moreRoute = MoreRoute.HUB }, vm::notify)
+                        }
+                        MoreRoute.BRANCHES -> {
+                            val pickerProds by vm.pickerProducts.collectAsStateWithLifecycle()
+                            BranchesScreen(curShop, branches, pickerProds, transfers, { moreRoute = MoreRoute.HUB }, vm::selectBranch, vm::saveBranch, vm::deleteBranch, vm::transferStock)
+                        }
+                        MoreRoute.BATCHES -> {
+                            val pickerProds by vm.pickerProducts.collectAsStateWithLifecycle()
+                            BatchesScreen(curShop, pickerProds, batches, { moreRoute = MoreRoute.HUB }, vm::saveBatch, vm::deleteBatch)
+                        }
                         MoreRoute.RECEIPT_DESIGN -> ReceiptCustomizerScreen(curShop, vm::updateShop, { moreRoute = MoreRoute.HUB }, vm::notify)
                         MoreRoute.PRINTER -> PrinterSetupScreen(
                             shop = curShop,
@@ -333,7 +461,7 @@ private fun LankaPosRoot(vm: MainViewModel) {
                                 { moreRoute = MoreRoute.RECEIPT_DESIGN }, { moreRoute = MoreRoute.HUB }, vm::notify
                             )
                         }
-                        MoreRoute.STATUS -> SystemStatusScreen(curShop, vm.isFirebaseConfigured, currentUser?.email.orEmpty(), lastSyncMs, pendingSync, products.size, sales.size, customers.size) { moreRoute = MoreRoute.HUB }
+                        MoreRoute.STATUS -> SystemStatusScreen(curShop, vm.isFirebaseConfigured, currentUser?.email.orEmpty(), lastSyncMs, pendingSync, productStats.totalCount, sales.size, customers.size) { moreRoute = MoreRoute.HUB }
                     }
                 }
             }

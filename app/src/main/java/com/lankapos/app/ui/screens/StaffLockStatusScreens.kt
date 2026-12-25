@@ -287,7 +287,7 @@ fun SystemStatusScreen(
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         TopBarHeader("System Status", onBack)
         LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item { StatusRow("App Version", "LankaPOS v${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.RELEASE})") }
+            item { StatusRow("App Version", "ZELVO v${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.RELEASE})") }
             item { StatusRow("Database Engine", "Room SQLite (WAL mode) — Offline First ✓") }
             item { StatusRow("Network", if (isOnline) "Online" else "Offline (Billing still works!)") }
             item {

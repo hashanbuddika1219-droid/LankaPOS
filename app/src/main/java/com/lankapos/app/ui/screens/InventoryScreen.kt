@@ -39,6 +39,7 @@ import com.lankapos.app.core.MediaStoreHelper
 import com.lankapos.app.core.Money
 import com.lankapos.app.core.UnitUtils
 import com.lankapos.app.data.local.ProductEntity
+import com.lankapos.app.data.local.ProductStatsRow
 import com.lankapos.app.data.local.ShopEntity
 import com.lankapos.app.data.local.StockMovementEntity
 import com.lankapos.app.data.local.SupplierEntity
@@ -52,6 +53,7 @@ import com.lankapos.app.ui.components.PosDropdownField
 import com.lankapos.app.ui.components.PosDropdownOption
 import com.lankapos.app.ui.components.StatusBadge
 import com.lankapos.app.ui.components.TopBarHeader
+import com.lankapos.app.ui.components.rememberCachedBitmap
 import com.lankapos.app.ui.theme.*
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -84,11 +86,20 @@ private data class ProductDraftRow(
 fun InventoryScreen(
     shop: ShopEntity,
     products: List<ProductEntity>,
+    totalMatches: Int,
+    stats: ProductStatsRow,
+    search: String,
+    tab: Int,
     categories: List<String>,
     suppliers: List<SupplierEntity>,
     movements: List<StockMovementEntity>,
     prefillBarcode: String?,
     onConsumePrefill: () -> Unit,
+    onSearchChange: (String) -> Unit,
+    onTabChange: (Int) -> Unit,
+    onLoadMore: () -> Unit,
+    onFindByBarcode: suspend (String) -> ProductEntity?,
+    onExportAllProducts: suspend () -> List<ProductEntity>,
     onOpenScannerForBarcode: ((String) -> Unit) -> Unit,
     onSaveProduct: (ProductEntity) -> Unit,
     onSaveProductsBatch: (List<ProductEntity>) -> Unit,
@@ -101,9 +112,7 @@ fun InventoryScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val cur = shop.currency
-    var search by remember { mutableStateOf("") }
-    var tab by remember { mutableIntStateOf(0) } // 0=All, 1=Low, 2=Out, 3=Expiring, 4=Expired, 5=Movements
-    var limit by remember(search, tab) { mutableIntStateOf(80) }
+    val listState = rememberLazyListState()
     var showRapidAdd by remember { mutableStateOf(false) }
     var rapidInitialBarcode by remember { mutableStateOf<String?>(null) }
     var editingProduct by remember { mutableStateOf<ProductEntity?>(null) }
@@ -128,6 +137,16 @@ fun InventoryScreen(
         }
     }
 
+    val shouldLoadMore by remember(products.size, totalMatches) {
+        derivedStateOf {
+            val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            products.size < totalMatches && last >= products.size - 10
+        }
+    }
+    LaunchedEffect(shouldLoadMore) {
+        if (shouldLoadMore) onLoadMore()
+    }
+
     val categoryOptions = remember(categories) {
         (categories.filter { it != "All" } + UnitUtils.DEFAULT_CATEGORIES)
             .distinctBy { it.lowercase() }
@@ -144,10 +163,10 @@ fun InventoryScreen(
         RapidProductEntryScreen(
             cur = cur,
             shopId = shop.id,
-            existingProducts = products,
             initialBarcode = rapidInitialBarcode,
             categoryOptions = categoryOptions,
             supplierOptions = supplierOptions,
+            onFindByBarcode = onFindByBarcode,
             onScanBarcode = onOpenScannerForBarcode,
             onSaveBatch = onSaveProductsBatch,
             onNotify = onNotify,
@@ -178,33 +197,6 @@ fun InventoryScreen(
         return
     }
 
-    val now = remember { System.currentTimeMillis() }
-    val thirtyDays = remember(now) { now + 30L * 86_400_000L }
-    val stockVal = remember(products) {
-        products.sumOf {
-            if (it.stockQty > 0) {
-                val unitRate = if (it.purchasePriceCents > 0L) it.purchasePriceCents else it.sellingPriceCents
-                Money.multiplyQtyCents(it.stockQty, unitRate)
-            } else 0L
-        }
-    }
-
-    val filtered = remember(products, search, tab, now, thirtyDays) {
-        val q = search.trim()
-        products.filter { p ->
-            val qOk = q.isEmpty() || p.name.contains(q, true) || p.barcode.contains(q, true) || p.sku.contains(q, true) || p.extraBarcodes.contains(q, true)
-            val tOk = when (tab) {
-                1 -> p.stockQty > 0 && p.stockQty <= p.minStock
-                2 -> p.stockQty <= 0
-                3 -> p.expiryDateMillis != null && p.expiryDateMillis in now..thirtyDays
-                4 -> p.expiryDateMillis != null && p.expiryDateMillis in 1 until now
-                else -> true
-            }
-            qOk && tOk
-        }
-    }
-    val visible = remember(filtered, limit) { filtered.take(limit) }
-
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(Modifier.fillMaxSize()) {
             Surface(color = MaterialTheme.colorScheme.surface) {
@@ -212,16 +204,19 @@ fun InventoryScreen(
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(Modifier.weight(1f)) {
                             Text(s.navInventory, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold))
-                            val countText = if (products.size == 1) "1 item" else "${products.size} items"
-                            Text("$countText • Value: ${Money.format(stockVal, cur)}", style = MaterialTheme.typography.labelSmall, color = InkSubtle)
+                            val countText = if (stats.totalCount == 1) "1 item" else "${stats.totalCount} items"
+                            Text("$countText • Value: ${Money.format(stats.stockValueCents, cur)}", style = MaterialTheme.typography.labelSmall, color = InkSubtle)
                         }
                         Row {
                             IconButton(onClick = { csvLauncher.launch(arrayOf("text/*", "application/csv", "*/*")) }) {
                                 Icon(Icons.Default.UploadFile, "Import CSV", tint = BrandBlue)
                             }
                             IconButton(onClick = {
-                                ReceiptAndReportExporter.exportInventoryExcelCsv(context, products)
-                                    .onFailure { onNotify("Export failed") }
+                                scope.launch {
+                                    val all = onExportAllProducts()
+                                    ReceiptAndReportExporter.exportInventoryExcelCsv(context, all)
+                                        .onFailure { onNotify("Export failed") }
+                                }
                             }) {
                                 Icon(Icons.Default.Download, "Export Excel CSV", tint = BrandBlue)
                             }
@@ -229,12 +224,12 @@ fun InventoryScreen(
                     }
                     OutlinedTextField(
                         value = search,
-                        onValueChange = { search = it },
+                        onValueChange = onSearchChange,
                         placeholder = { Text("Search name, SKU, barcode") },
                         leadingIcon = { Icon(Icons.Default.Search, null, tint = BrandBlue) },
                         trailingIcon = {
                             if (search.isNotEmpty()) {
-                                IconButton(onClick = { search = "" }) { Icon(Icons.Default.Close, "Clear") }
+                                IconButton(onClick = { onSearchChange("") }) { Icon(Icons.Default.Close, "Clear") }
                             }
                         },
                         singleLine = true,
@@ -242,8 +237,15 @@ fun InventoryScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(s.all, s.lowStock, s.outOfStock, s.expiringSoon, s.expired, "Movements").forEachIndexed { i, label ->
-                            item { PosChip(label = label, selected = tab == i, onClick = { tab = i }) }
+                        listOf(
+                            "${s.all} (${stats.totalCount})",
+                            "${s.lowStock} (${stats.lowStockCount})",
+                            "${s.outOfStock} (${stats.outOfStockCount})",
+                            "${s.expiringSoon} (${stats.expiringCount})",
+                            "${s.expired} (${stats.expiredCount})",
+                            "Movements"
+                        ).forEachIndexed { i, label ->
+                            item { PosChip(label = label, selected = tab == i, onClick = { onTabChange(i) }) }
                         }
                     }
                 }
@@ -255,7 +257,7 @@ fun InventoryScreen(
                     EmptyBox(Icons.Default.History, "No stock movements yet", "Sales, purchases, and adjustments appear here.")
                 } else {
                     LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(movements, key = { it.id }) { m ->
+                        items(movements, key = { it.id }, contentType = { "movement" }) { m ->
                             val pos = m.qtyDelta >= 0
                             PosCard {
                                 Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -270,11 +272,15 @@ fun InventoryScreen(
                         }
                     }
                 }
-            } else if (visible.isEmpty()) {
+            } else if (products.isEmpty()) {
                 EmptyBox(Icons.Default.Inventory2, "No products yet", "Tap + Add Items to scan & add products rapidly, or import CSV.")
             } else {
-                LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 92.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(visible, key = { it.id }) { p ->
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 92.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(products, key = { it.id }, contentType = { "inv_card" }) { p ->
                         PosCard(onClick = { editingProduct = p }) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -311,10 +317,10 @@ fun InventoryScreen(
                             }
                         }
                     }
-                    if (filtered.size > visible.size) {
-                        item {
-                            OutlinedButton(onClick = { limit += 80 }, modifier = Modifier.fillMaxWidth()) {
-                                Text("Load more (${visible.size} of ${filtered.size})")
+                    if (totalMatches > products.size) {
+                        item(key = "inv_load_more") {
+                            OutlinedButton(onClick = onLoadMore, modifier = Modifier.fillMaxWidth()) {
+                                Text("Load more (${products.size} of $totalMatches)")
                             }
                         }
                     }
@@ -465,10 +471,10 @@ fun InventoryScreen(
 private fun RapidProductEntryScreen(
     cur: String,
     shopId: String,
-    existingProducts: List<ProductEntity>,
     initialBarcode: String?,
     categoryOptions: List<PosDropdownOption>,
     supplierOptions: List<PosDropdownOption>,
+    onFindByBarcode: suspend (String) -> ProductEntity?,
     onScanBarcode: ((String) -> Unit) -> Unit,
     onSaveBatch: (List<ProductEntity>) -> Unit,
     onNotify: (String) -> Unit,
@@ -547,9 +553,11 @@ private fun RapidProductEntryScreen(
         onScanBarcode { code ->
             val clean = code.trim()
             if (clean.isEmpty()) return@onScanBarcode
-            val dup = existingProducts.firstOrNull { it.barcode.equals(clean, true) }
-            if (dup != null) {
-                onNotify("Already in inventory: ${dup.name}")
+            scope.launch {
+                val dup = onFindByBarcode(clean)
+                if (dup != null) {
+                    onNotify("Already in inventory: ${dup.name}")
+                }
             }
             val last = rows.lastOrNull()
             if (last != null && !last.isSaved && last.barcode.isBlank() && last.name.isBlank()) {
@@ -805,7 +813,7 @@ private fun RapidProductEntryScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    val bmp = remember(row.imagePath) { if (row.imagePath.isNotBlank()) MediaStoreHelper.loadBitmap(row.imagePath) else null }
+                                    val bmp = rememberCachedBitmap(row.imagePath, maxPx = 140)
                                     if (bmp != null) {
                                         Image(
                                             bitmap = bmp.asImageBitmap(),
@@ -1112,7 +1120,7 @@ private fun FullScreenEditProductScreen(
                     }
                     if (showAdvanced) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            val bmp = remember(imagePath) { if (imagePath.isNotBlank()) MediaStoreHelper.loadBitmap(imagePath) else null }
+                            val bmp = rememberCachedBitmap(imagePath, maxPx = 180)
                             if (bmp != null) {
                                 Image(bitmap = bmp.asImageBitmap(), contentDescription = "Photo", contentScale = ContentScale.Crop, modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)))
                             } else {

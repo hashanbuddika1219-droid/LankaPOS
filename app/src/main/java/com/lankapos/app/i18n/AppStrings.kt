@@ -14,7 +14,7 @@ enum class AppLanguage(val code: String, val label: String) {
 }
 
 data class AppStrings(
-    val appName: String = "LankaPOS",
+    val appName: String = "ZELVO",
     // Bottom nav
     val navDashboard: String = "Dashboard",
     val navPos: String = "POS",

@@ -49,7 +49,7 @@ object ReceiptAndReportExporter {
             if (sale.changeAmountCents > 0L) appendLine("Change: ${Money.format(sale.changeAmountCents, cur)}")
             if (sale.creditAmountCents > 0L) appendLine("Balance Due: ${Money.format(sale.creditAmountCents, cur)}")
             if (shop.receiptFooter.isNotBlank()) appendLine(shop.receiptFooter)
-            if (shop.showAppBranding) appendLine("Powered by LankaPOS")
+            if (shop.showAppBranding) appendLine("Powered by ZELVO")
         }
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -68,7 +68,7 @@ object ReceiptAndReportExporter {
                 Money.formatQty(it.minStock), it.unit, it.supplierName
             )
         }
-        val file = File(cacheDir(context), "lankapos_inventory_${System.currentTimeMillis()}.csv")
+        val file = File(cacheDir(context), "zelvo_inventory_${System.currentTimeMillis()}.csv")
         file.writeBytes(CsvCodec.exportExcelCsv(headers, rows))
         shareFile(context, file, "text/csv", "Export Inventory CSV / Excel").getOrThrow()
     }
@@ -91,7 +91,7 @@ object ReceiptAndReportExporter {
             y += 19f
         }
         doc.finishPage(page)
-        val file = File(cacheDir(context), "lankapos_report_${System.currentTimeMillis()}.pdf")
+        val file = File(cacheDir(context), "zelvo_report_${System.currentTimeMillis()}.pdf")
         file.outputStream().use { doc.writeTo(it) }
         doc.close()
         shareFile(context, file, "application/pdf", "Share PDF Report").getOrThrow()
@@ -115,7 +115,7 @@ object ReceiptAndReportExporter {
         var y = 40f
 
         if (shop.showLogo && shop.logoPath.isNotBlank()) {
-            MediaStoreHelper.loadBitmap(shop.logoPath)?.let { bmp ->
+            MediaStoreHelper.loadBitmapUncached(shop.logoPath)?.let { bmp ->
                 val lh = when (shop.logoSize) { "SMALL" -> 48; "LARGE" -> 92; else -> 68 }
                 val lw = ((bmp.width.toFloat() / bmp.height.coerceAtLeast(1)) * lh).toInt().coerceIn(48, 220)
                 val left = if (shop.headerAlign == "LEFT") 40 else (pageW - lw) / 2
@@ -170,10 +170,10 @@ object ReceiptAndReportExporter {
         }
         val pCenter = Paint(pMeta).apply { textAlign = Paint.Align.CENTER }
         if (shop.receiptFooter.isNotBlank()) { c.drawText(shop.receiptFooter, pageW / 2f, y + 8f, pCenter); y += 18f }
-        if (shop.showAppBranding) c.drawText("Powered by LankaPOS", pageW / 2f, y + 8f, pCenter)
+        if (shop.showAppBranding) c.drawText("Powered by ZELVO", pageW / 2f, y + 8f, pCenter)
 
         doc.finishPage(page)
-        val file = File(cacheDir(context), "lankapos_inv_${sale.invoiceNumber.replace(Regex("[^a-zA-Z0-9_-]"), "_")}.pdf")
+        val file = File(cacheDir(context), "zelvo_inv_${sale.invoiceNumber.replace(Regex("[^a-zA-Z0-9_-]"), "_")}.pdf")
         file.outputStream().use { doc.writeTo(it) }
         doc.close()
         shareFile(context, file, "application/pdf", "Share Invoice PDF").getOrThrow()
@@ -200,7 +200,7 @@ object ReceiptAndReportExporter {
         val allCustomers = db.partyDao().observeCustomers(shopId).firstOrNull() ?: emptyList()
         val allSuppliers = db.partyDao().observeSuppliers(shopId).firstOrNull() ?: emptyList()
         val root = JSONObject().apply {
-            put("app", "LankaPOS"); put("version", 3); put("exportedAt", System.currentTimeMillis())
+            put("app", "ZELVO"); put("version", 4); put("exportedAt", System.currentTimeMillis())
             put("shopName", shop?.name ?: "")
             if (shop != null) {
                 put("shop", JSONObject().apply {
@@ -242,14 +242,15 @@ object ReceiptAndReportExporter {
                 }
             })
         }
-        val file = File(cacheDir(context), "lankapos_backup_${System.currentTimeMillis()}.json")
+        val file = File(cacheDir(context), "zelvo_backup_${System.currentTimeMillis()}.json")
         file.writeText(root.toString(2), Charsets.UTF_8)
-        shareFile(context, file, "application/json", "Save LankaPOS Backup").getOrThrow()
+        shareFile(context, file, "application/json", "Save ZELVO Backup").getOrThrow()
     }
 
     suspend fun importJsonBackup(rawJson: String, db: LankaPosDatabase, shopId: String): Result<String> = runCatching {
         val root = JSONObject(rawJson)
-        require(root.optString("app") == "LankaPOS" || root.has("products")) { "Not a valid LankaPOS backup JSON file." }
+        val appTag = root.optString("app")
+        require(appTag == "ZELVO" || appTag == "LankaPOS" || root.has("products")) { "Not a valid ZELVO backup JSON file." }
         val now = System.currentTimeMillis()
         var prodCount = 0; var custCount = 0; var supCount = 0
 

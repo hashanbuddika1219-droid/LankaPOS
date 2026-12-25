@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,13 +22,16 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -48,6 +52,7 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
 import com.lankapos.app.BuildConfig
+import com.lankapos.app.R
 import com.lankapos.app.core.Money
 import com.lankapos.app.data.cloud.CloudSyncState
 import com.lankapos.app.data.cloud.FirebaseBootstrap
@@ -156,7 +161,7 @@ fun AuthSignInPanel(
     if (!isFirebaseConfigured || auth == null) {
         Surface(color = AmberBg, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
             Text(
-                "Firebase is not bundled in this build (v${BuildConfig.VERSION_NAME}). Install the latest LankaPOS APK to use Google & Email Cloud Sign-In.",
+                "Firebase is not bundled in this build (v${BuildConfig.VERSION_NAME}). Install the latest ZELVO APK to use Google & Email Cloud Sign-In.",
                 style = MaterialTheme.typography.bodySmall,
                 color = AmberWarn,
                 modifier = Modifier.padding(12.dp)
@@ -428,20 +433,20 @@ fun WelcomeLoginScreen(
                         .padding(20.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Box(
-                            modifier = Modifier.size(54.dp).background(Color.White.copy(alpha = 0.18f), RoundedCornerShape(16.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.PointOfSale, null, tint = Color.White, modifier = Modifier.size(30.dp))
-                        }
+                        Image(
+                            painter = painterResource(R.drawable.zelvo_logo),
+                            contentDescription = "ZELVO",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(62.dp).clip(RoundedCornerShape(16.dp))
+                        )
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("LankaPOS", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("ZELVO", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
                                 Surface(color = Color.White.copy(alpha = 0.2f), shape = RoundedCornerShape(999.dp)) {
                                     Text("v${BuildConfig.VERSION_NAME}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
                                 }
                             }
-                            Text(s.welcomeTagline, color = Color.White.copy(alpha = 0.88f), fontSize = 12.5.sp, lineHeight = 16.sp)
+                            Text("Smart POS & Billing • ${s.welcomeTagline}", color = Color.White.copy(alpha = 0.88f), fontSize = 12.5.sp, lineHeight = 16.sp)
                         }
                     }
                 }

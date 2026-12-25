@@ -52,8 +52,78 @@ interface StaffDao {
     suspend fun deleteById(id: String)
 }
 
+data class ProductStatsRow(
+    val totalCount: Int = 0,
+    val stockValueCents: Long = 0L,
+    val lowStockCount: Int = 0,
+    val outOfStockCount: Int = 0,
+    val expiringCount: Int = 0,
+    val expiredCount: Int = 0
+)
+
 @Dao
 interface ProductDao {
+    @Query("""
+        SELECT
+            COUNT(*) AS totalCount,
+            CAST(COALESCE(SUM(CASE WHEN stockQty > 0 THEN ROUND(stockQty * (CASE WHEN purchasePriceCents > 0 THEN purchasePriceCents ELSE sellingPriceCents END)) ELSE 0 END), 0) AS INTEGER) AS stockValueCents,
+            COALESCE(SUM(CASE WHEN stockQty > 0 AND stockQty <= minStock THEN 1 ELSE 0 END), 0) AS lowStockCount,
+            COALESCE(SUM(CASE WHEN stockQty <= 0 THEN 1 ELSE 0 END), 0) AS outOfStockCount,
+            COALESCE(SUM(CASE WHEN expiryDateMillis IS NOT NULL AND expiryDateMillis >= :now AND expiryDateMillis <= :thirtyDays THEN 1 ELSE 0 END), 0) AS expiringCount,
+            COALESCE(SUM(CASE WHEN expiryDateMillis IS NOT NULL AND expiryDateMillis > 0 AND expiryDateMillis < :now THEN 1 ELSE 0 END), 0) AS expiredCount
+        FROM products
+        WHERE shopId = :shopId AND isDeleted = 0
+    """)
+    fun observeProductStats(shopId: String, now: Long, thirtyDays: Long): Flow<ProductStatsRow>
+
+    @Query("""
+        SELECT * FROM products
+        WHERE shopId = :shopId AND isDeleted = 0
+          AND (:category = 'All' OR category = :category)
+          AND (:q = '' OR name LIKE '%' || :q || '%' OR barcode LIKE '%' || :q || '%' OR sku LIKE '%' || :q || '%' OR extraBarcodes LIKE '%' || :q || '%')
+        ORDER BY soldCount DESC, name ASC
+        LIMIT :limit
+    """)
+    fun observePosProductsPaged(shopId: String, category: String, q: String, limit: Int): Flow<List<ProductEntity>>
+
+    @Query("""
+        SELECT COUNT(*) FROM products
+        WHERE shopId = :shopId AND isDeleted = 0
+          AND (:category = 'All' OR category = :category)
+          AND (:q = '' OR name LIKE '%' || :q || '%' OR barcode LIKE '%' || :q || '%' OR sku LIKE '%' || :q || '%' OR extraBarcodes LIKE '%' || :q || '%')
+    """)
+    fun observePosProductsCount(shopId: String, category: String, q: String): Flow<Int>
+
+    @Query("""
+        SELECT * FROM products
+        WHERE shopId = :shopId AND isDeleted = 0
+          AND (:q = '' OR name LIKE '%' || :q || '%' OR barcode LIKE '%' || :q || '%' OR sku LIKE '%' || :q || '%' OR extraBarcodes LIKE '%' || :q || '%')
+          AND (
+            :tab = 0
+            OR (:tab = 1 AND stockQty > 0 AND stockQty <= minStock)
+            OR (:tab = 2 AND stockQty <= 0)
+            OR (:tab = 3 AND expiryDateMillis IS NOT NULL AND expiryDateMillis >= :now AND expiryDateMillis <= :thirtyDays)
+            OR (:tab = 4 AND expiryDateMillis IS NOT NULL AND expiryDateMillis > 0 AND expiryDateMillis < :now)
+          )
+        ORDER BY name ASC
+        LIMIT :limit
+    """)
+    fun observeInventoryProductsPaged(shopId: String, q: String, tab: Int, now: Long, thirtyDays: Long, limit: Int): Flow<List<ProductEntity>>
+
+    @Query("""
+        SELECT COUNT(*) FROM products
+        WHERE shopId = :shopId AND isDeleted = 0
+          AND (:q = '' OR name LIKE '%' || :q || '%' OR barcode LIKE '%' || :q || '%' OR sku LIKE '%' || :q || '%' OR extraBarcodes LIKE '%' || :q || '%')
+          AND (
+            :tab = 0
+            OR (:tab = 1 AND stockQty > 0 AND stockQty <= minStock)
+            OR (:tab = 2 AND stockQty <= 0)
+            OR (:tab = 3 AND expiryDateMillis IS NOT NULL AND expiryDateMillis >= :now AND expiryDateMillis <= :thirtyDays)
+            OR (:tab = 4 AND expiryDateMillis IS NOT NULL AND expiryDateMillis > 0 AND expiryDateMillis < :now)
+          )
+    """)
+    fun observeInventoryProductsCount(shopId: String, q: String, tab: Int, now: Long, thirtyDays: Long): Flow<Int>
+
     @Query("SELECT * FROM products WHERE shopId = :shopId AND isDeleted = 0 ORDER BY name ASC LIMIT :limit")
     fun observeTopProducts(shopId: String, limit: Int): Flow<List<ProductEntity>>
 
@@ -76,6 +146,9 @@ interface ProductDao {
     @Query("SELECT COUNT(*) FROM products WHERE shopId = :shopId AND isDeleted = 0")
     fun observeProductCount(shopId: String): Flow<Int>
 
+    @Query("SELECT COUNT(*) FROM products WHERE shopId = :shopId AND isDeleted = 0")
+    suspend fun getProductCountNow(shopId: String): Int
+
     @Query("""
         SELECT * FROM products
         WHERE shopId = :shopId AND isDeleted = 0
@@ -86,6 +159,9 @@ interface ProductDao {
 
     @Query("SELECT * FROM products WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): ProductEntity?
+
+    @Query("SELECT * FROM products WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<String>): List<ProductEntity>
 
     @Query("SELECT * FROM products WHERE shopId = :shopId AND isDeleted = 0")
     suspend fun getAllNow(shopId: String): List<ProductEntity>
@@ -104,6 +180,9 @@ interface ProductDao {
 
     @Query("SELECT * FROM products WHERE shopId = :shopId AND syncStatus = 'PENDING'")
     suspend fun getPendingSync(shopId: String): List<ProductEntity>
+
+    @Query("SELECT * FROM products WHERE shopId = :shopId AND syncStatus = 'PENDING' LIMIT :limit")
+    suspend fun getPendingSyncChunk(shopId: String, limit: Int): List<ProductEntity>
 
     @Query("UPDATE products SET syncStatus = 'SYNCED' WHERE id IN (:ids)")
     suspend fun markSynced(ids: List<String>)
@@ -129,6 +208,9 @@ interface StockDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMovement(movement: StockMovementEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMovements(movements: List<StockMovementEntity>)
+
     @Query("SELECT * FROM stock_transfers WHERE shopId = :shopId ORDER BY createdAt DESC LIMIT 150")
     fun observeTransfers(shopId: String): Flow<List<StockTransferEntity>>
 
@@ -140,6 +222,9 @@ interface StockDao {
 interface PartyDao {
     @Query("SELECT * FROM customers WHERE shopId = :shopId AND isDeleted = 0 ORDER BY name ASC")
     fun observeCustomers(shopId: String): Flow<List<CustomerEntity>>
+
+    @Query("SELECT COUNT(*) FROM customers WHERE shopId = :shopId AND isDeleted = 0")
+    suspend fun getCustomerCountNow(shopId: String): Int
 
     @Query("SELECT * FROM customers WHERE id = :id LIMIT 1")
     suspend fun getCustomer(id: String): CustomerEntity?
@@ -183,6 +268,9 @@ interface PartyDao {
 
 @Dao
 interface SaleDao {
+    @Query("SELECT COUNT(*) FROM sales WHERE shopId = :shopId")
+    suspend fun getSalesCountNow(shopId: String): Int
+
     @Query("SELECT * FROM sales WHERE shopId = :shopId ORDER BY createdAt DESC LIMIT 300")
     fun observeSales(shopId: String): Flow<List<SaleEntity>>
 
