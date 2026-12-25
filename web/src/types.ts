@@ -54,6 +54,7 @@ export interface ProductDoc {
   soldCount: number;
   batchNumber: string;
   expiryDateMillis: number | null;
+  isFavorite?: boolean;
   isDeleted: boolean;
   updatedAt: number;
 }

@@ -313,10 +313,30 @@ fun InventoryScreen(
                                         )
                                     }
                                 }
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                    TextButton(onClick = { adjustTarget = p }) { Text("Adjust Stock") }
-                                    TextButton(onClick = { labelTarget = p }) { Text("Barcode") }
-                                    IconButton(onClick = { deleteTarget = p }) { Icon(Icons.Default.DeleteOutline, s.delete, tint = RoseDanger) }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(
+                                        onClick = { onSaveProduct(p.copy(isFavorite = !p.isFavorite)) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Icon(
+                                            if (p.isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
+                                            contentDescription = if (p.isFavorite) "Unpin" else "Pin",
+                                            tint = if (p.isFavorite) Color(0xFFF59E0B) else InkSubtle,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            if (p.isFavorite) "Pinned" else "Pin",
+                                            color = if (p.isFavorite) Color(0xFFD97706) else InkMuted,
+                                            fontWeight = if (p.isFavorite) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 12.5.sp
+                                        )
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        TextButton(onClick = { adjustTarget = p }) { Text("Adjust Stock") }
+                                        TextButton(onClick = { labelTarget = p }) { Text("Barcode") }
+                                        IconButton(onClick = { deleteTarget = p }) { Icon(Icons.Default.DeleteOutline, s.delete, tint = RoseDanger) }
+                                    }
                                 }
                             }
                         }

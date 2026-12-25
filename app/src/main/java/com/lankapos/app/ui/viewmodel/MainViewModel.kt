@@ -258,6 +258,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
+    val pinnedProducts: StateFlow<List<ProductEntity>> = activeShopId
+        .flatMapLatest { sid -> db.productDao().observePinnedProducts(sid, 40) }
+        .conflate()
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private val _invSearch = MutableStateFlow("")
     val invSearch: StateFlow<String> = _invSearch.asStateFlow()
     private val _invTab = MutableStateFlow(0)
@@ -912,6 +918,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.saveProduct(p.copy(shopId = activeShopId.value), actorName = activeCashierName.value)
             notify("Product saved")
+            scheduleAutoSync()
+        }
+    }
+
+    fun toggleProductFavorite(p: ProductEntity) {
+        val next = !p.isFavorite
+        viewModelScope.launch(Dispatchers.IO) {
+            db.productDao().setFavorite(p.id, next, System.currentTimeMillis())
+            notify(if (next) "★ Pinned ${p.name}" else "Unpinned ${p.name}")
             scheduleAutoSync()
         }
     }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'zelvo-pos-v1.6.0';
+const CACHE_NAME = 'zelvo-pos-v1.7.0';
 const CORE_ASSETS = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/apple-touch-icon.png', '/zelvo-logo.png'];
 
 self.addEventListener('install', (event) => {

@@ -18,6 +18,7 @@ import {
   Delete,
   LayoutGrid,
   ScanBarcode,
+  Star,
 } from 'lucide-react';
 import type { CartItem, CustomerDoc, ProductDoc, SaleDoc, ShopDoc } from '../types';
 import type { Strings } from '../i18n';
@@ -49,6 +50,7 @@ interface Props {
     billDiscountCents: number;
     shouldPrint: boolean;
   }) => Promise<SaleDoc | null>;
+  onToggleFavorite: (p: ProductDoc) => Promise<void>;
   onPrintReceipt: (sale: SaleDoc, items: CartItem[]) => void;
   onShareReceipt: (sale: SaleDoc) => void;
   onNotify: (msg: string) => void;
@@ -63,6 +65,7 @@ export const PosView: React.FC<Props> = ({
   categories,
   strings,
   onCheckout,
+  onToggleFavorite,
   onPrintReceipt,
   onShareReceipt,
   onNotify,
@@ -78,6 +81,8 @@ export const PosView: React.FC<Props> = ({
   const [paymentMethod, setPaymentMethod] = useState<SaleDoc['paymentMethod']>('CASH');
   const [tenderedStr, setTenderedStr] = useState('');
   const [unitModalProd, setUnitModalProd] = useState<ProductDoc | null>(null);
+  const [quickQtyIdx, setQuickQtyIdx] = useState<number | null>(null);
+  const [quickQtyStr, setQuickQtyStr] = useState('');
   const [customWeightQty, setCustomWeightQty] = useState('');
   const [byAmountStr, setByAmountStr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -90,12 +95,23 @@ export const PosView: React.FC<Props> = ({
 
   const cur = shop.currency || 'LKR';
 
+  const pinnedProducts = useMemo(
+    () =>
+      products
+        .filter((p) => !p.isDeleted && Boolean(p.isFavorite))
+        .sort((a, b) => (b.soldCount || 0) - (a.soldCount || 0) || a.name.localeCompare(b.name)),
+    [products]
+  );
+
   const visibleProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products
       .filter((p) => {
         if (p.isDeleted) return false;
-        const catOk = cat === 'All' || p.category === cat;
+        const catOk =
+          cat === 'All' ||
+          (cat === '★ Pinned' && Boolean(p.isFavorite)) ||
+          p.category === cat;
         const qOk =
           !q ||
           p.name.toLowerCase().includes(q) ||
@@ -103,7 +119,12 @@ export const PosView: React.FC<Props> = ({
           p.sku.toLowerCase().includes(q);
         return catOk && qOk;
       })
-      .sort((a, b) => (b.soldCount || 0) - (a.soldCount || 0) || a.name.localeCompare(b.name));
+      .sort(
+        (a, b) =>
+          Number(Boolean(b.isFavorite)) - Number(Boolean(a.isFavorite)) ||
+          (b.soldCount || 0) - (a.soldCount || 0) ||
+          a.name.localeCompare(b.name)
+      );
   }, [products, search, cat]);
 
   const addToCart = (p: ProductDoc, qty = 1, fromScan = false) => {
@@ -728,13 +749,41 @@ export const PosView: React.FC<Props> = ({
         </div>
       </div>
 
+      {/* ⭐ Pinned Fast-Moving Items Strip — 1-tap add even while live scanning! */}
+      {pinnedProducts.length > 0 && (
+        <div className="pinned-strip">
+          {pinnedProducts.map((p) => {
+            const inCart = cart.find((l) => l.productId === p.id)?.qty || 0;
+            const shortPrice =
+              p.sellingPriceCents % 100 === 0
+                ? String(p.sellingPriceCents / 100)
+                : formatPlain(p.sellingPriceCents);
+            return (
+              <button
+                key={`pin_${p.id}`}
+                className={`pinned-pill ${inCart > 0 ? 'in-cart' : ''}`}
+                onClick={() => handleProductClick(p)}
+              >
+                <Star
+                  size={13}
+                  fill={inCart > 0 ? '#fde047' : '#f59e0b'}
+                  color={inCart > 0 ? '#fde047' : '#f59e0b'}
+                />
+                <span style={{ maxWidth: 115, overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</span>
+                <span style={{ opacity: 0.9 }}>• {shortPrice}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {cart.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '28px 12px', color: 'var(--text-subtle)' }}>
+        <div style={{ textAlign: 'center', padding: '26px 12px', color: 'var(--text-subtle)' }}>
           <div style={{ fontWeight: 700, color: 'var(--text)', fontSize: 14.5, marginBottom: 4 }}>
-            Scan barcode above or tap items from Catalog
+            Scan barcode above or tap ⭐ pinned items
           </div>
           <div style={{ fontSize: 12.5, marginBottom: 12 }}>
-            Every scanned product appears clearly right here with price &amp; quantity controls.
+            Every scanned product appears clearly right here with price &amp; quick quantity controls.
           </div>
           <button
             className="btn btn-outline btn-sm mobile-only-btn"
@@ -767,7 +816,7 @@ export const PosView: React.FC<Props> = ({
                       : `${formatMoney(line.unitPriceCents, cur)} • ${formatMoney(Math.round(line.qty * line.unitPriceCents), cur)}`}
                   </div>
                 </div>
-                <div className="row" style={{ gap: 8 }}>
+                <div className="row" style={{ gap: 6 }}>
                   <button
                     className="qty-minus-btn"
                     onClick={() => updateCartQty(i, line.qty - 1)}
@@ -775,9 +824,16 @@ export const PosView: React.FC<Props> = ({
                   >
                     <Minus size={17} />
                   </button>
-                  <span className="tnum" style={{ fontWeight: 800, fontSize: 15.5, minWidth: 22, textAlign: 'center' }}>
+                  <button
+                    className="qty-pill-btn tnum"
+                    title="Tap to enter quantity"
+                    onClick={() => {
+                      setQuickQtyIdx(i);
+                      setQuickQtyStr(formatQty(line.qty));
+                    }}
+                  >
                     {line.unit === 'pcs' ? formatQty(line.qty) : `${formatQty(line.qty)}${line.unit}`}
-                  </span>
+                  </button>
                   <button
                     className="qty-plus-circle"
                     onClick={() => updateCartQty(i, line.qty + 1)}
@@ -823,7 +879,7 @@ export const PosView: React.FC<Props> = ({
           {/* Embedded Live Camera Scanner (shown on top in Scan mode on mobile & always available on desktop) */}
           <div className={mobileMode === 'catalog' ? 'desktop-only-block' : ''}>
             <LiveScannerBox
-              isPaused={stage !== 'order' || Boolean(unitModalProd)}
+              isPaused={stage !== 'order' || Boolean(unitModalProd) || quickQtyIdx !== null}
               feedback={lastScan}
               onDetected={handleLiveBarcode}
               onOpenCatalog={() => setMobileMode('catalog')}
@@ -855,6 +911,12 @@ export const PosView: React.FC<Props> = ({
                 </button>
               </div>
               <div className="chip-bar">
+                <button
+                  className={`chip ${cat === '★ Pinned' ? 'active' : ''}`}
+                  onClick={() => setCat(cat === '★ Pinned' ? 'All' : '★ Pinned')}
+                >
+                  ★ Pinned{pinnedProducts.length > 0 ? ` (${pinnedProducts.length})` : ''}
+                </button>
                 {categories.map((c) => (
                   <button key={c} className={`chip ${cat === c ? 'active' : ''}`} onClick={() => setCat(c)}>
                     {c}
@@ -865,7 +927,9 @@ export const PosView: React.FC<Props> = ({
 
             {visibleProducts.length === 0 ? (
               <div className="card" style={{ textAlign: 'center', padding: 26, color: 'var(--text-subtle)', marginTop: 10 }}>
-                No matching items. Add items in the <strong>Items</strong> tab to start billing!
+                {cat === '★ Pinned'
+                  ? 'Tap the ★ star icon on any fast-moving item to pin it here for instant access.'
+                  : 'No matching items. Add items in the Items tab to start billing!'}
               </div>
             ) : (
               <div className="grid-pos" style={{ marginTop: 10 }}>
@@ -873,16 +937,47 @@ export const PosView: React.FC<Props> = ({
                   const frac = isFractionalUnit(p.unit);
                   const inCart = cart.find((l) => l.productId === p.id)?.qty || 0;
                   return (
-                    <button
+                    <div
                       key={p.id}
+                      role="button"
+                      tabIndex={0}
                       className="pos-tile"
-                      style={inCart > 0 ? { borderColor: 'var(--blue)', borderWidth: 2 } : undefined}
+                      style={
+                        inCart > 0
+                          ? { borderColor: 'var(--blue)', borderWidth: 2 }
+                          : p.isFavorite
+                            ? { borderColor: '#f59e0b' }
+                            : undefined
+                      }
                       onClick={() => handleProductClick(p)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handleProductClick(p);
+                        }
+                      }}
                     >
                       <div className="row-between" style={{ width: '100%' }}>
-                        <span className="badge badge-blue" style={{ fontSize: 10.5 }}>
-                          {p.unit || 'pcs'}
-                        </span>
+                        <div className="row" style={{ gap: 3 }}>
+                          <button
+                            type="button"
+                            className="star-pin-btn"
+                            title={p.isFavorite ? 'Unpin item' : 'Pin fast-moving item'}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleFavorite(p);
+                            }}
+                          >
+                            <Star
+                              size={16}
+                              fill={p.isFavorite ? '#f59e0b' : 'none'}
+                              color={p.isFavorite ? '#f59e0b' : '#94a3b8'}
+                            />
+                          </button>
+                          <span className="badge badge-blue" style={{ fontSize: 10.5 }}>
+                            {p.unit || 'pcs'}
+                          </span>
+                        </div>
                         {inCart > 0 ? (
                           <span className="badge" style={{ background: 'var(--blue)', color: '#fff' }}>
                             ×{formatQty(inCart)}
@@ -904,7 +999,7 @@ export const PosView: React.FC<Props> = ({
                         <span className="pos-tile-price">{formatMoney(p.sellingPriceCents, cur)}</span>
                         {frac && <Scale size={14} color="var(--blue)" />}
                       </div>
-                    </button>
+                    </div>
                   );
                 })}
               </div>
@@ -915,6 +1010,86 @@ export const PosView: React.FC<Props> = ({
         {/* Right / Bottom Zone: Current Active Order (Photo 1!) */}
         <div className="pos-right-zone">{ActiveOrderCard}</div>
       </div>
+
+      {/* 1-Tap Quick Quantity Modal */}
+      {quickQtyIdx !== null && cart[quickQtyIdx] && (
+        <div className="modal-backdrop" onClick={() => setQuickQtyIdx(null)}>
+          <div className="modal-sheet col" onClick={(e) => e.stopPropagation()}>
+            <div className="row-between">
+              <div>
+                <div style={{ fontWeight: 800, fontSize: 17 }}>{cart[quickQtyIdx].name}</div>
+                <div style={{ fontSize: 13, color: 'var(--blue)', fontWeight: 700 }}>
+                  {formatMoney(cart[quickQtyIdx].unitPriceCents, cur)} / 1 {cart[quickQtyIdx].unit}
+                </div>
+              </div>
+              <button className="btn btn-outline btn-sm" onClick={() => setQuickQtyIdx(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="chip-bar">
+              {[1, 2, 3, 4, 5, 6, 10, 12].map((q) => (
+                <button
+                  key={q}
+                  className={`chip ${Number(quickQtyStr) === q ? 'active' : ''}`}
+                  onClick={() => {
+                    updateCartQty(quickQtyIdx, q);
+                    setQuickQtyIdx(null);
+                  }}
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+            <div>
+              <label className="label">Enter Quantity ({cart[quickQtyIdx].unit})</label>
+              <input
+                className="input tnum"
+                type="number"
+                step="0.01"
+                inputMode="decimal"
+                autoFocus
+                value={quickQtyStr}
+                onChange={(e) => setQuickQtyStr(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    const v = parseFloat(quickQtyStr);
+                    if (Number.isFinite(v) && v >= 0) {
+                      updateCartQty(quickQtyIdx, v);
+                      setQuickQtyIdx(null);
+                    }
+                  }
+                }}
+                style={{ fontSize: 20, fontWeight: 800, height: 50 }}
+              />
+            </div>
+            <div className="row">
+              <button
+                className="btn btn-outline"
+                style={{ flex: 1, color: 'var(--rose)' }}
+                onClick={() => {
+                  updateCartQty(quickQtyIdx, 0);
+                  setQuickQtyIdx(null);
+                }}
+              >
+                Remove
+              </button>
+              <button
+                className="btn btn-primary"
+                style={{ flex: 1.5 }}
+                onClick={() => {
+                  const v = parseFloat(quickQtyStr);
+                  if (Number.isFinite(v) && v > 0) {
+                    updateCartQty(quickQtyIdx, v);
+                    setQuickQtyIdx(null);
+                  }
+                }}
+              >
+                Set Qty
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Auto Unit & Weight Calculator Modal (kg/g, L/ml, m/cm/ft, doz/pcs + By Amount Rs.) */}
       {unitModalProd && (

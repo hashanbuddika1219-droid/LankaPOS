@@ -135,6 +135,7 @@ export async function saveProductDoc(uid: string, shopId: string, product: Produ
     soldCount: Math.max(0, Number(product.soldCount) || 0),
     batchNumber: (product.batchNumber || '').slice(0, 100),
     expiryDateMillis: product.expiryDateMillis ?? null,
+    isFavorite: Boolean(product.isFavorite),
     isDeleted: Boolean(product.isDeleted),
     updatedAt: Date.now(),
   };

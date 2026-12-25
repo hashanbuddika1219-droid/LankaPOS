@@ -141,6 +141,7 @@ class CloudSyncEngine(
                             "wholesalePriceCents" to p.wholesalePriceCents.coerceAtLeast(0L), "wholesaleMinQty" to p.wholesaleMinQty.coerceAtLeast(0.0),
                             "stockQty" to p.stockQty.coerceIn(-100_000_000.0, 100_000_000.0), "minStock" to p.minStock.coerceAtLeast(0.0), "soldCount" to p.soldCount.coerceAtLeast(0.0),
                             "batchNumber" to p.batchNumber.take(100), "expiryDateMillis" to p.expiryDateMillis,
+                            "isFavorite" to p.isFavorite,
                             "isDeleted" to p.isDeleted, "updatedAt" to p.updatedAt.coerceAtLeast(0L)
                         ),
                         SetOptions.merge()
@@ -265,6 +266,7 @@ class CloudSyncEngine(
                                 batchNumber = doc.getString("batchNumber").orEmpty(),
                                 expiryDateMillis = doc.getLong("expiryDateMillis"),
                                 imagePath = existing?.imagePath.orEmpty(),
+                                isFavorite = doc.getBoolean("isFavorite") ?: existing?.isFavorite ?: false,
                                 isDeleted = doc.getBoolean("isDeleted") ?: false,
                                 updatedAt = rUpdated,
                                 syncStatus = SyncStatus.SYNCED

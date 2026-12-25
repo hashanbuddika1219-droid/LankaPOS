@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Search, QrCode, Edit3, Trash2, Sparkles, X } from 'lucide-react';
+import { Plus, Search, QrCode, Edit3, Trash2, Sparkles, X, Star } from 'lucide-react';
 import type { ProductDoc, ShopDoc } from '../types';
 import {
   DEFAULT_CATEGORIES,
@@ -33,7 +33,7 @@ export const InventoryView: React.FC<Props> = ({
   onNotify,
 }) => {
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<'ALL' | 'LOW' | 'OUT'>('ALL');
+  const [filter, setFilter] = useState<'ALL' | 'PINNED' | 'LOW' | 'OUT'>('ALL');
   const [editing, setEditing] = useState<ProductDoc | null>(null);
   const [showEditor, setShowEditor] = useState(false);
 
@@ -54,18 +54,21 @@ export const InventoryView: React.FC<Props> = ({
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return active.filter((p) => {
-      const fOk =
-        filter === 'ALL' ||
-        (filter === 'LOW' && p.stockQty > 0 && p.stockQty <= p.minStock) ||
-        (filter === 'OUT' && p.stockQty <= 0);
-      const qOk =
-        !q ||
-        p.name.toLowerCase().includes(q) ||
-        p.barcode.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q);
-      return fOk && qOk;
-    });
+    return active
+      .filter((p) => {
+        const fOk =
+          filter === 'ALL' ||
+          (filter === 'PINNED' && Boolean(p.isFavorite)) ||
+          (filter === 'LOW' && p.stockQty > 0 && p.stockQty <= p.minStock) ||
+          (filter === 'OUT' && p.stockQty <= 0);
+        const qOk =
+          !q ||
+          p.name.toLowerCase().includes(q) ||
+          p.barcode.toLowerCase().includes(q) ||
+          p.category.toLowerCase().includes(q);
+        return fOk && qOk;
+      })
+      .sort((a, b) => Number(Boolean(b.isFavorite)) - Number(Boolean(a.isFavorite)) || a.name.localeCompare(b.name));
   }, [active, search, filter]);
 
   const allCategoryChoices = useMemo(
@@ -125,6 +128,7 @@ export const InventoryView: React.FC<Props> = ({
       soldCount: editing?.soldCount || 0,
       batchNumber: editing?.batchNumber || '',
       expiryDateMillis: editing?.expiryDateMillis ?? null,
+      isFavorite: Boolean(editing?.isFavorite),
       isDeleted: false,
       updatedAt: Date.now(),
     };
@@ -177,6 +181,9 @@ export const InventoryView: React.FC<Props> = ({
           <button className={`chip ${filter === 'ALL' ? 'active' : ''}`} onClick={() => setFilter('ALL')}>
             All ({active.length})
           </button>
+          <button className={`chip ${filter === 'PINNED' ? 'active' : ''}`} onClick={() => setFilter('PINNED')}>
+            ★ Pinned ({active.filter((p) => p.isFavorite).length})
+          </button>
           <button className={`chip ${filter === 'LOW' ? 'active' : ''}`} onClick={() => setFilter('LOW')}>
             Low Stock ({active.filter((p) => p.stockQty > 0 && p.stockQty <= p.minStock).length})
           </button>
@@ -195,7 +202,7 @@ export const InventoryView: React.FC<Props> = ({
           filtered.map((p) => {
             const bd = unitBreakdownSummary(p.unit, p.sellingPriceCents, cur);
             return (
-              <div key={p.id} className="card" style={{ padding: 13 }}>
+              <div key={p.id} className="card" style={{ padding: 13, borderColor: p.isFavorite ? '#f59e0b' : undefined }}>
                 <div className="row-between" style={{ alignItems: 'flex-start' }}>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontWeight: 800, fontSize: 15 }}>{p.name}</div>
@@ -217,26 +224,40 @@ export const InventoryView: React.FC<Props> = ({
                     </span>
                   </div>
                 </div>
-                <div className="row" style={{ justifyContent: 'flex-end', marginTop: 8 }}>
+                <div className="row-between" style={{ marginTop: 8 }}>
                   <button
                     className="btn btn-outline btn-sm"
-                    onClick={() => {
-                      setQuickPrintTarget(p);
-                      setQuickCopies(5);
+                    style={{
+                      color: p.isFavorite ? '#d97706' : 'var(--text-muted)',
+                      borderColor: p.isFavorite ? '#fde68a' : undefined,
+                      background: p.isFavorite ? '#fffbeb' : undefined,
                     }}
+                    onClick={() => onSaveProduct({ ...p, isFavorite: !p.isFavorite })}
                   >
-                    <QrCode size={13} /> Barcode
+                    <Star size={14} fill={p.isFavorite ? '#f59e0b' : 'none'} color={p.isFavorite ? '#f59e0b' : 'currentColor'} />
+                    {p.isFavorite ? 'Pinned' : 'Pin'}
                   </button>
-                  <button className="btn btn-outline btn-sm" onClick={() => openEdit(p)}>
-                    <Edit3 size={13} /> Edit
-                  </button>
-                  <button
-                    className="btn btn-outline btn-sm"
-                    style={{ color: 'var(--rose)' }}
-                    onClick={() => onSaveProduct({ ...p, isDeleted: true })}
-                  >
-                    <Trash2 size={13} />
-                  </button>
+                  <div className="row" style={{ gap: 6 }}>
+                    <button
+                      className="btn btn-outline btn-sm"
+                      onClick={() => {
+                        setQuickPrintTarget(p);
+                        setQuickCopies(5);
+                      }}
+                    >
+                      <QrCode size={13} /> Barcode
+                    </button>
+                    <button className="btn btn-outline btn-sm" onClick={() => openEdit(p)}>
+                      <Edit3 size={13} /> Edit
+                    </button>
+                    <button
+                      className="btn btn-outline btn-sm"
+                      style={{ color: 'var(--rose)' }}
+                      onClick={() => onSaveProduct({ ...p, isDeleted: true })}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
                 </div>
               </div>
             );

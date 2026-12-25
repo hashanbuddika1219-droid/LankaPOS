@@ -3,14 +3,16 @@ package com.lankapos.app.hardware
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTrack
 import android.media.ToneGenerator
 import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
-import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -28,6 +30,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -41,6 +45,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -61,10 +66,13 @@ import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import kotlinx.coroutines.delay
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.PI
+import kotlin.math.exp
+import kotlin.math.sin
 
 /**
  * Feedback state displayed directly over the embedded live scanner strip
@@ -78,13 +86,70 @@ data class ScannerFeedbackBanner(
     val timestampMs: Long = System.currentTimeMillis()
 )
 
-private fun playScanBeep() {
-    runCatching {
-        val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85)
-        tg.startTone(ToneGenerator.TONE_PROP_BEEP, 85)
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            runCatching { tg.release() }
-        }, 180L)
+private const val SCAN_COOLDOWN_MS = 2000L
+
+/**
+ * Synthesized supermarket laser-scanner "Tick-Beep" sound engine (2550 Hz crisp attack + clean tail).
+ * Plays on USAGE_MEDIA so the cashier hears a crisp loud "ටික්!" even if notification ringer is low.
+ */
+private object PosScannerSound {
+    private const val SAMPLE_RATE = 44100
+    private val soundExecutor = Executors.newSingleThreadExecutor()
+
+    private val tickPcm: ShortArray by lazy {
+        val durationMs = 68
+        val totalSamples = (SAMPLE_RATE * durationMs) / 1000
+        ShortArray(totalSamples) { i ->
+            val t = i.toDouble() / SAMPLE_RATE
+            val progress = i.toDouble() / totalSamples
+            // Sharp crisp click attack (first 6ms) + clean high-pitched supermarket beep (2550 Hz)
+            val attack = if (progress < 0.06) progress / 0.06 else 1.0
+            val decay = if (progress > 0.65) (1.0 - (progress - 0.65) / 0.35).coerceAtLeast(0.0) else 1.0
+            val tickClick = exp(-t * 220.0) * sin(2.0 * PI * 3600.0 * t) * 0.45
+            val beepTone = sin(2.0 * PI * 2550.0 * t) * 0.85
+            val sample = ((tickClick + beepTone) * attack * decay).coerceIn(-1.0, 1.0)
+            (sample * Short.MAX_VALUE * 0.92).toInt().toShort()
+        }
+    }
+
+    fun playTick() {
+        soundExecutor.execute {
+            val played = runCatching {
+                val pcm = tickPcm
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(SAMPLE_RATE)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(pcm.size * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+                track.write(pcm, 0, pcm.size)
+                track.play()
+                Thread.sleep(95L)
+                runCatching { track.stop() }
+                runCatching { track.release() }
+                true
+            }.getOrDefault(false)
+
+            if (!played) {
+                runCatching {
+                    val tg = ToneGenerator(AudioManager.STREAM_MUSIC, 100)
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP, 80)
+                    Thread.sleep(120L)
+                    tg.release()
+                }
+            }
+        }
     }
 }
 
@@ -102,8 +167,11 @@ private fun createRetailScannerClient() = BarcodeScanning.getClient(
 )
 
 /**
- * Compact split-screen embedded live CameraX + ML Kit barcode/QR scanner for ZELVO POS.
- * Sits cleanly in the top strip while the Current Active Order stays clearly visible underneath!
+ * Compact split-screen embedded live CameraX + ML Kit barcode/QR scanner for ZELVO POS:
+ * - Scans INSTANTLY (0ms delay) on barcode entry with loud crisp "ටික්!" beep + haptic pulse
+ * - Enforces strict 2.0-second cooldown lock after each scan so accidental double/triple scans
+ *   NEVER happen, while smoothly allowing intentional 2-second repeat scans for multi-qty!
+ * - Shows animated green reticle + 2.0s countdown bar & exact scanned item name/price.
  */
 @Composable
 fun EmbeddedBarcodeScanner(
@@ -130,24 +198,42 @@ fun EmbeddedBarcodeScanner(
     var camera by remember { mutableStateOf<Camera?>(null) }
     var torchOn by remember { mutableStateOf(false) }
     var zoomed by remember { mutableStateOf(false) }
+    var soundOn by remember { mutableStateOf(true) }
     var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var cooldownEndsAt by remember { mutableLongStateOf(0L) }
+    var cooldownRemainingMs by remember { mutableLongStateOf(0L) }
 
     val currentOnDetected by rememberUpdatedState(onBarcodeDetected)
     val currentPaused by rememberUpdatedState(isPaused)
+    val currentSoundOn by rememberUpdatedState(soundOn)
 
-    val lastCode = remember { AtomicReference("") }
-    val lastTime = remember { AtomicLong(0L) }
+    // Strict atomic 2.0s cooldown timestamp prevents concurrent ML Kit frames from ever double-firing!
+    val nextScanAllowedAt = remember { AtomicLong(0L) }
     val closed = remember { AtomicBoolean(false) }
     val executor = remember { Executors.newSingleThreadExecutor() }
     val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
     val scanner = remember { createRetailScannerClient() }
 
-    // Auto-hide feedback banner after 3.5 seconds
+    // Smooth visual countdown progress bar during the 2.0-second lock
+    LaunchedEffect(cooldownEndsAt) {
+        if (cooldownEndsAt <= 0L) {
+            cooldownRemainingMs = 0L
+            return@LaunchedEffect
+        }
+        while (true) {
+            val rem = (cooldownEndsAt - System.currentTimeMillis()).coerceAtLeast(0L)
+            cooldownRemainingMs = rem
+            if (rem <= 0L) break
+            delay(50L)
+        }
+    }
+
+    // Auto-hide feedback banner after 3.2 seconds
     var showFeedback by remember { mutableStateOf(false) }
     LaunchedEffect(feedback?.timestampMs) {
         if (feedback != null) {
             showFeedback = true
-            kotlinx.coroutines.delay(3500L)
+            delay(3200L)
             showFeedback = false
         } else {
             showFeedback = false
@@ -162,6 +248,9 @@ fun EmbeddedBarcodeScanner(
             executor.shutdown()
         }
     }
+
+    val isCoolingDown = cooldownRemainingMs > 0L
+    val cooldownFraction = (cooldownRemainingMs.toFloat() / SCAN_COOLDOWN_MS.toFloat()).coerceIn(0f, 1f)
 
     Box(
         modifier = modifier
@@ -230,7 +319,8 @@ fun EmbeddedBarcodeScanner(
                         analysis.setAnalyzer(executor) { imageProxy ->
                             @SuppressLint("UnsafeOptInUsageError")
                             val mediaImage = imageProxy.image
-                            if (mediaImage == null || closed.get() || currentPaused) {
+                            val nowCheck = System.currentTimeMillis()
+                            if (mediaImage == null || closed.get() || currentPaused || nowCheck < nextScanAllowedAt.get()) {
                                 imageProxy.close()
                                 return@setAnalyzer
                             }
@@ -240,15 +330,13 @@ fun EmbeddedBarcodeScanner(
                                     val code = barcodes.firstNotNullOfOrNull { it.rawValue?.trim() }
                                     if (!code.isNullOrEmpty() && !closed.get() && !currentPaused) {
                                         val now = System.currentTimeMillis()
-                                        val prevCode = lastCode.get()
-                                        val prevTime = lastTime.get()
-                                        // Prevent accidental duplicate frames of the same item while allowing instant scans of different items
-                                        if (code != prevCode || (now - prevTime) > 1350L) {
-                                            lastCode.set(code)
-                                            lastTime.set(now)
+                                        val allowedAt = nextScanAllowedAt.get()
+                                        if (now >= allowedAt && nextScanAllowedAt.compareAndSet(allowedAt, now + SCAN_COOLDOWN_MS)) {
+                                            val lockUntil = now + SCAN_COOLDOWN_MS
+                                            if (currentSoundOn) PosScannerSound.playTick()
                                             mainExecutor.execute {
                                                 if (!closed.get() && !currentPaused) {
-                                                    playScanBeep()
+                                                    cooldownEndsAt = lockUntil
                                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                                     currentOnDetected(code)
                                                 }
@@ -272,7 +360,7 @@ fun EmbeddedBarcodeScanner(
                 }
             )
 
-            // Subtle dark vignette at top & bottom edges for crystal-clear control legibility
+            // Subtle top & bottom gradient for sharp control readability
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -282,36 +370,60 @@ fun EmbeddedBarcodeScanner(
                                 Color.Black.copy(alpha = 0.45f),
                                 Color.Transparent,
                                 Color.Transparent,
-                                Color.Black.copy(alpha = 0.52f)
+                                Color.Black.copy(alpha = 0.56f)
                             )
                         )
                     )
             )
 
-            // Crisp corner-bracket aiming reticle
-            Canvas(
-                modifier = Modifier
-                    .size(width = 230.dp, height = 112.dp)
-                    .align(Alignment.Center)
+            // Crisp corner-bracket aiming reticle + 2.0s visual cooldown bar
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                val stroke = 3.2.dp.toPx()
-                val corner = 22.dp.toPx()
-                val color = if (showFeedback && feedback?.found == true) Color(0xFF4ADE80) else Color.White.copy(alpha = 0.92f)
-                // Top-left
-                drawLine(color, Offset(0f, corner), Offset(0f, 0f), stroke, StrokeCap.Round)
-                drawLine(color, Offset(0f, 0f), Offset(corner, 0f), stroke, StrokeCap.Round)
-                // Top-right
-                drawLine(color, Offset(size.width - corner, 0f), Offset(size.width, 0f), stroke, StrokeCap.Round)
-                drawLine(color, Offset(size.width, 0f), Offset(size.width, corner), stroke, StrokeCap.Round)
-                // Bottom-left
-                drawLine(color, Offset(0f, size.height - corner), Offset(0f, size.height), stroke, StrokeCap.Round)
-                drawLine(color, Offset(0f, size.height), Offset(corner, size.height), stroke, StrokeCap.Round)
-                // Bottom-right
-                drawLine(color, Offset(size.width - corner, size.height), Offset(size.width, size.height), stroke, StrokeCap.Round)
-                drawLine(color, Offset(size.width, size.height - corner), Offset(size.width, size.height), stroke, StrokeCap.Round)
+                Canvas(modifier = Modifier.size(width = 230.dp, height = 104.dp)) {
+                    val stroke = 3.4.dp.toPx()
+                    val corner = 22.dp.toPx()
+                    val color = when {
+                        isCoolingDown && feedback?.found == false -> Color(0xFFF87171)
+                        isCoolingDown -> Color(0xFF4ADE80)
+                        else -> Color.White.copy(alpha = 0.92f)
+                    }
+                    // Top-left
+                    drawLine(color, Offset(0f, corner), Offset(0f, 0f), stroke, StrokeCap.Round)
+                    drawLine(color, Offset(0f, 0f), Offset(corner, 0f), stroke, StrokeCap.Round)
+                    // Top-right
+                    drawLine(color, Offset(size.width - corner, 0f), Offset(size.width, 0f), stroke, StrokeCap.Round)
+                    drawLine(color, Offset(size.width, 0f), Offset(size.width, corner), stroke, StrokeCap.Round)
+                    // Bottom-left
+                    drawLine(color, Offset(0f, size.height - corner), Offset(0f, size.height), stroke, StrokeCap.Round)
+                    drawLine(color, Offset(0f, size.height), Offset(corner, size.height), stroke, StrokeCap.Round)
+                    // Bottom-right
+                    drawLine(color, Offset(size.width - corner, size.height), Offset(size.width, size.height), stroke, StrokeCap.Round)
+                    drawLine(color, Offset(size.width, size.height - corner), Offset(size.width, size.height), stroke, StrokeCap.Round)
+                }
+
+                if (isCoolingDown) {
+                    Box(
+                        modifier = Modifier
+                            .width(160.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.White.copy(alpha = 0.25f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(cooldownFraction)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color(0xFF4ADE80))
+                        )
+                    }
+                }
             }
 
-            // Top bar: Left = Catalog switch pill, Right = Zoom + Flash icon buttons
+            // Top bar: Left = Catalog switch pill, Right = Sound + Zoom + Flash icon buttons
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -321,7 +433,7 @@ fun EmbeddedBarcodeScanner(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    color = Color.Black.copy(alpha = 0.55f),
+                    color = Color.Black.copy(alpha = 0.58f),
                     shape = RoundedCornerShape(999.dp),
                     modifier = Modifier.clickable(onClick = onOpenCatalog)
                 ) {
@@ -335,21 +447,34 @@ fun EmbeddedBarcodeScanner(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    IconButton(
+                        onClick = { soundOn = !soundOn },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .background(Color.Black.copy(alpha = 0.58f), CircleShape)
+                    ) {
+                        Icon(
+                            if (soundOn) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                            contentDescription = "Scan Sound",
+                            tint = if (soundOn) Color(0xFF4ADE80) else Color.White.copy(alpha = 0.65f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                     IconButton(
                         onClick = {
                             zoomed = !zoomed
                             camera?.cameraControl?.setZoomRatio(if (zoomed) 2.0f else 1.0f)
                         },
                         modifier = Modifier
-                            .size(38.dp)
-                            .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                            .size(36.dp)
+                            .background(Color.Black.copy(alpha = 0.58f), CircleShape)
                     ) {
                         Icon(
                             Icons.Default.ZoomIn,
                             contentDescription = "Zoom",
                             tint = if (zoomed) Color(0xFF60A5FA) else Color.White,
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                     IconButton(
@@ -358,31 +483,35 @@ fun EmbeddedBarcodeScanner(
                             camera?.cameraControl?.enableTorch(torchOn)
                         },
                         modifier = Modifier
-                            .size(38.dp)
-                            .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                            .size(36.dp)
+                            .background(Color.Black.copy(alpha = 0.58f), CircleShape)
                     ) {
                         Icon(
                             if (torchOn) Icons.Default.FlashOn else Icons.Default.FlashOff,
                             contentDescription = "Flash",
                             tint = if (torchOn) Color(0xFFFACC15) else Color.White,
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
             }
 
-            // Bottom live feedback pill showing EXACT scanned item name & price (or Add button if unknown)
+            // Bottom live feedback pill showing EXACT scanned item name, price & 2.0s lock countdown
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
-                androidx.compose.animation.AnimatedVisibility(
+                AnimatedVisibility(
                     visible = showFeedback && feedback != null,
                     enter = fadeIn(),
                     exit = fadeOut()
                 ) {
                     feedback?.let { fb ->
+                        val secStr = if (isCoolingDown) {
+                            val tenths = ((cooldownRemainingMs + 99L) / 100L)
+                            "${tenths / 10}.${tenths % 10}s"
+                        } else ""
                         Surface(
                             color = if (fb.found) Color(0xFF15803D) else Color(0xFFB91C1C),
                             shape = RoundedCornerShape(999.dp),
@@ -392,7 +521,7 @@ fun EmbeddedBarcodeScanner(
                             } else Modifier
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
@@ -411,6 +540,17 @@ fun EmbeddedBarcodeScanner(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
+                                if (secStr.isNotEmpty() && fb.found) {
+                                    Surface(color = Color.Black.copy(alpha = 0.25f), shape = RoundedCornerShape(999.dp)) {
+                                        Text(
+                                            text = secStr,
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
                                 if (!fb.found && onAddUnknownBarcode != null) {
                                     Surface(color = Color.White.copy(alpha = 0.22f), shape = RoundedCornerShape(999.dp)) {
                                         Row(
@@ -428,8 +568,8 @@ fun EmbeddedBarcodeScanner(
                 }
                 if (!showFeedback || feedback == null) {
                     Text(
-                        text = "Scan barcode or QR — items appear below",
-                        color = Color.White.copy(alpha = 0.85f),
+                        text = "Ready — hold barcode to scan (2s anti-double-scan)",
+                        color = Color.White.copy(alpha = 0.88f),
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -472,8 +612,7 @@ fun BarcodeScannerDialog(
     val currentOnDismiss by rememberUpdatedState(onDismiss)
     val currentContinuous by rememberUpdatedState(continuousMode)
 
-    val lastCode = remember { AtomicReference("") }
-    val lastTime = remember { AtomicLong(0L) }
+    val nextScanAllowedAt = remember { AtomicLong(0L) }
     val closed = remember { AtomicBoolean(false) }
     val executor = remember { Executors.newSingleThreadExecutor() }
     val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
@@ -528,7 +667,8 @@ fun BarcodeScannerDialog(
                             analysis.setAnalyzer(executor) { imageProxy ->
                                 @SuppressLint("UnsafeOptInUsageError")
                                 val mediaImage = imageProxy.image
-                                if (mediaImage == null || closed.get()) {
+                                val nowCheck = System.currentTimeMillis()
+                                if (mediaImage == null || closed.get() || nowCheck < nextScanAllowedAt.get()) {
                                     imageProxy.close()
                                     return@setAnalyzer
                                 }
@@ -538,14 +678,11 @@ fun BarcodeScannerDialog(
                                         val code = barcodes.firstNotNullOfOrNull { it.rawValue?.trim() }
                                         if (!code.isNullOrEmpty() && !closed.get()) {
                                             val now = System.currentTimeMillis()
-                                            val prevCode = lastCode.get()
-                                            val prevTime = lastTime.get()
-                                            if (code != prevCode || (now - prevTime) > 1300L) {
-                                                lastCode.set(code)
-                                                lastTime.set(now)
+                                            val allowedAt = nextScanAllowedAt.get()
+                                            if (now >= allowedAt && nextScanAllowedAt.compareAndSet(allowedAt, now + SCAN_COOLDOWN_MS)) {
+                                                PosScannerSound.playTick()
                                                 mainExecutor.execute {
                                                     if (!closed.get()) {
-                                                        playScanBeep()
                                                         lastScanLabel = code
                                                         currentOnDetected(code)
                                                         if (!currentContinuous) {

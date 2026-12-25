@@ -30,7 +30,7 @@ import androidx.room.RoomDatabase
         AuditLogEntity::class,
         SyncRecordEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class LankaPosDatabase : RoomDatabase() {
@@ -84,6 +84,13 @@ abstract class LankaPosDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : androidx.room.migration.Migration(3, 4) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE products ADD COLUMN isFavorite INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_prod_shop_del_fav` ON `products` (`shopId`, `isDeleted`, `isFavorite`, `soldCount`, `name`)")
+            }
+        }
+
         fun get(context: Context): LankaPosDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -92,7 +99,7 @@ abstract class LankaPosDatabase : RoomDatabase() {
                     "lankapos.db"
                 )
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigrationOnDowngrade(true)
                     .build()
                     .also { INSTANCE = it }

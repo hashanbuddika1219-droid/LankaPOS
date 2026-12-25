@@ -282,12 +282,14 @@ private fun ZelvoRoot(vm: MainViewModel) {
                     )
                     1 -> {
                         val posProducts by vm.posProducts.collectAsStateWithLifecycle()
+                        val pinnedProds by vm.pinnedProducts.collectAsStateWithLifecycle()
                         val posTotal by vm.posTotalMatches.collectAsStateWithLifecycle()
                         val posSearch by vm.posSearch.collectAsStateWithLifecycle()
                         val posCat by vm.posCategory.collectAsStateWithLifecycle()
                         PosScreen(
                             shop = curShop,
                             products = posProducts,
+                            pinnedProducts = pinnedProds,
                             totalMatches = posTotal,
                             totalCatalogCount = productStats.totalCount,
                             search = posSearch,
@@ -307,6 +309,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             onLoadMore = vm::loadMorePosProducts,
                             onFindByBarcode = vm::findProductByBarcodeAsync,
                             onToggleGrid = vm::togglePosGridMode,
+                            onToggleFavorite = vm::toggleProductFavorite,
                             onBarcodeScannedLive = { code -> vm.handleBarcodeScan(code, showUnknownDialog = false) },
                             onBarcodeEntered = { code -> vm.handleBarcodeScan(code, showUnknownDialog = true) },
                             onAddUnknownBarcode = { code ->

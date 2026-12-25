@@ -79,9 +79,9 @@ interface ProductDao {
     @Query("""
         SELECT * FROM products
         WHERE shopId = :shopId AND isDeleted = 0
-          AND (:category = 'All' OR category = :category)
+          AND (:category = 'All' OR (:category = '★ Pinned' AND isFavorite = 1) OR category = :category)
           AND (:q = '' OR name LIKE '%' || :q || '%' OR barcode LIKE '%' || :q || '%' OR sku LIKE '%' || :q || '%' OR extraBarcodes LIKE '%' || :q || '%')
-        ORDER BY soldCount DESC, name ASC
+        ORDER BY isFavorite DESC, soldCount DESC, name ASC
         LIMIT :limit
     """)
     fun observePosProductsPaged(shopId: String, category: String, q: String, limit: Int): Flow<List<ProductEntity>>
@@ -89,10 +89,18 @@ interface ProductDao {
     @Query("""
         SELECT COUNT(*) FROM products
         WHERE shopId = :shopId AND isDeleted = 0
-          AND (:category = 'All' OR category = :category)
+          AND (:category = 'All' OR (:category = '★ Pinned' AND isFavorite = 1) OR category = :category)
           AND (:q = '' OR name LIKE '%' || :q || '%' OR barcode LIKE '%' || :q || '%' OR sku LIKE '%' || :q || '%' OR extraBarcodes LIKE '%' || :q || '%')
     """)
     fun observePosProductsCount(shopId: String, category: String, q: String): Flow<Int>
+
+    @Query("""
+        SELECT * FROM products
+        WHERE shopId = :shopId AND isDeleted = 0 AND isFavorite = 1
+        ORDER BY soldCount DESC, name ASC
+        LIMIT :limit
+    """)
+    fun observePinnedProducts(shopId: String, limit: Int = 30): Flow<List<ProductEntity>>
 
     @Query("""
         SELECT * FROM products
@@ -105,7 +113,7 @@ interface ProductDao {
             OR (:tab = 3 AND expiryDateMillis IS NOT NULL AND expiryDateMillis >= :now AND expiryDateMillis <= :thirtyDays)
             OR (:tab = 4 AND expiryDateMillis IS NOT NULL AND expiryDateMillis > 0 AND expiryDateMillis < :now)
           )
-        ORDER BY name ASC
+        ORDER BY isFavorite DESC, name ASC
         LIMIT :limit
     """)
     fun observeInventoryProductsPaged(shopId: String, q: String, tab: Int, now: Long, thirtyDays: Long, limit: Int): Flow<List<ProductEntity>>
@@ -124,18 +132,18 @@ interface ProductDao {
     """)
     fun observeInventoryProductsCount(shopId: String, q: String, tab: Int, now: Long, thirtyDays: Long): Flow<Int>
 
-    @Query("SELECT * FROM products WHERE shopId = :shopId AND isDeleted = 0 ORDER BY name ASC LIMIT :limit")
+    @Query("SELECT * FROM products WHERE shopId = :shopId AND isDeleted = 0 ORDER BY isFavorite DESC, name ASC LIMIT :limit")
     fun observeTopProducts(shopId: String, limit: Int): Flow<List<ProductEntity>>
 
-    @Query("SELECT * FROM products WHERE shopId = :shopId AND isDeleted = 0 ORDER BY name ASC")
+    @Query("SELECT * FROM products WHERE shopId = :shopId AND isDeleted = 0 ORDER BY isFavorite DESC, name ASC")
     fun observeAllProducts(shopId: String): Flow<List<ProductEntity>>
 
     @Query("""
         SELECT * FROM products
         WHERE shopId = :shopId AND isDeleted = 0
-          AND (:category = 'All' OR category = :category)
+          AND (:category = 'All' OR (:category = '★ Pinned' AND isFavorite = 1) OR category = :category)
           AND (:q = '' OR name LIKE '%' || :q || '%' OR barcode LIKE '%' || :q || '%' OR sku LIKE '%' || :q || '%' OR extraBarcodes LIKE '%' || :q || '%')
-        ORDER BY soldCount DESC, name ASC
+        ORDER BY isFavorite DESC, soldCount DESC, name ASC
         LIMIT :limit OFFSET :offset
     """)
     suspend fun searchPaged(shopId: String, q: String, category: String, limit: Int, offset: Int): List<ProductEntity>
@@ -171,6 +179,9 @@ interface ProductDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(products: List<ProductEntity>)
+
+    @Query("UPDATE products SET isFavorite = :isFavorite, updatedAt = :now, syncStatus = 'PENDING' WHERE id = :id")
+    suspend fun setFavorite(id: String, isFavorite: Boolean, now: Long)
 
     @Query("UPDATE products SET stockQty = stockQty + :delta, soldCount = soldCount + :soldDelta, updatedAt = :now, syncStatus = 'PENDING' WHERE id = :productId")
     suspend fun adjustStock(productId: String, delta: Double, soldDelta: Double, now: Long)

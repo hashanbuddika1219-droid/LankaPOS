@@ -7,6 +7,8 @@ import {
   Flashlight,
   FlashlightOff,
   LayoutGrid,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { BrowserMultiFormatReader } from '@zxing/browser';
 
@@ -26,25 +28,66 @@ interface Props {
   showCatalogToggle?: boolean;
 }
 
-function playWebBeep() {
+const SCAN_COOLDOWN_MS = 2000;
+
+let sharedAudioCtx: AudioContext | null = null;
+
+function getUnlockedAudioCtx(): AudioContext | null {
   try {
-    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!Ctx) return;
-    const ctx = new Ctx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.value = 1320;
-    gain.gain.value = 0.08;
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.075);
-    setTimeout(() => {
-      ctx.close().catch(() => {});
-    }, 180);
+    const Ctx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return null;
+    if (!sharedAudioCtx) {
+      sharedAudioCtx = new Ctx();
+    }
+    if (sharedAudioCtx.state === 'suspended') {
+      sharedAudioCtx.resume().catch(() => {});
+    }
+    return sharedAudioCtx;
   } catch {
-    // Audio playback optional
+    return null;
+  }
+}
+
+/**
+ * Crisp loud supermarket laser-scanner "Tick-Beep" (sharp click + 2550Hz clean tone).
+ * Unlocked on first tap so iPhone Safari & Android Chrome play immediately with zero delay.
+ */
+function playScannerTickBeep() {
+  const ctx = getUnlockedAudioCtx();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+
+    // Sharp attack tick transient
+    const clickOsc = ctx.createOscillator();
+    const clickGain = ctx.createGain();
+    clickOsc.type = 'triangle';
+    clickOsc.frequency.setValueAtTime(3600, now);
+    clickOsc.frequency.exponentialRampToValueAtTime(1800, now + 0.018);
+    clickGain.gain.setValueAtTime(0.24, now);
+    clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.02);
+    clickOsc.connect(clickGain);
+    clickGain.connect(ctx.destination);
+    clickOsc.start(now);
+    clickOsc.stop(now + 0.022);
+
+    // Main crisp supermarket beep tone
+    const beepOsc = ctx.createOscillator();
+    const beepGain = ctx.createGain();
+    beepOsc.type = 'sine';
+    beepOsc.frequency.setValueAtTime(2550, now);
+    beepGain.gain.setValueAtTime(0.001, now);
+    beepGain.gain.linearRampToValueAtTime(0.28, now + 0.005);
+    beepGain.gain.setValueAtTime(0.28, now + 0.048);
+    beepGain.gain.exponentialRampToValueAtTime(0.001, now + 0.072);
+    beepOsc.connect(beepGain);
+    beepGain.connect(ctx.destination);
+    beepOsc.start(now);
+    beepOsc.stop(now + 0.075);
+  } catch {
+    // optional audio
   }
 }
 
@@ -63,15 +106,45 @@ export const LiveScannerBox: React.FC<Props> = ({
   const isPausedRef = useRef(isPaused);
   isPausedRef.current = isPaused;
 
-  const lastCodeRef = useRef('');
-  const lastTimeRef = useRef(0);
+  const soundOnRef = useRef(true);
+  const nextScanAllowedAtRef = useRef(0);
 
   const [cameraActive, setCameraActive] = useState(true);
   const [status, setStatus] = useState<'starting' | 'ready' | 'error' | 'off'>('starting');
   const [errorMsg, setErrorMsg] = useState('');
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
+  const [soundOn, setSoundOn] = useState(true);
   const [showFeedback, setShowFeedback] = useState(false);
+  const [cooldownEndsAt, setCooldownEndsAt] = useState(0);
+  const [cooldownRemMs, setCooldownRemMs] = useState(0);
+
+  soundOnRef.current = soundOn;
+
+  // Unlock iOS Safari Web Audio on first user touch anywhere
+  useEffect(() => {
+    const unlock = () => {
+      getUnlockedAudioCtx();
+    };
+    window.addEventListener('pointerdown', unlock, { once: true, passive: true });
+    return () => window.removeEventListener('pointerdown', unlock);
+  }, []);
+
+  // Smooth 2.0-second cooldown countdown bar
+  useEffect(() => {
+    if (cooldownEndsAt <= 0) {
+      setCooldownRemMs(0);
+      return;
+    }
+    const tick = () => {
+      const rem = Math.max(0, cooldownEndsAt - Date.now());
+      setCooldownRemMs(rem);
+      if (rem <= 0) clearInterval(iv);
+    };
+    tick();
+    const iv = setInterval(tick, 50);
+    return () => clearInterval(iv);
+  }, [cooldownEndsAt]);
 
   useEffect(() => {
     if (!feedback) {
@@ -79,7 +152,7 @@ export const LiveScannerBox: React.FC<Props> = ({
       return;
     }
     setShowFeedback(true);
-    const t = setTimeout(() => setShowFeedback(false), 3400);
+    const t = setTimeout(() => setShowFeedback(false), 3200);
     return () => clearTimeout(t);
   }, [feedback?.timestampMs]);
 
@@ -97,13 +170,16 @@ export const LiveScannerBox: React.FC<Props> = ({
       const code = raw.trim();
       if (!code || cancelled || isPausedRef.current) return;
       const now = Date.now();
-      if (code === lastCodeRef.current && now - lastTimeRef.current < 1350) return;
-      lastCodeRef.current = code;
-      lastTimeRef.current = now;
-      playWebBeep();
+      // Instant scan on first detection, then strict 2.0-second lock preventing double/triple scans!
+      if (now < nextScanAllowedAtRef.current) return;
+      const lockUntil = now + SCAN_COOLDOWN_MS;
+      nextScanAllowedAtRef.current = lockUntil;
+      setCooldownEndsAt(lockUntil);
+
+      if (soundOnRef.current) playScannerTickBeep();
       if (navigator.vibrate) {
         try {
-          navigator.vibrate(35);
+          navigator.vibrate(40);
         } catch {
           // ignore
         }
@@ -149,7 +225,6 @@ export const LiveScannerBox: React.FC<Props> = ({
         if (cancelled) return;
         setStatus('ready');
 
-        // Fast Path: Native hardware BarcodeDetector (Chrome / Edge / Android)
         const NativeDetector = (window as unknown as {
           BarcodeDetector?: new (opts?: { formats?: string[] }) => {
             detect: (el: HTMLVideoElement) => Promise<{ rawValue?: string }[]>;
@@ -175,7 +250,11 @@ export const LiveScannerBox: React.FC<Props> = ({
           const loop = async () => {
             if (cancelled) return;
             try {
-              if (!isPausedRef.current && video.readyState >= 2) {
+              if (
+                !isPausedRef.current &&
+                Date.now() >= nextScanAllowedAtRef.current &&
+                video.readyState >= 2
+              ) {
                 const hits = await detector.detect(video);
                 if (hits.length > 0 && hits[0]?.rawValue) {
                   triggerCode(hits[0].rawValue);
@@ -192,7 +271,6 @@ export const LiveScannerBox: React.FC<Props> = ({
           };
           loop();
         } else {
-          // Universal Fallback: ZXing Multi-Format Reader (iPhone Safari / iPad / Firefox)
           const reader = new BrowserMultiFormatReader(undefined, {
             delayBetweenScanAttempts: 180,
           });
@@ -247,8 +325,12 @@ export const LiveScannerBox: React.FC<Props> = ({
     }
   };
 
+  const isCoolingDown = cooldownRemMs > 0;
+  const cooldownPct = Math.max(0, Math.min(100, (cooldownRemMs / SCAN_COOLDOWN_MS) * 100));
+  const secStr = isCoolingDown ? `${(Math.ceil(cooldownRemMs / 100) / 10).toFixed(1)}s` : '';
+
   return (
-    <div className="scanner-box">
+    <div className="scanner-box" onClick={() => getUnlockedAudioCtx()}>
       <video
         ref={videoRef}
         className="scanner-video"
@@ -258,13 +340,20 @@ export const LiveScannerBox: React.FC<Props> = ({
         style={{ opacity: status === 'ready' ? 1 : 0.25 }}
       />
 
-      {/* Corner Reticle */}
+      {/* Corner Reticle + 2.0s Cooldown Progress Bar */}
       {status === 'ready' && (
-        <div className={`scanner-reticle ${showFeedback && feedback?.found ? 'matched' : ''}`}>
+        <div
+          className={`scanner-reticle ${isCoolingDown ? (feedback?.found === false ? 'err' : 'matched') : ''}`}
+        >
           <span className="rc tl" />
           <span className="rc tr" />
           <span className="rc bl" />
           <span className="rc br" />
+          {isCoolingDown && (
+            <div className="scanner-cooldown-track">
+              <div className="scanner-cooldown-fill" style={{ width: `${cooldownPct}%` }} />
+            </div>
+          )}
         </div>
       )}
 
@@ -280,6 +369,17 @@ export const LiveScannerBox: React.FC<Props> = ({
           </span>
         )}
         <div className="row" style={{ gap: 7 }}>
+          <button
+            className="scanner-icon-btn"
+            onClick={() => {
+              getUnlockedAudioCtx();
+              setSoundOn((v) => !v);
+            }}
+            title={soundOn ? 'Mute Scan Sound' : 'Unmute Scan Sound'}
+            style={{ color: soundOn ? '#4ade80' : 'rgba(255,255,255,0.6)' }}
+          >
+            {soundOn ? <Volume2 size={17} /> : <VolumeX size={17} />}
+          </button>
           {torchSupported && status === 'ready' && (
             <button
               className="scanner-icon-btn"
@@ -315,6 +415,7 @@ export const LiveScannerBox: React.FC<Props> = ({
               className="btn btn-primary btn-sm"
               style={{ borderRadius: 999 }}
               onClick={() => {
+                getUnlockedAudioCtx();
                 setCameraActive(false);
                 setTimeout(() => setCameraActive(true), 60);
               }}
@@ -325,7 +426,7 @@ export const LiveScannerBox: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Bottom Live Scanned Item Banner */}
+      {/* Bottom Live Scanned Item Banner with 2.0s Lock Badge */}
       <div className="scanner-bottom-bar">
         {showFeedback && feedback ? (
           <div className={`scanner-feedback-pill ${feedback.found ? 'ok' : 'err'}`}>
@@ -334,9 +435,22 @@ export const LiveScannerBox: React.FC<Props> = ({
               {feedback.title}
               {feedback.subtitle ? ` • ${feedback.subtitle}` : ''}
             </span>
+            {secStr && feedback.found && (
+              <span
+                style={{
+                  background: 'rgba(0,0,0,0.26)',
+                  padding: '2px 7px',
+                  borderRadius: 999,
+                  fontSize: 11,
+                  fontWeight: 800,
+                }}
+              >
+                {secStr}
+              </span>
+            )}
           </div>
         ) : (
-          <span className="scanner-hint">Scan barcode or QR — items appear below</span>
+          <span className="scanner-hint">Ready — hold barcode to scan (2s anti-double-scan)</span>
         )}
       </div>
     </div>

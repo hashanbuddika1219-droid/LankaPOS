@@ -104,6 +104,7 @@ data class StaffEntity(
         Index(value = ["shopId", "expiryDateMillis"]),
         Index(value = ["shopId", "isDeleted", "name"], name = "idx_prod_shop_del_name"),
         Index(value = ["shopId", "isDeleted", "soldCount", "name"], name = "idx_prod_shop_del_sold"),
+        Index(value = ["shopId", "isDeleted", "isFavorite", "soldCount", "name"], name = "idx_prod_shop_del_fav"),
         Index(value = ["shopId", "isDeleted", "category"], name = "idx_prod_shop_del_cat"),
         Index(value = ["shopId", "syncStatus"], name = "idx_prod_shop_sync")
     ]
@@ -137,6 +138,7 @@ data class ProductEntity(
     val expiryDateMillis: Long? = null,
     val supplierName: String = "",
     val imagePath: String = "",
+    val isFavorite: Boolean = false,
     val updatedAt: Long = System.currentTimeMillis(),
     val isDeleted: Boolean = false,
     val syncStatus: String = SyncStatus.PENDING

@@ -709,6 +709,11 @@ export function App() {
             strings={s}
             isSignedIn={Boolean(user)}
             onCheckout={handleCheckout}
+            onToggleFavorite={async (p) => {
+              const next = !p.isFavorite;
+              await handleSaveProduct({ ...p, isFavorite: next });
+              notify(next ? `★ Pinned ${p.name}` : `Unpinned ${p.name}`);
+            }}
             onPrintReceipt={(sale, items) => printReceiptAutoSize(shop, sale, items, 'AUTO')}
             onShareReceipt={shareReceiptWhatsApp}
             onNotify={notify}

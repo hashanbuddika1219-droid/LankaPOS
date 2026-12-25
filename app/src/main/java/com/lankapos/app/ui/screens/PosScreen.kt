@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -62,13 +63,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * ZELVO v1.6.0 Flagship POS Screen:
- * 1. Split-Screen Live Scan & Current Active Order (top compact live QR/Barcode camera,
- *    crisp rounded Active Order sheet directly underneath with big item cards, − / + controls,
- *    auto-scroll highlight on latest scan, and instant running total)
- * 2. 1-Tap switch to full Catalog Browse mode (SQLite-paged grid/list, categories, wholesale)
- * 3. Dedicated full-screen Payment Settlement screen (Cash / LankaQR / Card / Credit / Split,
- *    Cash Tendered with Clear + Quick Presets + live Change calculation)
+ * ZELVO v1.7.0 Flagship POS Screen:
+ * 1. Split-Screen Live Scan & Current Active Order (top compact live QR/Barcode camera with
+ *    loud crisp Tick sound + strict 2.0s anti-double-scan cooldown, crisp rounded Active Order
+ *    sheet underneath with ⭐ Pinned Fast-Access strip, big item cards, − / qty tap / + controls)
+ * 2. 1-Tap switch to full Catalog Browse mode with ⭐ Star-Pin buttons & ★ Pinned filter
+ * 3. Dedicated full-screen Payment Settlement screen (Cash / LankaQR / Card / Credit / Split)
  * 4. Dedicated full-screen Receipt Preview screen (instant print, share, PDF, and New Sale)
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,6 +76,7 @@ import kotlinx.coroutines.launch
 fun PosScreen(
     shop: ShopEntity,
     products: List<ProductEntity>,
+    pinnedProducts: List<ProductEntity>,
     totalMatches: Int,
     totalCatalogCount: Int,
     search: String,
@@ -95,6 +96,7 @@ fun PosScreen(
     onLoadMore: () -> Unit,
     onFindByBarcode: suspend (String) -> ProductEntity?,
     onToggleGrid: () -> Unit,
+    onToggleFavorite: (ProductEntity) -> Unit,
     onBarcodeScannedLive: (String) -> Unit,
     onBarcodeEntered: (String) -> Unit,
     onAddUnknownBarcode: (String) -> Unit,
@@ -126,6 +128,7 @@ fun PosScreen(
     var showManualDialog by remember { mutableStateOf(false) }
     var showHeldDialog by remember { mutableStateOf(false) }
     var editLineIndex by remember { mutableIntStateOf(-1) }
+    var quickQtyLineIndex by remember { mutableIntStateOf(-1) }
     var unitPickerProduct by remember { mutableStateOf<ProductEntity?>(null) }
     var completedPair by remember { mutableStateOf<Pair<SaleEntity, List<SaleItemEntity>>?>(null) }
     var highlightedProductId by remember { mutableStateOf<String?>(null) }
@@ -186,7 +189,7 @@ fun PosScreen(
         cart.lines.filter { it.productId.isNotBlank() }.groupBy { it.productId }.mapValues { it.value.sumOf { l -> l.qty } }
     }
     val grandTotal = cart.grandTotalCents(shop)
-    val scannerPaused = showCheckout || completedPair != null || showManualDialog || showHeldDialog || editLineIndex >= 0 || unitPickerProduct != null
+    val scannerPaused = showCheckout || completedPair != null || showManualDialog || showHeldDialog || editLineIndex >= 0 || quickQtyLineIndex >= 0 || unitPickerProduct != null
 
     val scannerBanner = remember(lastScanFeedback, cur) {
         lastScanFeedback?.let { fb ->
@@ -337,6 +340,57 @@ fun PosScreen(
                             }
                         }
 
+                        // ⭐ Pinned Fast-Moving Items Strip — 1-tap add even while live scanning!
+                        if (pinnedProducts.isNotEmpty()) {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                contentPadding = PaddingValues(bottom = 8.dp)
+                            ) {
+                                items(pinnedProducts, key = { "pin_${it.id}" }) { p ->
+                                    val priceC = if (cart.wholesaleMode && p.wholesalePriceCents > 0L) p.wholesalePriceCents else p.sellingPriceCents
+                                    val shortP = if (priceC % 100L == 0L) "${priceC / 100L}" else Money.formatPlain(priceC)
+                                    val inCart = qtyInCart[p.id] ?: 0.0
+                                    Surface(
+                                        color = if (inCart > 0.0) BrandBlue else Color(0xFFFFFBEB),
+                                        shape = RoundedCornerShape(999.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (inCart > 0.0) BrandBlue else Color(0xFFFDE68A)
+                                        ),
+                                        modifier = Modifier.clickable { onTileTapped(p) }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Star,
+                                                contentDescription = null,
+                                                tint = if (inCart > 0.0) Color(0xFFFDE047) else Color(0xFFF59E0B),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = p.name,
+                                                color = if (inCart > 0.0) Color.White else Color(0xFF92400E),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.widthIn(max = 120.dp)
+                                            )
+                                            Text(
+                                                text = "• $shortP",
+                                                color = if (inCart > 0.0) Color.White.copy(alpha = 0.9f) else Color(0xFFB45309),
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // Active Scanned Items List — clearly visible right beneath the scanner!
                         if (cart.lines.isEmpty()) {
                             Box(
@@ -366,7 +420,7 @@ fun PosScreen(
                                         textAlign = TextAlign.Center
                                     )
                                     Text(
-                                        text = "Scanned items appear clearly here right away, or browse your catalog for non-barcode items.",
+                                        text = "Scanned items appear clearly here right away, or tap ⭐ pinned items & Catalog.",
                                         fontSize = 12.5.sp,
                                         color = InkSubtle,
                                         textAlign = TextAlign.Center
@@ -410,6 +464,7 @@ fun PosScreen(
                                         cur = cur,
                                         highlighted = isJustScanned,
                                         onTapEdit = { editLineIndex = idx },
+                                        onTapQty = { quickQtyLineIndex = idx },
                                         onDecrement = {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             val step = if (UnitUtils.isMeasurableUnit(line.unit) && line.qty <= 1.0) 0.25 else 1.0
@@ -490,7 +545,7 @@ fun PosScreen(
             }
         } else {
             // =========================================================================
-            // CATALOG BROWSE MODE (Full Search + Categories + Bold 3-Column Grid/List)
+            // CATALOG BROWSE MODE (Full Search + ★ Pinned + Categories + Bold 3-Column Grid)
             // =========================================================================
             Column(modifier = Modifier.fillMaxSize()) {
                 Surface(color = MaterialTheme.colorScheme.surface) {
@@ -554,6 +609,13 @@ fun PosScreen(
                                     Icon(if (isGridMode) Icons.Default.ViewAgenda else Icons.Default.GridView, "Toggle View", tint = InkMuted, modifier = Modifier.size(20.dp))
                                 }
                             }
+                            item(key = "cat_pinned") {
+                                PosChip(
+                                    label = if (pinnedProducts.isNotEmpty()) "★ Pinned (${pinnedProducts.size})" else "★ Pinned",
+                                    selected = selectedCat == "★ Pinned",
+                                    onClick = { onCategoryChange(if (selectedCat == "★ Pinned") "All" else "★ Pinned") }
+                                )
+                            }
                             items(categories, key = { "cat_$it" }) { cat ->
                                 PosChip(cat, selectedCat == cat, { onCategoryChange(cat) })
                             }
@@ -565,9 +627,11 @@ fun PosScreen(
                 if (products.isEmpty()) {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         EmptyBox(
-                            icon = Icons.Default.PointOfSale,
-                            title = "No items yet",
-                            subtitle = if (totalCatalogCount == 0) "Add items in Inventory or tap '+ Quick' to bill right away." else "Try another search or switch to Scan mode."
+                            icon = if (selectedCat == "★ Pinned") Icons.Default.Star else Icons.Default.PointOfSale,
+                            title = if (selectedCat == "★ Pinned") "No pinned items yet" else "No items yet",
+                            subtitle = if (selectedCat == "★ Pinned") "Tap the ★ star icon on any fast-moving item to pin it here for instant access."
+                            else if (totalCatalogCount == 0) "Add items in Inventory or tap '+ Quick' to bill right away."
+                            else "Try another search or switch to Scan mode."
                         )
                     }
                 } else if (isGridMode) {
@@ -581,9 +645,17 @@ fun PosScreen(
                     ) {
                         items(products, key = { it.id }, contentType = { "pos_tile" }) { p ->
                             val inCart = qtyInCart[p.id] ?: 0.0
-                            CompactProductTile(p, cur, inCart, cart.wholesaleMode) {
-                                onTileTapped(p)
-                            }
+                            CompactProductTile(
+                                p = p,
+                                cur = cur,
+                                inCartQty = inCart,
+                                wholesaleMode = cart.wholesaleMode,
+                                onToggleStar = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleFavorite(p)
+                                },
+                                onClick = { onTileTapped(p) }
+                            )
                         }
                         if (totalMatches > products.size) {
                             item(key = "load_more_grid") {
@@ -604,11 +676,26 @@ fun PosScreen(
                             val inCart = qtyInCart[p.id] ?: 0.0
                             val displayPrice = if (cart.wholesaleMode && p.wholesalePriceCents > 0L) p.wholesalePriceCents else p.sellingPriceCents
                             PosCard(
-                                borderColor = if (inCart > 0) BrandBlue else null,
+                                borderColor = if (inCart > 0) BrandBlue else if (p.isFavorite) Color(0xFFF59E0B) else null,
                                 onClick = { onTileTapped(p) }
                             ) {
-                                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    ProductAvatar(p, sizeDp = 40)
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onToggleFavorite(p)
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            if (p.isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
+                                            contentDescription = if (p.isFavorite) "Unpin" else "Pin",
+                                            tint = if (p.isFavorite) Color(0xFFF59E0B) else InkSubtle,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(4.dp))
+                                    ProductAvatar(p, sizeDp = 38)
                                     Spacer(Modifier.width(10.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(p.name, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -965,11 +1052,97 @@ fun PosScreen(
             confirmButton = { TextButton(onClick = { showHeldDialog = false }) { Text(s.close) } }
         )
     }
+
+    // 1-Tap Quick Quantity Dialog (tap the Qty number in Active Order to punch in exact qty fast!)
+    if (quickQtyLineIndex in cart.lines.indices) {
+        val line = cart.lines[quickQtyLineIndex]
+        var qtyInput by remember(quickQtyLineIndex) { mutableStateOf(Money.formatQty(line.qty)) }
+        val parsedQty = qtyInput.toDoubleOrNull() ?: 0.0
+        val previewTotal = Money.lineTotalCents(parsedQty, line.unitPriceCents, line.discountCents)
+        AlertDialog(
+            onDismissRequest = { quickQtyLineIndex = -1 },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Column {
+                    Text(line.name, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        "${Money.format(line.unitPriceCents, cur)} / 1 ${line.unit}",
+                        fontSize = 12.5.sp,
+                        color = BrandBlue,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(listOf(1, 2, 3, 4, 5, 6, 10, 12)) { q ->
+                            PosChip(
+                                label = q.toString(),
+                                selected = parsedQty == q.toDouble(),
+                                onClick = {
+                                    onUpdateQty(quickQtyLineIndex, q.toDouble())
+                                    quickQtyLineIndex = -1
+                                }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = qtyInput,
+                        onValueChange = { qtyInput = it },
+                        label = { Text("Enter Quantity (${line.unit})") },
+                        textStyle = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = {
+                            if (parsedQty >= 0.0) {
+                                onUpdateQty(quickQtyLineIndex, parsedQty)
+                                quickQtyLineIndex = -1
+                            }
+                        }),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (parsedQty > 0.0) {
+                        Surface(color = BrandBlueSoft, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Line Total", color = BrandBlueDark, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text(Money.format(previewTotal, cur), color = BrandBlueDark, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = parsedQty > 0.0,
+                    shape = RoundedCornerShape(12.dp),
+                    onClick = {
+                        onUpdateQty(quickQtyLineIndex, parsedQty)
+                        quickQtyLineIndex = -1
+                    }
+                ) { Text("Set Qty", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    val target = quickQtyLineIndex
+                    quickQtyLineIndex = -1
+                    editLineIndex = target
+                }) { Text("Edit Price / Unit") }
+            }
+        )
+    }
 }
 
 /**
  * Large, ultra-readable Active Order item row directly beneath the live camera scanner.
- * Matches the clean card + bold item name + Rs. price + tactile − / qty / blue circle + layout.
+ * Matches the clean card + bold item name + Rs. price + tactile − / tappable qty pill / blue circle + layout.
  */
 @Composable
 private fun ActiveOrderItemRow(
@@ -977,6 +1150,7 @@ private fun ActiveOrderItemRow(
     cur: String,
     highlighted: Boolean,
     onTapEdit: () -> Unit,
+    onTapQty: () -> Unit,
     onDecrement: () -> Unit,
     onIncrement: () -> Unit
 ) {
@@ -1040,10 +1214,10 @@ private fun ActiveOrderItemRow(
                 )
             }
 
-            // Crisp tactile −  qty  + controls (circular solid blue +)
+            // Crisp tactile −  [tappable qty]  + controls (circular solid blue +)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 IconButton(
                     onClick = onDecrement,
@@ -1051,15 +1225,24 @@ private fun ActiveOrderItemRow(
                 ) {
                     Icon(Icons.Default.Remove, "Decrease", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
                 }
-                Text(
-                    text = if (line.unit == "pcs") Money.formatQty(line.qty) else "${Money.formatQty(line.qty)}${line.unit}",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                    modifier = Modifier.widthIn(min = 24.dp)
-                )
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(9.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                    modifier = Modifier.clickable(onClick = onTapQty)
+                ) {
+                    Text(
+                        text = if (line.unit == "pcs") Money.formatQty(line.qty) else "${Money.formatQty(line.qty)}${line.unit}",
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                        modifier = Modifier
+                            .widthIn(min = 32.dp)
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                    )
+                }
                 IconButton(
                     onClick = onIncrement,
                     modifier = Modifier
@@ -1335,7 +1518,7 @@ private fun PaymentSettlementDialog(
                                         .clickable { cashEdited = true; cashStr = "" }
                                         .padding(horizontal = 6.dp, vertical = 4.dp)
                                 ) {
-                                    Icon(Icons.Default.Backspace, "Clear", tint = BrandBlue, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.AutoMirrored.Filled.Backspace, "Clear", tint = BrandBlue, modifier = Modifier.size(16.dp))
                                     Text("Clear", color = BrandBlue, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
@@ -1644,7 +1827,14 @@ private fun ReceiptResultDialog(
  * while making product name and price large, crisp, and effortless to read during rush hour.
  */
 @Composable
-private fun CompactProductTile(p: ProductEntity, cur: String, inCartQty: Double, wholesaleMode: Boolean, onClick: () -> Unit) {
+private fun CompactProductTile(
+    p: ProductEntity,
+    cur: String,
+    inCartQty: Double,
+    wholesaleMode: Boolean,
+    onToggleStar: () -> Unit,
+    onClick: () -> Unit
+) {
     val stockColor = when { p.stockQty <= 0.0 -> RoseDanger; p.stockQty <= p.minStock -> AmberWarn; else -> EmeraldPay }
     val stockBg = when { p.stockQty <= 0.0 -> RoseBg; p.stockQty <= p.minStock -> AmberBg; else -> EmeraldBg }
     val useWs = wholesaleMode && p.wholesalePriceCents > 0L
@@ -1658,14 +1848,18 @@ private fun CompactProductTile(p: ProductEntity, cur: String, inCartQty: Double,
     val photoBmp = rememberCachedBitmap(p.imagePath, maxPx = 140)
 
     PosCard(
-        borderColor = if (inCartQty > 0.0) BrandBlue else null,
+        borderColor = when {
+            inCartQty > 0.0 -> BrandBlue
+            p.isFavorite -> Color(0xFFF59E0B)
+            else -> null
+        },
         onClick = onClick,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 104.dp)
+                .heightIn(min = 108.dp)
                 .padding(8.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -1674,21 +1868,40 @@ private fun CompactProductTile(p: ProductEntity, cur: String, inCartQty: Double,
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                if (photoBmp != null) {
-                    Image(
-                        bitmap = photoBmp.asImageBitmap(),
-                        contentDescription = p.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(28.dp).clip(RoundedCornerShape(7.dp))
-                    )
-                } else {
-                    Text(
-                        text = if (useWs) "WS" else p.unit.take(4),
-                        color = if (useWs) EmeraldPay else InkSubtle,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onToggleStar),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (p.isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
+                            contentDescription = if (p.isFavorite) "Unpin item" else "Pin item",
+                            tint = if (p.isFavorite) Color(0xFFF59E0B) else InkSubtle.copy(alpha = 0.72f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    if (photoBmp != null) {
+                        Image(
+                            bitmap = photoBmp.asImageBitmap(),
+                            contentDescription = p.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(22.dp).clip(RoundedCornerShape(6.dp))
+                        )
+                    } else {
+                        Text(
+                            text = if (useWs) "WS" else p.unit.take(4),
+                            color = if (useWs) EmeraldPay else InkSubtle,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
                 }
                 if (inCartQty > 0.0) {
                     Surface(color = BrandBlue, shape = CircleShape) {

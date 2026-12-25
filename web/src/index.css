@@ -589,6 +589,99 @@ body {
   border-color: #4ade80;
 }
 
+.scanner-reticle.err .rc {
+  border-color: #f87171;
+}
+
+.scanner-cooldown-track {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: -14px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.25);
+  overflow: hidden;
+}
+
+.scanner-cooldown-fill {
+  height: 100%;
+  background: #4ade80;
+  border-radius: 999px;
+  transition: width 50ms linear;
+}
+
+.pinned-strip {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: none;
+}
+
+.pinned-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.pinned-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid #fde68a;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.pinned-pill.in-cart {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #ffffff;
+}
+
+.star-pin-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.star-pin-btn:hover {
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.qty-pill-btn {
+  min-width: 34px;
+  padding: 4px 8px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 800;
+  font-size: 15px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.qty-pill-btn:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
 .scanner-reticle .tl { top: 0; left: 0; border-top-width: 3px; border-left-width: 3px; border-top-left-radius: 8px; }
 .scanner-reticle .tr { top: 0; right: 0; border-top-width: 3px; border-right-width: 3px; border-top-right-radius: 8px; }
 .scanner-reticle .bl { bottom: 0; left: 0; border-bottom-width: 3px; border-left-width: 3px; border-bottom-left-radius: 8px; }

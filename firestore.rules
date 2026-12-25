@@ -108,7 +108,7 @@ rules_version = '2';
 //   - showAppBranding: bool (optional)
 //
 // Path: /users/{uid}/shops/{shopId}/products/{productId}  [SYNCED]
-//   Exact fields (21):
+//   Required base fields (21):
 //   - id: string (required, 1..128, == productId, immutable)
 //   - shopId: string (required, 1..128, == shopId, immutable)
 //   - ownerUid: string (required, == uid, immutable)
@@ -130,6 +130,8 @@ rules_version = '2';
 //   - expiryDateMillis: int | null (required key, 0..9999999999999 or null)
 //   - isDeleted: bool (required)
 //   - updatedAt: int (required, epoch millis 0..9999999999999)
+//   Optional fields (1; total 22):
+//   - isFavorite: bool (optional, Star-Pinning fast-moving POS items across Android & Web)
 //
 // Path: /users/{uid}/shops/{shopId}/customers/{customerId}  [SYNCED]
 //   Exact fields (13):
@@ -477,13 +479,23 @@ service cloud.firestore {
     }
 
     function isValidProduct(data, uid, shopId, productId) {
-      return hasExactFields(data, [
-          'id', 'shopId', 'ownerUid', 'name', 'barcode', 'extraBarcodes',
-          'sku', 'category', 'brand', 'unit', 'purchasePriceCents',
-          'sellingPriceCents', 'wholesalePriceCents', 'wholesaleMinQty',
-          'stockQty', 'minStock', 'soldCount', 'batchNumber',
-          'expiryDateMillis', 'isDeleted', 'updatedAt'
-        ]) &&
+      return hasRequiredAndAllowedFields(
+          data,
+          [
+            'id', 'shopId', 'ownerUid', 'name', 'barcode', 'extraBarcodes',
+            'sku', 'category', 'brand', 'unit', 'purchasePriceCents',
+            'sellingPriceCents', 'wholesalePriceCents', 'wholesaleMinQty',
+            'stockQty', 'minStock', 'soldCount', 'batchNumber',
+            'expiryDateMillis', 'isDeleted', 'updatedAt'
+          ],
+          [
+            'id', 'shopId', 'ownerUid', 'name', 'barcode', 'extraBarcodes',
+            'sku', 'category', 'brand', 'unit', 'purchasePriceCents',
+            'sellingPriceCents', 'wholesalePriceCents', 'wholesaleMinQty',
+            'stockQty', 'minStock', 'soldCount', 'batchNumber',
+            'expiryDateMillis', 'isDeleted', 'updatedAt', 'isFavorite'
+          ]
+        ) &&
         data.id == productId &&
         isBoundedString(data.id, 1, 128) &&
         data.shopId == shopId &&
@@ -506,6 +518,7 @@ service cloud.firestore {
         isBoundedString(data.batchNumber, 0, 100) &&
         isNullableEpochMillis(data.expiryDateMillis) &&
         data.isDeleted is bool &&
+        (!('isFavorite' in data) || data.isFavorite is bool) &&
         isEpochMillis(data.updatedAt);
     }
 
