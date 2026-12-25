@@ -33,6 +33,7 @@ import com.lankapos.app.core.Money
 import com.lankapos.app.data.local.ProductEntity
 import com.lankapos.app.data.local.ShopEntity
 import com.lankapos.app.export.ReceiptAndReportExporter
+import com.lankapos.app.hardware.PrinterWorkMode
 import com.lankapos.app.hardware.ThermalPrinter
 import com.lankapos.app.i18n.LocalAppStrings
 import com.lankapos.app.ui.components.EmptyBox
@@ -59,6 +60,8 @@ fun BarcodePrintScreen(
     categories: List<String>,
     selectedCategory: String,
     search: String,
+    printerWorkMode: PrinterWorkMode = PrinterWorkMode.AUTO,
+    onTogglePrinterMode: () -> Unit = {},
     onCategoryChange: (String) -> Unit,
     onSearchChange: (String) -> Unit,
     onLoadMore: () -> Unit,
@@ -82,8 +85,8 @@ fun BarcodePrintScreen(
     var previewProduct by remember { mutableStateOf<ProductEntity?>(null) }
     var customQtyTarget by remember { mutableStateOf<ProductEntity?>(null) }
 
-    val effectiveSize = remember(shop.printerName, shop.printerAddress, shop.printerType, shop.paperWidthMm, config.size) {
-        ThermalPrinter.resolveEffectiveLabelSize(shop, config.size)
+    val effectiveSize = remember(shop.printerName, shop.printerAddress, shop.printerType, shop.paperWidthMm, config.size, printerWorkMode) {
+        ThermalPrinter.resolveEffectiveLabelSize(shop, config.size, printerWorkMode)
     }
     val autoSpec = remember(shop.printerName, shop.printerAddress, shop.printerType) {
         ThermalPrinter.detectPrinterSpec(shop.printerName, shop.printerAddress, shop.printerType)
@@ -239,12 +242,18 @@ fun BarcodePrintScreen(
         }
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad)) {
-            // Sticky Search + Existing Category Chips + Auto Size Controls
+            // Sticky 1-Tap Mode Switch + Search + Existing Category Chips + Auto Size Controls
             Surface(color = MaterialTheme.colorScheme.surface) {
                 Column(
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    PrinterModeQuickToggleBar(
+                        shop = shop,
+                        workMode = printerWorkMode,
+                        onToggleMode = onTogglePrinterMode
+                    )
+
                     // Auto Size status bar
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         StatusBadge(

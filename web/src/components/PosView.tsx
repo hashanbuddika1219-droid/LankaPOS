@@ -19,9 +19,11 @@ import {
   LayoutGrid,
   ScanBarcode,
   Star,
+  ArrowLeftRight,
 } from 'lucide-react';
 import type { CartItem, CustomerDoc, ProductDoc, SaleDoc, ShopDoc } from '../types';
 import type { Strings } from '../i18n';
+import type { PrinterWorkMode } from '../printEngine';
 import {
   formatDateTime,
   formatMoney,
@@ -40,6 +42,8 @@ interface Props {
   categories: string[];
   strings: Strings;
   isSignedIn: boolean;
+  printerWorkMode: PrinterWorkMode;
+  onTogglePrinterMode: () => void;
   onCheckout: (args: {
     cart: CartItem[];
     customer: CustomerDoc | null;
@@ -64,6 +68,8 @@ export const PosView: React.FC<Props> = ({
   customers,
   categories,
   strings,
+  printerWorkMode,
+  onTogglePrinterMode,
   onCheckout,
   onToggleFavorite,
   onPrintReceipt,
@@ -442,8 +448,47 @@ export const PosView: React.FC<Props> = ({
           </span>
         </div>
 
-        {/* Bottom Actions matching Photo 3 */}
+        {/* Bottom Actions: 1-Tap Printer Mode Toggle + Print Receipt + Share Receipt & New Sale */}
         <div className="col" style={{ gap: 10 }}>
+          <button
+            type="button"
+            onClick={onTogglePrinterMode}
+            style={{
+              width: '100%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              padding: '9px 12px',
+              borderRadius: 12,
+              cursor: 'pointer',
+              background: printerWorkMode === 'LABEL' ? '#fffbeb' : '#eff6ff',
+              border: `1px solid ${printerWorkMode === 'LABEL' ? '#f59e0b' : '#93c5fd'}`,
+              color: printerWorkMode === 'LABEL' ? '#b45309' : '#1d4ed8',
+              fontWeight: 800,
+              fontSize: 12.5,
+            }}
+          >
+            <span>
+              {printerWorkMode === 'LABEL'
+                ? '🏷️ Label Mode (XP-365B • 76mm Bill)'
+                : `🧾 Receipt Mode (${shop.paperWidthMm === 80 ? '80mm' : '58mm'} POS)`}
+            </span>
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                background: printerWorkMode === 'LABEL' ? '#d97706' : '#2563eb',
+                color: '#fff',
+                padding: '4px 10px',
+                borderRadius: 999,
+                fontSize: 11.5,
+              }}
+            >
+              <ArrowLeftRight size={13} /> {printerWorkMode === 'LABEL' ? 'Switch → Bill' : 'Switch → Label'}
+            </span>
+          </button>
           <button
             className="btn btn-primary"
             style={{ width: '100%', height: 50, borderRadius: 999, fontSize: 15.5 }}

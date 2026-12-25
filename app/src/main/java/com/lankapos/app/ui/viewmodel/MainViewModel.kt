@@ -21,6 +21,7 @@ import com.lankapos.app.data.cloud.RegisteredShopInfo
 import com.lankapos.app.data.cloud.ShopAccessState
 import com.lankapos.app.data.local.*
 import com.lankapos.app.export.ReceiptAndReportExporter
+import com.lankapos.app.hardware.PrinterWorkMode
 import com.lankapos.app.hardware.ThermalPrinter
 import com.lankapos.app.i18n.AppLanguage
 import kotlinx.coroutines.Dispatchers
@@ -204,6 +205,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val language = prefs.languageFlow.stateIn(viewModelScope, SharingStarted.Eagerly, AppLanguage.ENGLISH)
     val darkMode = prefs.darkModeFlow.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val posGridMode = prefs.posGridModeFlow.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    val printerWorkMode: StateFlow<PrinterWorkMode> = prefs.printerWorkModeFlow
+        .map { PrinterWorkMode.fromCode(it) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, PrinterWorkMode.AUTO)
     val lockEnabled = prefs.lockEnabledFlow.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val ownerPinHash = prefs.ownerPinHashFlow.stateIn(viewModelScope, SharingStarted.Eagerly, "")
     val ownerPinSalt = prefs.ownerPinSaltFlow.stateIn(viewModelScope, SharingStarted.Eagerly, "")
@@ -394,6 +398,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         firebaseAuth?.addAuthStateListener(authListener)
         viewModelScope.launch {
+            prefs.printerWorkModeFlow.collect { raw ->
+                ThermalPrinter.setWorkMode(PrinterWorkMode.fromCode(raw))
+            }
+        }
+        viewModelScope.launch {
             val shop = repo.ensureDefaultShop()
             val curUser = firebaseAuth?.currentUser?.toCloudUserInfo()
             if (curUser != null) {
@@ -573,6 +582,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setLanguage(lang: AppLanguage) { viewModelScope.launch { prefs.setLanguage(lang) } }
     fun setDarkMode(enabled: Boolean) { viewModelScope.launch { prefs.setDarkMode(enabled) } }
     fun togglePosGridMode() { viewModelScope.launch { prefs.setPosGridMode(!posGridMode.value) } }
+    fun setPrinterWorkMode(mode: PrinterWorkMode) {
+        ThermalPrinter.setWorkMode(mode)
+        viewModelScope.launch { prefs.setPrinterWorkMode(mode.code) }
+    }
+    fun togglePrinterWorkMode(shop: ShopEntity): PrinterWorkMode {
+        val currentEff = ThermalPrinter.resolveEffectiveWorkMode(shop, printerWorkMode.value)
+        val next = if (currentEff == PrinterWorkMode.LABEL_TSPL) PrinterWorkMode.RECEIPT_ESCPOS else PrinterWorkMode.LABEL_TSPL
+        setPrinterWorkMode(next)
+        return next
+    }
     fun setLockEnabled(enabled: Boolean) { viewModelScope.launch { prefs.setLockEnabled(enabled) } }
     fun lockNow() { _isLocked.value = true }
     fun clearUnknownBarcode() { _unknownBarcode.value = null }

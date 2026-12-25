@@ -47,6 +47,7 @@ class AppPreferences(private val context: Context) {
         val CACHED_CLOUD_SYNC_ALLOWED = booleanPreferencesKey("cached_cloud_sync_allowed")
         val CACHED_ADMIN_NOTICE = stringPreferencesKey("cached_admin_notice")
         val LAST_SIGN_IN_MS = longPreferencesKey("last_sign_in_ms")
+        val PRINTER_WORK_MODE = stringPreferencesKey("printer_work_mode")
     }
 
     val languageFlow: Flow<AppLanguage> = context.lankaDataStore.data.map {
@@ -60,6 +61,7 @@ class AppPreferences(private val context: Context) {
     val ownerPinSaltFlow: Flow<String> = context.lankaDataStore.data.map { it[Keys.OWNER_PIN_SALT] ?: "" }
     val lastSyncMsFlow: Flow<Long> = context.lankaDataStore.data.map { it[Keys.LAST_SYNC_MS] ?: 0L }
     val authSkippedOfflineFlow: Flow<Boolean> = context.lankaDataStore.data.map { it[Keys.AUTH_SKIPPED_OFFLINE] ?: false }
+    val printerWorkModeFlow: Flow<String> = context.lankaDataStore.data.map { it[Keys.PRINTER_WORK_MODE] ?: "AUTO" }
 
     val cachedAccessFlow: Flow<CachedShopAccessPrefs> = context.lankaDataStore.data.map { p ->
         CachedShopAccessPrefs(
@@ -78,6 +80,7 @@ class AppPreferences(private val context: Context) {
     suspend fun setActiveShopId(shopId: String) { context.lankaDataStore.edit { it[Keys.ACTIVE_SHOP_ID] = shopId } }
     suspend fun setPosGridMode(grid: Boolean) { context.lankaDataStore.edit { it[Keys.POS_GRID_MODE] = grid } }
     suspend fun setLockEnabled(enabled: Boolean) { context.lankaDataStore.edit { it[Keys.LOCK_ENABLED] = enabled } }
+    suspend fun setPrinterWorkMode(modeCode: String) { context.lankaDataStore.edit { it[Keys.PRINTER_WORK_MODE] = modeCode } }
 
     suspend fun setOwnerPin(hash: String, salt: String) {
         context.lankaDataStore.edit {

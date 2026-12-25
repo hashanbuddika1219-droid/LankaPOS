@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Printer, Sparkles, Plus, Minus, Search, Trash2, CheckSquare } from 'lucide-react';
+import { Printer, Sparkles, Plus, Minus, Search, Trash2, CheckSquare, ArrowLeftRight } from 'lucide-react';
 import type { BarcodeLabelPreset, ProductDoc, ShopDoc } from '../types';
 import { formatMoney, formatQty, generateEan13 } from '../utils';
 import {
@@ -7,12 +7,15 @@ import {
   renderBarcodeSvgDataUrl,
   type BarcodePrintJob,
   type BarcodePrintOptions,
+  type PrinterWorkMode,
 } from '../printEngine';
 
 interface Props {
   shop: ShopDoc;
   products: ProductDoc[];
   categories: string[];
+  printerWorkMode: PrinterWorkMode;
+  onTogglePrinterMode: () => void;
   onSaveProduct: (p: ProductDoc) => Promise<void>;
   onGenerateMissingInCategory: (cat: string) => Promise<void>;
   onNotify: (msg: string) => void;
@@ -31,6 +34,8 @@ export const BarcodePrintView: React.FC<Props> = ({
   shop,
   products,
   categories,
+  printerWorkMode,
+  onTogglePrinterMode,
   onSaveProduct,
   onGenerateMissingInCategory,
   onNotify,
@@ -99,9 +104,12 @@ export const BarcodePrintView: React.FC<Props> = ({
         await onSaveProduct({ ...j.product, barcode: j.barcodeValue });
       }
     }
-    printBarcodeLabelsAutoSize(shop, jobs, opts);
+    printBarcodeLabelsAutoSize(shop, jobs, opts, printerWorkMode);
     onNotify(`Ready to print ${totalLabels} barcode labels!`);
   };
+
+  const autoResolvedLabel =
+    printerWorkMode === 'LABEL' ? '40×30mm Label' : shop.paperWidthMm === 80 ? '80mm (2-Up)' : '58mm Roll';
 
   return (
     <div className="col" style={{ gap: 12 }}>
@@ -124,11 +132,52 @@ export const BarcodePrintView: React.FC<Props> = ({
         )}
       </div>
 
+      {/* 1-Tap Printer Mode Toggle */}
+      <button
+        type="button"
+        onClick={onTogglePrinterMode}
+        style={{
+          width: '100%',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          padding: '10px 13px',
+          borderRadius: 12,
+          cursor: 'pointer',
+          background: printerWorkMode === 'LABEL' ? '#fffbeb' : '#eff6ff',
+          border: `1px solid ${printerWorkMode === 'LABEL' ? '#f59e0b' : '#93c5fd'}`,
+          color: printerWorkMode === 'LABEL' ? '#b45309' : '#1d4ed8',
+          fontWeight: 800,
+          fontSize: 13,
+        }}
+      >
+        <span>
+          {printerWorkMode === 'LABEL'
+            ? '🏷️ Label Mode (40×30mm Stickers • XP-365B)'
+            : `🧾 Receipt Mode (${shop.paperWidthMm === 80 ? '80mm 2-Up' : '58mm'} Roll)`}
+        </span>
+        <span
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 4,
+            background: printerWorkMode === 'LABEL' ? '#d97706' : '#2563eb',
+            color: '#fff',
+            padding: '4px 10px',
+            borderRadius: 999,
+            fontSize: 11.5,
+          }}
+        >
+          <ArrowLeftRight size={13} /> {printerWorkMode === 'LABEL' ? 'Switch → Bill' : 'Switch → Label'}
+        </span>
+      </button>
+
       {/* Size & Live Preview Card */}
       <div className="card col" style={{ gap: 10 }}>
         <div className="row-between">
           <span className="badge badge-emerald">
-            Auto Size: {opts.preset === 'AUTO' ? (shop.paperWidthMm === 80 ? '80mm (2-Up)' : 'A4 Sticker Sheet') : SIZE_OPTIONS.find((s) => s.id === opts.preset)?.label}
+            Auto Size: {opts.preset === 'AUTO' ? autoResolvedLabel : SIZE_OPTIONS.find((s) => s.id === opts.preset)?.label}
           </span>
           <span style={{ fontSize: 11.5, color: 'var(--text-subtle)', fontWeight: 700 }}>LIVE STICKER PREVIEW</span>
         </div>

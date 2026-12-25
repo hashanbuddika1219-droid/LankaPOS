@@ -5,11 +5,13 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -17,16 +19,20 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.lankapos.app.data.local.LankaPosDatabase
 import com.lankapos.app.data.local.ShopEntity
 import com.lankapos.app.export.ReceiptAndReportExporter
 import com.lankapos.app.hardware.DiscoveredPrinter
 import com.lankapos.app.hardware.PrinterConnState
+import com.lankapos.app.hardware.PrinterWorkMode
 import com.lankapos.app.hardware.ThermalPrinter
 import com.lankapos.app.i18n.AppLanguage
 import com.lankapos.app.ui.components.PosCard
@@ -36,9 +42,93 @@ import com.lankapos.app.ui.components.TopBarHeader
 import com.lankapos.app.ui.theme.*
 import kotlinx.coroutines.launch
 
+/**
+ * Compact 1-Button Receipt (ESC/POS) <-> Label (TSPL) Mode Switcher pill.
+ * Used directly inside Receipt Preview and Barcode Print screens so the cashier can flip
+ * printer mode with a single tap without leaving the screen.
+ */
+@Composable
+fun PrinterModeQuickToggleBar(
+    shop: ShopEntity,
+    workMode: PrinterWorkMode,
+    onToggleMode: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val effectiveMode = remember(shop.printerName, shop.printerAddress, shop.printerType, workMode) {
+        ThermalPrinter.resolveEffectiveWorkMode(shop, workMode)
+    }
+    val isLabel = effectiveMode == PrinterWorkMode.LABEL_TSPL
+    val accent = if (isLabel) AmberWarn else BrandBlue
+    val bg = if (isLabel) AmberBg else BrandBlueTint
+    val modeTitle = if (isLabel) "Label Mode (TSPL • GAP 0 Bill)" else "Receipt Mode (ESC/POS)"
+    val switchLabel = if (isLabel) "Switch → Bill" else "Switch → Label"
+
+    Surface(
+        onClick = onToggleMode,
+        color = bg,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 11.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = if (isLabel) Icons.Default.LocalOffer else Icons.Default.ReceiptLong,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column {
+                    Text(
+                        text = modeTitle,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 12.5.sp,
+                        color = accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (isLabel) "බිල් එක දිගට යන්නේ නැත • ස්ටිකර් & බිල් OK" else "Standard POS Receipt Roll (58/80mm)",
+                        fontSize = 10.5.sp,
+                        color = InkMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(Modifier.width(6.dp))
+            Surface(
+                color = accent,
+                shape = RoundedCornerShape(999.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Default.SwapHoriz, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    Text(switchLabel, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun PrinterSetupScreen(
     shop: ShopEntity,
+    printerWorkMode: PrinterWorkMode = PrinterWorkMode.AUTO,
+    onSetPrinterWorkMode: (PrinterWorkMode) -> Unit = { ThermalPrinter.setWorkMode(it) },
     onBack: () -> Unit,
     onOpenReceiptDesigner: () -> Unit,
     onOpenBarcodeStudio: () -> Unit,
@@ -57,6 +147,7 @@ fun PrinterSetupScreen(
     var autoPrint by remember(shop.autoPrint) { mutableStateOf(shop.autoPrint) }
     var btDevices by remember { mutableStateOf<List<DiscoveredPrinter>>(emptyList()) }
     var usbDevices by remember { mutableStateOf<List<DiscoveredPrinter>>(emptyList()) }
+    var showXp365Guide by remember { mutableStateOf(false) }
 
     val autoSpec = remember(name, address, type) {
         ThermalPrinter.detectPrinterSpec(name, address, type)
@@ -82,6 +173,31 @@ fun PrinterSetupScreen(
         paperWidthMm = paperMm, autoPrint = autoPrint
     )
 
+    val effectiveMode = remember(name, address, type, printerWorkMode) {
+        ThermalPrinter.resolveEffectiveWorkMode(buildShop(), printerWorkMode)
+    }
+    val isLabelMode = effectiveMode == PrinterWorkMode.LABEL_TSPL
+
+    fun applyOneTapMode(target: PrinterWorkMode) {
+        onSetPrinterWorkMode(target)
+        val built = buildShop()
+        val resolved = ThermalPrinter.resolveEffectiveWorkMode(built, target)
+        val labelMsg = if (resolved == PrinterWorkMode.LABEL_TSPL) {
+            "Label Mode (TSPL) Active — බිල් GAP 0 නිසා එක දිගට යන්නේ නැත ✓"
+        } else {
+            "Receipt Mode (ESC/POS) Active — Standard POS Bill Mode ✓"
+        }
+        if (built.printerType != "NONE" && built.printerAddress.isNotBlank()) {
+            scope.launch {
+                ThermalPrinter.syncPrinterForMode(context, built, target)
+                    .onSuccess { onNotify(labelMsg) }
+                    .onFailure { onNotify("$labelMsg (Saved)") }
+            }
+        } else {
+            onNotify(labelMsg)
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         TopBarHeader("Thermal Printer Setup", onBack)
         LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -101,6 +217,126 @@ fun PrinterSetupScreen(
                             }
                         }
                         StatusBadge(autoSpec.summary, BrandBlue, BrandBlueSoft)
+                    }
+                }
+            }
+
+            // 1-BUTTON RECEIPT <-> LABEL MODE SWITCH CARD (Fixes XP-365B endless bill feed!)
+            item {
+                val accent = if (isLabelMode) AmberWarn else EmeraldPay
+                val softBg = if (isLabelMode) AmberBg else EmeraldBg
+                PosCard {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("1-Tap Printer Mode (බිල් ↔ ස්ටිකර්)", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                                Text(
+                                    text = if (isLabelMode) "Active: Label Mode (TSPL) — XP-365B" else "Active: Receipt Mode (ESC/POS)",
+                                    fontSize = 12.sp,
+                                    color = accent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            if (printerWorkMode != PrinterWorkMode.AUTO) {
+                                TextButton(onClick = { applyOneTapMode(PrinterWorkMode.AUTO) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                                    Text("Auto", fontSize = 12.sp)
+                                }
+                            } else {
+                                StatusBadge("AUTO", BrandBlue, BrandBlueTint)
+                            }
+                        }
+
+                        // BIG 1-BUTTON TOGGLE
+                        Button(
+                            onClick = {
+                                val next = if (isLabelMode) PrinterWorkMode.RECEIPT_ESCPOS else PrinterWorkMode.LABEL_TSPL
+                                applyOneTapMode(next)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isLabelMode) BrandBlue else AmberWarn,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().height(52.dp)
+                        ) {
+                            Icon(Icons.Default.SwapHoriz, null, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (isLabelMode) "Switch to Receipt Mode (ESC/POS බිල්)" else "Switch to Label Mode (TSPL ස්ටිකර්)",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 14.sp
+                            )
+                        }
+
+                        // Status explanation banner
+                        Surface(color = softBg, shape = RoundedCornerShape(10.dp)) {
+                            Text(
+                                text = if (isLabelMode) {
+                                    "✓ XP-365B Label Mode එකේදීම බිල් පේපර් (GAP 0 — එක දිගට යන්නේ නැත) සහ ස්ටිකර් (GAP 2mm) දෙකම හරියටම Print වේ!"
+                                } else {
+                                    "✓ Standard POS Receipt Printer හෝ Receipt Mode දාපු XP-365B සඳහා වේගවත් ESC/POS බිල් සහ 2-Up බාර්කෝඩ් Print වේ!"
+                                },
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.fillMaxWidth().padding(10.dp)
+                            )
+                        }
+
+                        // 1-Tap Paper Sensor Repair Buttons (Stop Endless Feed & Calibrate Sticker Gap)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        ThermalPrinter.fixEndlessFeedContinuousPaper(context, buildShop())
+                                            .onSuccess { onNotify("GAP 0 Continuous Bill Mode යැව්වා — දැන් බිල් එක දිගට යන්නේ නැත ✓") }
+                                            .onFailure { onNotify(it.localizedMessage ?: "Printer not connected") }
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.StopCircle, null, modifier = Modifier.size(16.dp), tint = RoseDanger)
+                                Spacer(Modifier.width(5.dp))
+                                Text("Stop Endless Feed", maxLines = 1, fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        ThermalPrinter.calibrateLabelGapSensor(context, buildShop())
+                                            .onSuccess { onNotify("Sticker Gap Calibration (GAPDETECT) යැව්වා ✓") }
+                                            .onFailure { onNotify(it.localizedMessage ?: "Printer not connected") }
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.Straighten, null, modifier = Modifier.size(16.dp), tint = BrandBlue)
+                                Spacer(Modifier.width(5.dp))
+                                Text("Calibrate Gap", maxLines = 1, fontSize = 12.sp)
+                            }
+                        }
+
+                        // Collapsible XP-365B Physical Hardware Mode Switch Guide
+                        TextButton(
+                            onClick = { showXp365Guide = !showXp365Guide },
+                            contentPadding = PaddingValues(0.dp)
+                        ) {
+                            Icon(if (showXp365Guide) Icons.Default.ExpandLess else Icons.Default.HelpOutline, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("XP-365B Printer එකේම Mode මාරු කරන විදිහ (PAUSE + FEED)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        if (showXp365Guide) {
+                            Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(10.dp)) {
+                                Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("XP-365B Hardware Mode Switch (අවශ්‍ය නම් පමණක්):", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    Text("1. Printer එක OFF කරන්න.", fontSize = 12.sp)
+                                    Text("2. PAUSE බටන් එක ඔබාගෙනම Power ON කරන්න.", fontSize = 12.sp)
+                                    Text("3. Beep 2ක් ඇහුනම PAUSE අතහරින්න (දැන් Mode එක print වේ).", fontSize = 12.sp)
+                                    Text("4. FEED බටන් එක ඔබලා Receipt ↔ Label මාරු කරලා Printer එක Restart කරන්න.", fontSize = 12.sp)
+                                    Text("5. ඉන්පසු ඉහත 1-Tap Switch එකෙන් ඒ Mode එකම තෝරන්න.", fontSize = 12.sp, color = BrandBlue, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
                     }
                 }
             }

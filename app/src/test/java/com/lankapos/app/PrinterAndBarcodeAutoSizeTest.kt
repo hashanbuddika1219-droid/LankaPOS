@@ -3,7 +3,9 @@ package com.lankapos.app
 import com.lankapos.app.core.BarcodeLabelSize
 import com.lankapos.app.core.BarcodeUtils
 import com.lankapos.app.data.local.ShopEntity
+import com.lankapos.app.hardware.PrinterWorkMode
 import com.lankapos.app.hardware.ThermalPrinter
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -16,6 +18,7 @@ class PrinterAndBarcodeAutoSizeTest {
         assertEquals(80, spec.paperWidthMm)
         assertEquals(576, spec.dotWidthPx)
         assertFalse(spec.isLabelPrinter)
+        assertFalse(spec.isDualMode)
         assertEquals(BarcodeLabelSize.ROLL_80_2UP, spec.suggestedLabelSize)
     }
 
@@ -29,13 +32,17 @@ class PrinterAndBarcodeAutoSizeTest {
     }
 
     @Test
-    fun detectPrinterSpec_recognizesTsplBarcodeLabelPrinters() {
-        val spec = ThermalPrinter.detectPrinterSpec("XP-365B", "00:11:22:33:44:77", "BLUETOOTH")
+    fun detectPrinterSpec_recognizesDualModeXp365bAndWideTsplPrinters() {
+        val spec = ThermalPrinter.detectPrinterSpec("XP-365B", "28:D4:1E:28:56:A1", "BLUETOOTH")
         assertTrue(spec.isLabelPrinter)
+        assertTrue(spec.isDualMode)
+        assertEquals(80, spec.paperWidthMm)
+        assertEquals(576, spec.dotWidthPx)
         assertEquals(BarcodeLabelSize.LABEL_40x30, spec.suggestedLabelSize)
 
         val wideLabel = ThermalPrinter.detectPrinterSpec("Xprinter XP-420B", "", "USB")
         assertTrue(wideLabel.isLabelPrinter)
+        assertEquals(80, wideLabel.paperWidthMm)
         assertEquals(BarcodeLabelSize.LABEL_50x30, wideLabel.suggestedLabelSize)
     }
 
@@ -43,12 +50,44 @@ class PrinterAndBarcodeAutoSizeTest {
     fun resolveEffectiveSizes_honorsAutoAndManualOverrides() {
         val auto80Shop = ShopEntity(id = "s1", name = "Test", paperWidthMm = 0, printerType = "BLUETOOTH", printerName = "EPSON TM-T82")
         assertEquals(80, ThermalPrinter.resolveEffectiveReceiptWidthMm(auto80Shop))
-        assertEquals(BarcodeLabelSize.ROLL_80_2UP, ThermalPrinter.resolveEffectiveLabelSize(auto80Shop, BarcodeLabelSize.AUTO))
-        assertEquals(BarcodeLabelSize.LABEL_40x30, ThermalPrinter.resolveEffectiveLabelSize(auto80Shop, BarcodeLabelSize.LABEL_40x30))
+        assertEquals(BarcodeLabelSize.ROLL_80_2UP, ThermalPrinter.resolveEffectiveLabelSize(auto80Shop, BarcodeLabelSize.AUTO, PrinterWorkMode.AUTO))
+        assertEquals(BarcodeLabelSize.LABEL_40x30, ThermalPrinter.resolveEffectiveLabelSize(auto80Shop, BarcodeLabelSize.LABEL_40x30, PrinterWorkMode.AUTO))
 
         val manual58Shop = auto80Shop.copy(paperWidthMm = 58)
         assertEquals(58, ThermalPrinter.resolveEffectiveReceiptWidthMm(manual58Shop))
-        assertEquals(BarcodeLabelSize.ROLL_58, ThermalPrinter.resolveEffectiveLabelSize(manual58Shop, BarcodeLabelSize.AUTO))
+        assertEquals(BarcodeLabelSize.ROLL_58, ThermalPrinter.resolveEffectiveLabelSize(manual58Shop, BarcodeLabelSize.AUTO, PrinterWorkMode.AUTO))
+    }
+
+    @Test
+    fun oneButtonWorkMode_switchesXp365bBetweenLabelTsplAndReceiptEscPos() {
+        val xp365Shop = ShopEntity(id = "s2", name = "Shop", paperWidthMm = 0, printerType = "BLUETOOTH", printerName = "XP-365B")
+
+        // AUTO defaults XP-365B safely to LABEL_TSPL (bills use GAP 0, barcodes use 40x30 stickers)
+        assertEquals(PrinterWorkMode.LABEL_TSPL, ThermalPrinter.resolveEffectiveWorkMode(xp365Shop, PrinterWorkMode.AUTO))
+        assertEquals(BarcodeLabelSize.LABEL_40x30, ThermalPrinter.resolveEffectiveLabelSize(xp365Shop, BarcodeLabelSize.AUTO, PrinterWorkMode.AUTO))
+
+        // 1-button switch to RECEIPT_ESCPOS flips auto barcodes to 80mm 2-Up ESC/POS roll
+        assertEquals(PrinterWorkMode.RECEIPT_ESCPOS, ThermalPrinter.resolveEffectiveWorkMode(xp365Shop, PrinterWorkMode.RECEIPT_ESCPOS))
+        assertEquals(BarcodeLabelSize.ROLL_80_2UP, ThermalPrinter.resolveEffectiveLabelSize(xp365Shop, BarcodeLabelSize.AUTO, PrinterWorkMode.RECEIPT_ESCPOS))
+    }
+
+    @Test
+    fun tsplContinuousAndUtilityPayloads_preventEndlessFeed() {
+        val hdr = ThermalPrinter.buildTsplContinuousHeader(76, 92)
+        assertTrue(hdr.contains("SIZE 76 mm, 92 mm\r\n"))
+        assertTrue(hdr.contains("GAP 0 mm, 0 mm\r\n"))
+        assertTrue(hdr.contains("OFFSET 0 mm\r\n"))
+        assertFalse(hdr.contains("GAP 2 mm"))
+
+        val stopFeed = String(ThermalPrinter.buildStopFeedContinuousPayload(80), Charsets.US_ASCII)
+        assertTrue(stopFeed.contains("SIZE 76 mm, 40 mm\r\n"))
+        assertTrue(stopFeed.contains("GAP 0 mm, 0 mm\r\n"))
+
+        val calibrate = String(ThermalPrinter.buildCalibrateGapPayload(), Charsets.US_ASCII)
+        assertEquals("GAPDETECT\r\n", calibrate)
+
+        val escReset = ThermalPrinter.buildModeSyncPayload(PrinterWorkMode.RECEIPT_ESCPOS, 80)
+        assertArrayEquals(byteArrayOf(0x1B, 0x40), escReset)
     }
 
     @Test

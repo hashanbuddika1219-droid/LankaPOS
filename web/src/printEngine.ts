@@ -59,14 +59,43 @@ function escapeHtml(str: string): string {
     .replace(/"/g, '&quot;');
 }
 
+export type PrinterWorkMode = 'RECEIPT' | 'LABEL';
+
+const PRINTER_MODE_KEY = 'zelvo_printer_work_mode';
+
+export function getStoredPrinterWorkMode(): PrinterWorkMode {
+  try {
+    return localStorage.getItem(PRINTER_MODE_KEY) === 'LABEL' ? 'LABEL' : 'RECEIPT';
+  } catch {
+    return 'RECEIPT';
+  }
+}
+
+export function setStoredPrinterWorkMode(mode: PrinterWorkMode) {
+  try {
+    localStorage.setItem(PRINTER_MODE_KEY, mode);
+  } catch {
+    // ignore storage errors in private mode
+  }
+}
+
 export function printReceiptAutoSize(
   shop: ShopDoc,
   sale: SaleDoc,
   items: CartItem[],
-  paperMode: 'AUTO' | '58MM' | '80MM' = 'AUTO'
+  paperMode: 'AUTO' | '58MM' | '80MM' = 'AUTO',
+  workMode: PrinterWorkMode = getStoredPrinterWorkMode()
 ) {
   const effectiveMm =
-    paperMode === '80MM' ? 80 : paperMode === '58MM' ? 58 : shop.paperWidthMm === 80 ? 80 : 58;
+    workMode === 'LABEL'
+      ? 76
+      : paperMode === '80MM'
+      ? 80
+      : paperMode === '58MM'
+      ? 58
+      : shop.paperWidthMm === 80
+      ? 80
+      : 58;
   const cur = shop.currency || 'LKR';
   const align = shop.headerAlign === 'LEFT' ? 'left' : 'center';
   const fontSize =
@@ -149,13 +178,16 @@ export interface BarcodePrintOptions {
 export function printBarcodeLabelsAutoSize(
   shop: ShopDoc,
   jobs: BarcodePrintJob[],
-  opts: BarcodePrintOptions
+  opts: BarcodePrintOptions,
+  workMode: PrinterWorkMode = getStoredPrinterWorkMode()
 ) {
   const effective: Exclude<BarcodeLabelPreset, 'AUTO'> =
     opts.preset === 'AUTO'
-      ? shop.paperWidthMm === 80
+      ? workMode === 'LABEL'
+        ? '40x30'
+        : shop.paperWidthMm === 80
         ? '80MM_2UP'
-        : 'A4_SHEET'
+        : '58MM'
       : opts.preset;
 
   const cur = shop.currency || 'LKR';

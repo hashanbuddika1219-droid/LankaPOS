@@ -45,7 +45,12 @@ import {
   syncShopRegistryHeartbeat,
 } from './firestoreService';
 import { STRINGS, type LangCode } from './i18n';
-import { printReceiptAutoSize } from './printEngine';
+import {
+  getStoredPrinterWorkMode,
+  printReceiptAutoSize,
+  setStoredPrinterWorkMode,
+  type PrinterWorkMode,
+} from './printEngine';
 import type {
   CartItem,
   CustomerDoc,
@@ -110,6 +115,7 @@ export function App() {
   const [expDesc, setExpDesc] = useState('');
   const [expAmt, setExpAmt] = useState('');
   const [shopDraft, setShopDraft] = useState<ShopDoc>(() => buildDefaultShop('preview', 'ZELVO'));
+  const [printerWorkMode, setPrinterWorkMode] = useState<PrinterWorkMode>(() => getStoredPrinterWorkMode());
 
   const s = STRINGS[lang];
   const isSuperAdmin = isSuperAdminEmail(user?.email);
@@ -117,6 +123,19 @@ export function App() {
   const notify = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
+  };
+
+  const togglePrinterMode = () => {
+    setPrinterWorkMode((prev) => {
+      const next: PrinterWorkMode = prev === 'LABEL' ? 'RECEIPT' : 'LABEL';
+      setStoredPrinterWorkMode(next);
+      notify(
+        next === 'LABEL'
+          ? 'Switched → Label Mode (XP-365B • 76mm Bill & 40×30 Stickers) ✓'
+          : 'Switched → Receipt Mode (POS 58/80mm Roll) ✓'
+      );
+      return next;
+    });
   };
 
   // Detect iPhone/iPad Safari (non-standalone) to show helpful 1-line install tip
@@ -450,7 +469,7 @@ export function App() {
     );
     notify(`Bill ${sale.invoiceNumber} saved!`);
     if (args.shouldPrint) {
-      printReceiptAutoSize(shop, sale, args.cart, 'AUTO');
+      printReceiptAutoSize(shop, sale, args.cart, 'AUTO', printerWorkMode);
     }
     return sale;
   };
@@ -708,13 +727,15 @@ export function App() {
             categories={categories}
             strings={s}
             isSignedIn={Boolean(user)}
+            printerWorkMode={printerWorkMode}
+            onTogglePrinterMode={togglePrinterMode}
             onCheckout={handleCheckout}
             onToggleFavorite={async (p) => {
               const next = !p.isFavorite;
               await handleSaveProduct({ ...p, isFavorite: next });
               notify(next ? `★ Pinned ${p.name}` : `Unpinned ${p.name}`);
             }}
-            onPrintReceipt={(sale, items) => printReceiptAutoSize(shop, sale, items, 'AUTO')}
+            onPrintReceipt={(sale, items) => printReceiptAutoSize(shop, sale, items, 'AUTO', printerWorkMode)}
             onShareReceipt={shareReceiptWhatsApp}
             onNotify={notify}
           />
@@ -739,6 +760,8 @@ export function App() {
             shop={shop}
             products={products}
             categories={categories}
+            printerWorkMode={printerWorkMode}
+            onTogglePrinterMode={togglePrinterMode}
             onSaveProduct={handleSaveProduct}
             onGenerateMissingInCategory={handleGenerateMissing}
             onNotify={notify}
@@ -873,7 +896,7 @@ export function App() {
                           {formatMoney(sl.grandTotalCents, shop.currency)}
                         </strong>
                         <div className="row">
-                          <button className="btn btn-outline btn-sm" onClick={() => printReceiptAutoSize(shop, sl, [], 'AUTO')}>
+                          <button className="btn btn-outline btn-sm" onClick={() => printReceiptAutoSize(shop, sl, [], 'AUTO', printerWorkMode)}>
                             <Printer size={13} /> Print
                           </button>
                           <button className="btn btn-outline btn-sm" onClick={() => shareReceiptWhatsApp(sl)}>
@@ -951,6 +974,25 @@ export function App() {
                 <div>
                   <label className="label">Address</label>
                   <input className="input" value={shopDraft.address} onChange={(e) => setShopDraft({ ...shopDraft, address: e.target.value })} />
+                </div>
+                <div>
+                  <label className="label">1-Tap Printer Mode (බිල් ↔ ස්ටිකර්)</label>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{
+                      width: '100%',
+                      background: printerWorkMode === 'LABEL' ? '#d97706' : 'var(--blue)',
+                    }}
+                    onClick={togglePrinterMode}
+                  >
+                    {printerWorkMode === 'LABEL'
+                      ? '🏷️ Label Mode (XP-365B) — Tap to Switch → Receipt Mode'
+                      : '🧾 Receipt Mode (POS) — Tap to Switch → Label Mode'}
+                  </button>
+                  <div style={{ fontSize: 12, color: 'var(--text-subtle)', marginTop: 6 }}>
+                    XP-365B Hardware Switch: Printer OFF → Hold <strong>PAUSE</strong> + Power ON → 2 Beeps → Press <strong>FEED</strong> → Restart.
+                  </div>
                 </div>
                 <div>
                   <label className="label">Paper Width (Bills &amp; Barcodes)</label>

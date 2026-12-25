@@ -52,6 +52,7 @@ import com.lankapos.app.data.CartLine
 import com.lankapos.app.data.local.*
 import com.lankapos.app.export.ReceiptAndReportExporter
 import com.lankapos.app.hardware.EmbeddedBarcodeScanner
+import com.lankapos.app.hardware.PrinterWorkMode
 import com.lankapos.app.hardware.ScannerFeedbackBanner
 import com.lankapos.app.hardware.ThermalPrinter
 import com.lankapos.app.i18n.LocalAppStrings
@@ -63,13 +64,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * ZELVO v1.7.0 Flagship POS Screen:
+ * ZELVO v1.8.0 Flagship POS Screen:
  * 1. Split-Screen Live Scan & Current Active Order (top compact live QR/Barcode camera with
  *    loud crisp Tick sound + strict 2.0s anti-double-scan cooldown, crisp rounded Active Order
  *    sheet underneath with ⭐ Pinned Fast-Access strip, big item cards, − / qty tap / + controls)
  * 2. 1-Tap switch to full Catalog Browse mode with ⭐ Star-Pin buttons & ★ Pinned filter
  * 3. Dedicated full-screen Payment Settlement screen (Cash / LankaQR / Card / Credit / Split)
- * 4. Dedicated full-screen Receipt Preview screen (instant print, share, PDF, and New Sale)
+ * 4. Dedicated full-screen Receipt Preview screen (instant print + 1-tap Receipt/Label switch, share, PDF, and New Sale)
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,6 +91,8 @@ fun PosScreen(
     lastScanFeedback: LastScanFeedback?,
     isCheckingOut: Boolean,
     canApplyDiscount: Boolean,
+    printerWorkMode: PrinterWorkMode = PrinterWorkMode.AUTO,
+    onTogglePrinterMode: () -> Unit = {},
     onSetScanMode: (Boolean) -> Unit,
     onSearchChange: (String) -> Unit,
     onCategoryChange: (String) -> Unit,
@@ -815,6 +818,8 @@ fun PosScreen(
             shop = shop,
             sale = sale,
             items = items,
+            printerWorkMode = printerWorkMode,
+            onTogglePrinterMode = onTogglePrinterMode,
             onPrint = {
                 scope.launch {
                     ThermalPrinter.printReceipt(context, shop, sale, items)
@@ -1706,6 +1711,8 @@ private fun ReceiptResultDialog(
     shop: ShopEntity,
     sale: SaleEntity,
     items: List<SaleItemEntity>,
+    printerWorkMode: PrinterWorkMode = PrinterWorkMode.AUTO,
+    onTogglePrinterMode: () -> Unit = {},
     onPrint: () -> Unit,
     onExportPdf: () -> Unit,
     onShare: () -> Unit,
@@ -1775,7 +1782,7 @@ private fun ReceiptResultDialog(
                     }
                 }
 
-                // Bottom Action Area matching Photo 3: Print Receipt + Share Receipt & New Sale
+                // Bottom Action Area: 1-Tap Printer Mode Toggle + Print Receipt + Share Receipt & New Sale
                 Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 10.dp) {
                     Column(
                         modifier = Modifier
@@ -1783,6 +1790,11 @@ private fun ReceiptResultDialog(
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        PrinterModeQuickToggleBar(
+                            shop = shop,
+                            workMode = printerWorkMode,
+                            onToggleMode = onTogglePrinterMode
+                        )
                         Button(
                             onClick = onPrint,
                             shape = RoundedCornerShape(999.dp),

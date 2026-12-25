@@ -97,6 +97,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
     val drawerEntries by vm.drawerEntries.collectAsStateWithLifecycle()
     val cart by vm.cart.collectAsStateWithLifecycle()
     val gridMode by vm.posGridMode.collectAsStateWithLifecycle()
+    val printerWorkMode by vm.printerWorkMode.collectAsStateWithLifecycle()
     val checkingOut by vm.isCheckingOut.collectAsStateWithLifecycle()
     val isLocked by vm.isLocked.collectAsStateWithLifecycle()
     val lockEnabled by vm.lockEnabled.collectAsStateWithLifecycle()
@@ -303,6 +304,16 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             lastScanFeedback = lastScanFeedback,
                             isCheckingOut = checkingOut,
                             canApplyDiscount = vm.canApplyDiscount,
+                            printerWorkMode = printerWorkMode,
+                            onTogglePrinterMode = {
+                                val next = vm.togglePrinterWorkMode(curShop)
+                                vm.notify(
+                                    if (next == com.lankapos.app.hardware.PrinterWorkMode.LABEL_TSPL)
+                                        "Switched → Label Mode (TSPL • GAP 0 Bill) ✓"
+                                    else
+                                        "Switched → Receipt Mode (ESC/POS) ✓"
+                                )
+                            },
                             onSetScanMode = { posScanMode = it },
                             onSearchChange = vm::setPosSearch,
                             onCategoryChange = vm::setPosCategory,
@@ -455,6 +466,16 @@ private fun ZelvoRoot(vm: MainViewModel) {
                                 categories = categories,
                                 selectedCategory = bcCat,
                                 search = bcSearch,
+                                printerWorkMode = printerWorkMode,
+                                onTogglePrinterMode = {
+                                    val next = vm.togglePrinterWorkMode(curShop)
+                                    vm.notify(
+                                        if (next == com.lankapos.app.hardware.PrinterWorkMode.LABEL_TSPL)
+                                            "Switched → Label Mode (TSPL Stickers) ✓"
+                                        else
+                                            "Switched → Receipt Mode (ESC/POS Roll) ✓"
+                                    )
+                                },
                                 onCategoryChange = vm::setBarcodeCategory,
                                 onSearchChange = vm::setBarcodeSearch,
                                 onLoadMore = vm::loadMoreBarcodeProducts,
@@ -467,6 +488,8 @@ private fun ZelvoRoot(vm: MainViewModel) {
                         }
                         MoreRoute.PRINTER -> PrinterSetupScreen(
                             shop = curShop,
+                            printerWorkMode = printerWorkMode,
+                            onSetPrinterWorkMode = vm::setPrinterWorkMode,
                             onBack = { moreRoute = MoreRoute.HUB },
                             onOpenReceiptDesigner = { moreRoute = MoreRoute.RECEIPT_DESIGN },
                             onOpenBarcodeStudio = { moreRoute = MoreRoute.BARCODE_PRINT },

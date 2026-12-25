@@ -35,12 +35,27 @@ import kotlin.coroutines.resume
 
 data class DiscoveredPrinter(val name: String, val address: String)
 
+enum class PrinterWorkMode(val code: String) {
+    /** Auto-selects TSPL for label/dual-mode printers (XP-365B) and ESC/POS for standard POS receipt printers. */
+    AUTO("AUTO"),
+    /** Forces ESC/POS protocol (for standard POS receipt printers or XP-365B switched to hardware Receipt mode). */
+    RECEIPT_ESCPOS("RECEIPT_ESCPOS"),
+    /** Forces TSPL protocol (for XP-365B in Label mode — bills use GAP 0 continuous TSPL so zero endless feed; barcodes use GAP 2mm stickers). */
+    LABEL_TSPL("LABEL_TSPL");
+
+    companion object {
+        fun fromCode(raw: String?): PrinterWorkMode =
+            entries.firstOrNull { it.code.equals(raw?.trim(), ignoreCase = true) } ?: AUTO
+    }
+}
+
 data class PrinterAutoSpec(
     val paperWidthMm: Int,
     val dotWidthPx: Int,
     val isLabelPrinter: Boolean,
     val suggestedLabelSize: BarcodeLabelSize,
-    val summary: String
+    val summary: String,
+    val isDualMode: Boolean = false
 )
 
 sealed class PrinterConnState {
@@ -52,9 +67,10 @@ sealed class PrinterConnState {
 
 /**
  * Supermarket-grade ESC/POS & TSPL2 thermal printer driver (BT Classic, BLE GATT, Wi-Fi TCP, USB OTG).
- * Features automatic printer width & label-mode detection for BOTH receipts and barcode stickers,
- * dynamic text-wrapping so Sinhala/Tamil/English names never clip, 80mm 2-up barcode paper saving,
- * and native TSPL2 gap-label printing for dedicated barcode label printers.
+ * Features automatic printer width & dual-mode detection (including Xprinter XP-365B 76mm/80mm),
+ * 1-button Receipt (ESC/POS) <-> Label (TSPL) mode switching, TSPL continuous-paper receipt printing
+ * (GAP 0 mm, 0 mm) to eliminate endless blank feeding on dual-mode printers, dynamic text-wrapping
+ * so Sinhala/Tamil/English names never clip, 80mm 2-up barcode paper saving, and native TSPL2 gap-label printing.
  */
 object ThermalPrinter {
     private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
@@ -65,6 +81,7 @@ object ThermalPrinter {
         UUID.fromString("E7810A71-73AE-499D-8C15-FAA9AEF0C3F2")
     )
     private const val ACTION_USB_PERM = "com.lankapos.app.USB_PERMISSION"
+    private const val MAX_TSPL_CHUNK_DOTS = 1040 // 130mm per TSPL frame (safe for 4MB RAM printers like XP-365B)
 
     private val _state = MutableStateFlow<PrinterConnState>(PrinterConnState.Disconnected)
     val connectionState: StateFlow<PrinterConnState> = _state.asStateFlow()
@@ -72,7 +89,14 @@ object ThermalPrinter {
     private val _detectedSpec = MutableStateFlow<PrinterAutoSpec?>(null)
     val detectedSpec: StateFlow<PrinterAutoSpec?> = _detectedSpec.asStateFlow()
 
+    private val _workMode = MutableStateFlow(PrinterWorkMode.AUTO)
+    val workMode: StateFlow<PrinterWorkMode> = _workMode.asStateFlow()
+
     private var cachedProbeResponse: String = ""
+
+    fun setWorkMode(mode: PrinterWorkMode) {
+        _workMode.value = mode
+    }
 
     fun disconnect() {
         _state.value = PrinterConnState.Disconnected
@@ -80,8 +104,9 @@ object ThermalPrinter {
     }
 
     /**
-     * Automatically detects paper width (58mm vs 80mm) and dedicated label printer protocol (TSPL)
-     * from Bluetooth/USB/Wi-Fi printer name and optional ESC/POS GS I model inquiry response.
+     * Automatically detects paper width (58mm vs 80mm), dual-mode capability (e.g. XP-365B),
+     * and dedicated label printer protocol (TSPL) from Bluetooth/USB/Wi-Fi printer name
+     * and optional ESC/POS GS I model inquiry response.
      */
     fun detectPrinterSpec(
         printerName: String,
@@ -91,26 +116,43 @@ object ThermalPrinter {
     ): PrinterAutoSpec {
         val combined = "$printerName $modelProbeResponse".uppercase().trim()
 
-        // 1. Dedicated thermal barcode / gap-label printers (TSPL2)
+        // 1. Dual-mode 3-inch (76mm print width / 80mm roll, 576 dots) Label + Receipt printers
+        val dualMode80Tokens = listOf(
+            "XP-365", "XP365", "XP-370", "XP370", "XP-350", "XP350", "XP-Q301",
+            "GP-3120", "GP3120", "365B", "370B", "350B"
+        )
+        if (dualMode80Tokens.any { combined.contains(it) }) {
+            return PrinterAutoSpec(
+                paperWidthMm = 80,
+                dotWidthPx = 576,
+                isLabelPrinter = true,
+                suggestedLabelSize = BarcodeLabelSize.LABEL_40x30,
+                summary = "Auto: Dual-Mode 80mm (Label TSPL + Bill)",
+                isDualMode = true
+            )
+        }
+
+        // 2. Dedicated thermal barcode / gap-label printers (TSPL2)
         val labelTokens = listOf(
-            "XP-365", "XP365", "XP-236", "XP236", "XP-370", "XP370", "XP-350", "XP350",
-            "XP-420", "XP420", "XP-470", "XP470", "GP-3120", "GP3120", "GP-2120", "GP-1324",
+            "XP-236", "XP236", "XP-420", "XP420", "XP-470", "XP470", "GP-2120", "GP-1324",
             "4BARCODE", "TSC", "TSPL", "NIIMBOT", "B21", "D11", "LABEL", "BARCODE",
             "ZEBRA", "GODEX", "GAINSCHA", "HPRT N41", "LPQ", "TDP-"
         )
         if (labelTokens.any { combined.contains(it) }) {
             val isWideLabel = combined.contains("50") || combined.contains("420") || combined.contains("470") || combined.contains("N41")
             val lbl = if (isWideLabel) BarcodeLabelSize.LABEL_50x30 else BarcodeLabelSize.LABEL_40x30
+            val wMm = if (isWideLabel) 80 else 58
+            val dots = if (isWideLabel) 576 else 384
             return PrinterAutoSpec(
-                paperWidthMm = 58,
-                dotWidthPx = 384,
+                paperWidthMm = wMm,
+                dotWidthPx = dots,
                 isLabelPrinter = true,
                 suggestedLabelSize = lbl,
                 summary = "Auto: Label Printer (${lbl.label} TSPL)"
             )
         }
 
-        // 2. Wide 80mm (576-dot) POS thermal receipt printers
+        // 3. Wide 80mm (576-dot) POS thermal receipt printers
         val wide80Tokens = listOf(
             "80MM", "XP-80", "XP80", "XP-Q80", "XP-C80", "XP-T80", "XP-N160", "XP-E200",
             "POS-80", "POS80", "RP80", "RP-80", "GP-80", "GP80", "ZJ-80", "ZJ80",
@@ -128,7 +170,7 @@ object ThermalPrinter {
             )
         }
 
-        // 3. Standard 58mm (384-dot) portable / desktop POS thermal printers
+        // 4. Standard 58mm (384-dot) portable / desktop POS thermal printers
         val std58Tokens = listOf(
             "58MM", "XP-58", "XP58", "POS-58", "POS58", "MTP-2", "MPT-II", "MPT2",
             "PT-210", "PT210", "RPP02", "RPP-02", "GOOJPRT", "ZJ-58", "ZJ58",
@@ -144,7 +186,7 @@ object ThermalPrinter {
             )
         }
 
-        // 4. Wi-Fi LAN thermal printers on port 9100 are predominantly 80mm desktop units unless named 58
+        // 5. Wi-Fi LAN thermal printers on port 9100 are predominantly 80mm desktop units unless named 58
         if (printerType.equals("WIFI", ignoreCase = true) && !combined.contains("58")) {
             return PrinterAutoSpec(
                 paperWidthMm = 80,
@@ -166,6 +208,21 @@ object ThermalPrinter {
     }
 
     /**
+     * Resolves the active printer protocol (RECEIPT_ESCPOS vs LABEL_TSPL).
+     * Manual 1-button switch always overrides auto-detection so dual-mode printers like XP-365B
+     * work cleanly in either hardware mode without runaway paper feeding.
+     */
+    fun resolveEffectiveWorkMode(
+        shop: ShopEntity,
+        preferred: PrinterWorkMode = _workMode.value
+    ): PrinterWorkMode {
+        if (preferred != PrinterWorkMode.AUTO) return preferred
+        val spec = detectPrinterSpec(shop.printerName, shop.printerAddress, shop.printerType)
+        _detectedSpec.value = spec
+        return if (spec.isLabelPrinter) PrinterWorkMode.LABEL_TSPL else PrinterWorkMode.RECEIPT_ESCPOS
+    }
+
+    /**
      * Resolves the effective receipt paper width (58mm or 80mm).
      * When shop.paperWidthMm == 0 (Auto), automatically matches the connected printer.
      */
@@ -179,16 +236,53 @@ object ThermalPrinter {
 
     /**
      * Resolves the effective barcode label size.
-     * When requested == AUTO, automatically matches the connected printer (TSPL gap label, 80mm 2-up, or 58mm roll).
+     * When requested == AUTO, respects the active 1-button work mode:
+     * - LABEL_TSPL: gap sticker label (40x30 or 50x30)
+     * - RECEIPT_ESCPOS: continuous receipt roll (80mm 2-up or 58mm)
      */
-    fun resolveEffectiveLabelSize(shop: ShopEntity, requested: BarcodeLabelSize): BarcodeLabelSize {
+    fun resolveEffectiveLabelSize(
+        shop: ShopEntity,
+        requested: BarcodeLabelSize,
+        workModeOverride: PrinterWorkMode = _workMode.value
+    ): BarcodeLabelSize {
         if (requested != BarcodeLabelSize.AUTO) return requested
         val spec = detectPrinterSpec(shop.printerName, shop.printerAddress, shop.printerType)
         _detectedSpec.value = spec
-        if (spec.isLabelPrinter) return spec.suggestedLabelSize
+        val effMode = resolveEffectiveWorkMode(shop, workModeOverride)
+        if (effMode == PrinterWorkMode.LABEL_TSPL) {
+            return if (spec.isLabelPrinter) spec.suggestedLabelSize else BarcodeLabelSize.LABEL_40x30
+        }
         val effMm = resolveEffectiveReceiptWidthMm(shop)
         return if (effMm >= 80) BarcodeLabelSize.ROLL_80_2UP else BarcodeLabelSize.ROLL_58
     }
+
+    /** Builds the TSPL2 continuous-media header (GAP 0 mm, 0 mm disables gap sensor completely!). */
+    fun buildTsplContinuousHeader(widthMm: Int, heightMm: Int): String = buildString {
+        append("SIZE $widthMm mm, $heightMm mm\r\n")
+        append("GAP 0 mm, 0 mm\r\n")
+        append("OFFSET 0 mm\r\n")
+        append("DIRECTION 1,0\r\n")
+        append("REFERENCE 0,0\r\n")
+        append("CLS\r\n")
+    }
+
+    /** Builds a safe command payload to sync/clear printer state when toggling 1-button mode. */
+    fun buildModeSyncPayload(mode: PrinterWorkMode, paperWidthMm: Int): ByteArray =
+        if (mode == PrinterWorkMode.LABEL_TSPL) {
+            val wMm = if (paperWidthMm >= 80) 76 else 52
+            buildTsplContinuousHeader(wMm, 40).toByteArray(Charsets.US_ASCII)
+        } else {
+            byteArrayOf(0x1B, 0x40) // ESC @ initialize & clear buffer
+        }
+
+    /** Stops endless blank paper feed on TSPL printers loaded with continuous receipt paper (sets GAP 0). */
+    fun buildStopFeedContinuousPayload(paperWidthMm: Int): ByteArray {
+        val wMm = if (paperWidthMm >= 80) 76 else 52
+        return buildTsplContinuousHeader(wMm, 40).toByteArray(Charsets.US_ASCII)
+    }
+
+    /** Official TSPL2 gap-sensor calibration command for die-cut sticker rolls. */
+    fun buildCalibrateGapPayload(): ByteArray = "GAPDETECT\r\n".toByteArray(Charsets.US_ASCII)
 
     @SuppressLint("MissingPermission")
     fun listPairedBluetooth(context: Context): List<DiscoveredPrinter> = runCatching {
@@ -211,7 +305,16 @@ object ThermalPrinter {
     }
 
     suspend fun testConnection(context: Context, shop: ShopEntity): Result<PrinterAutoSpec> {
-        // ESC @ (init) + GS I 67 (optional model string probe — ignored harmlessly by printers without readback)
+        val effMode = resolveEffectiveWorkMode(shop)
+        // In TSPL Label Mode, send a silent CLS (never ESC/POS probe bytes that can trigger paper feed!)
+        if (effMode == PrinterWorkMode.LABEL_TSPL) {
+            return sendBytes(context, shop.printerType, shop.printerName, shop.printerAddress, shop.printerPort, "CLS\r\n".toByteArray(Charsets.US_ASCII))
+                .map {
+                    val spec = detectPrinterSpec(shop.printerName, shop.printerAddress, shop.printerType, cachedProbeResponse)
+                    _detectedSpec.value = spec
+                    spec
+                }
+        }
         val res = sendBytesWithOptionalProbe(context, shop.printerType, shop.printerName, shop.printerAddress, shop.printerPort)
         return res.map { probe ->
             if (probe.isNotBlank()) cachedProbeResponse = probe
@@ -221,8 +324,39 @@ object ThermalPrinter {
         }
     }
 
-    suspend fun printBitmap(context: Context, shop: ShopEntity, bmp: Bitmap): Result<Unit> =
-        sendBytes(context, shop.printerType, shop.printerName, shop.printerAddress, shop.printerPort, bitmapToEscPos(bmp, feedLines = 4, cutPaper = true))
+    suspend fun syncPrinterForMode(context: Context, shop: ShopEntity, mode: PrinterWorkMode): Result<Unit> {
+        val effMode = resolveEffectiveWorkMode(shop, mode)
+        val effMm = resolveEffectiveReceiptWidthMm(shop)
+        return sendBytes(
+            context, shop.printerType, shop.printerName, shop.printerAddress, shop.printerPort,
+            buildModeSyncPayload(effMode, effMm)
+        )
+    }
+
+    suspend fun fixEndlessFeedContinuousPaper(context: Context, shop: ShopEntity): Result<Unit> {
+        val effMm = resolveEffectiveReceiptWidthMm(shop)
+        return sendBytes(
+            context, shop.printerType, shop.printerName, shop.printerAddress, shop.printerPort,
+            buildStopFeedContinuousPayload(effMm)
+        )
+    }
+
+    suspend fun calibrateLabelGapSensor(context: Context, shop: ShopEntity): Result<Unit> =
+        sendBytes(
+            context, shop.printerType, shop.printerName, shop.printerAddress, shop.printerPort,
+            buildCalibrateGapPayload()
+        )
+
+    suspend fun printBitmap(context: Context, shop: ShopEntity, bmp: Bitmap): Result<Unit> {
+        val effMode = resolveEffectiveWorkMode(shop)
+        val effMm = resolveEffectiveReceiptWidthMm(shop)
+        val payload = if (effMode == PrinterWorkMode.LABEL_TSPL) {
+            bitmapToTsplContinuousReceipt(bmp, effMm)
+        } else {
+            bitmapToEscPos(bmp, feedLines = 4, cutPaper = true)
+        }
+        return sendBytes(context, shop.printerType, shop.printerName, shop.printerAddress, shop.printerPort, payload)
+    }
 
     suspend fun printReceipt(context: Context, shop: ShopEntity, sale: SaleEntity, items: List<SaleItemEntity>): Result<Unit> {
         val bytes = buildReceiptRasterBytes(shop, sale, items)
@@ -230,10 +364,8 @@ object ThermalPrinter {
     }
 
     /**
-     * Prints one or many barcode label jobs with exact copy counts, auto-sized to the connected printer:
-     * - Dedicated Label Printer (38x25, 40x30, 50x30): native TSPL2 gap-aligned bitmap + hardware PRINT copies
-     * - 80mm Thermal Roll: smart 2-up side-by-side labels (50% paper savings) with dashed cut guides
-     * - 58mm Thermal Roll: crisp full-width labels with dashed scissor cut guides between copies
+     * Prints one or many barcode label jobs with exact copy counts, auto-sized to the connected printer
+     * and active 1-button mode (Label TSPL vs Receipt ESC/POS).
      */
     suspend fun printBarcodeLabels(
         context: Context,
@@ -269,15 +401,17 @@ object ThermalPrinter {
         return printBarcodeLabels(context, shop, listOf(job), config).map { effectiveSize }
     }
 
-    /** Builds raw printer bytes (TSPL2 or ESC/POS 58mm/80mm) for a multi-copy barcode batch. */
+    /** Builds raw printer bytes (TSPL2 or ESC/POS 58mm/80mm) for a multi-copy barcode batch, respecting active workMode. */
     fun buildBarcodeBatchBytes(
         shop: ShopEntity,
         jobs: List<BarcodePrintJobItem>,
         config: BarcodeLabelConfig,
-        effectiveSize: BarcodeLabelSize
+        effectiveSize: BarcodeLabelSize,
+        workModeOverride: PrinterWorkMode = _workMode.value
     ): ByteArray {
         val out = ByteArrayOutputStream()
         val cur = shop.currency
+        val effMode = resolveEffectiveWorkMode(shop, workModeOverride)
 
         fun formatLabelPrice(job: BarcodePrintJobItem): String {
             if (!config.showPrice) return ""
@@ -285,8 +419,8 @@ object ThermalPrinter {
             return if (config.showUnit && job.product.unit.isNotBlank()) "$base / ${job.product.unit}" else base
         }
 
-        if (effectiveSize.isGapLabel) {
-            // Native TSPL2 commands — fast, exact copies, automatic gap-sensor feed!
+        // 1. TSPL Label Mode + Die-Cut Gap Sticker Roll -> native TSPL2 gap-aligned labels
+        if (effMode == PrinterWorkMode.LABEL_TSPL && effectiveSize.isGapLabel) {
             for (job in jobs) {
                 val bmp = BarcodeUtils.generateLabelBitmap(
                     shopName = shop.name,
@@ -303,20 +437,28 @@ object ThermalPrinter {
             return out.toByteArray()
         }
 
-        // ESC/POS Thermal Receipt Roll (58mm single-up OR 80mm 2-up twin labels)
-        out.write(byteArrayOf(0x1B, 0x40)) // Init printer once
+        // Helper to emit a roll strip bitmap in either TSPL Continuous (GAP 0) or ESC/POS Raster
+        val useTsplContinuous = (effMode == PrinterWorkMode.LABEL_TSPL)
+        if (!useTsplContinuous) {
+            out.write(byteArrayOf(0x1B, 0x40)) // ESC @ Init printer once
+        }
+
+        fun emitStripBitmap(strip: Bitmap, isFinal: Boolean = false) {
+            if (useTsplContinuous) {
+                val stripWidthMm = if (strip.width >= 576) 80 else 58
+                out.write(bitmapToTsplContinuousReceipt(strip, stripWidthMm, tailMarginMm = if (isFinal) 14 else 0))
+            } else {
+                out.write(bitmapToEscPosRasterOnly(strip))
+            }
+        }
 
         if (effectiveSize.isTwoUp) {
             val singleW = 280
             val singleH = 216
-            // Expand into individual label bitmaps in pairs to minimize peak RAM
             val pendingQueue = ArrayDeque<Pair<BarcodePrintJobItem, Int>>()
             jobs.forEach { pendingQueue.addLast(it to it.copies) }
 
             val cutStrip = makeCutGuideBitmap(576)
-            val cutBytes = bitmapToEscPosRasterOnly(cutStrip)
-            cutStrip.recycle()
-
             val cachedBitmaps = mutableMapOf<String, Bitmap>()
             fun getBmp(job: BarcodePrintJobItem): Bitmap = cachedBitmaps.getOrPut("${job.product.id}_${job.barcodeValue}") {
                 BarcodeUtils.generateLabelBitmap(
@@ -337,29 +479,32 @@ object ThermalPrinter {
                 return job
             }
 
-            var firstRow = true
+            val rows = mutableListOf<Bitmap>()
             while (pendingQueue.isNotEmpty()) {
                 val leftJob = popNext() ?: break
                 val rightJob = popNext()
-                if (!firstRow) out.write(cutBytes)
-                firstRow = false
-                val rowBmp = BarcodeUtils.composeTwoUpRowBitmap(
-                    left = getBmp(leftJob),
-                    right = rightJob?.let { getBmp(it) },
-                    totalWidthPx = 576
+                rows.add(
+                    BarcodeUtils.composeTwoUpRowBitmap(
+                        left = getBmp(leftJob),
+                        right = rightJob?.let { getBmp(it) },
+                        totalWidthPx = 576
+                    )
                 )
-                out.write(bitmapToEscPosRasterOnly(rowBmp))
+            }
+            rows.forEachIndexed { idx, rowBmp ->
+                if (idx > 0) emitStripBitmap(cutStrip, isFinal = false)
+                emitStripBitmap(rowBmp, isFinal = (idx == rows.lastIndex))
                 rowBmp.recycle()
             }
+            cutStrip.recycle()
             cachedBitmaps.values.forEach { it.recycle() }
         } else {
-            val w = 384
-            val h = 224
+            val w = if (effectiveSize.isGapLabel) effectiveSize.dotWidthPx.coerceIn(280, 576) else 384
+            val h = if (effectiveSize.isGapLabel) effectiveSize.dotHeightPx.coerceIn(180, 260) else 224
             val cutStrip = makeCutGuideBitmap(w)
-            val cutBytes = bitmapToEscPosRasterOnly(cutStrip)
-            cutStrip.recycle()
 
-            var first = true
+            val totalCopies = jobs.sumOf { it.copies }
+            var printed = 0
             for (job in jobs) {
                 val bmp = BarcodeUtils.generateLabelBitmap(
                     shopName = shop.name,
@@ -370,18 +515,20 @@ object ThermalPrinter {
                     heightPx = h,
                     config = config
                 )
-                val raster = bitmapToEscPosRasterOnly(bmp)
-                bmp.recycle()
                 repeat(job.copies) {
-                    if (!first) out.write(cutBytes)
-                    first = false
-                    out.write(raster)
+                    if (printed > 0) emitStripBitmap(cutStrip, isFinal = false)
+                    printed++
+                    emitStripBitmap(bmp, isFinal = (printed == totalCopies))
                 }
+                bmp.recycle()
             }
+            cutStrip.recycle()
         }
 
-        out.write(byteArrayOf(0x1B, 0x64, 0x04)) // Feed 4 lines cleanly past tear bar
-        out.write(byteArrayOf(0x1D, 0x56, 0x42, 0x00)) // Partial cut (ignored if printer has no cutter)
+        if (!useTsplContinuous) {
+            out.write(byteArrayOf(0x1B, 0x64, 0x04)) // Feed 4 lines cleanly past tear bar
+            out.write(byteArrayOf(0x1D, 0x56, 0x42, 0x00)) // Partial cut (ignored if printer has no cutter)
+        }
         return out.toByteArray()
     }
 
@@ -397,16 +544,57 @@ object ThermalPrinter {
         val header = buildString {
             append("SIZE $widthMm mm, $heightMm mm\r\n")
             append("GAP 2 mm, 0 mm\r\n")
+            append("OFFSET 0 mm\r\n")
             append("DIRECTION 1,0\r\n")
             append("REFERENCE 0,0\r\n")
             append("CLS\r\n")
             append("BITMAP 0,0,$rowBytes,$h,0,")
         }
         out.write(header.toByteArray(Charsets.US_ASCII))
+        writeTsplBitmapRows(out, bmp, startY = 0, height = h)
+        out.write("\r\nPRINT ${copies.coerceIn(1, 500)},1\r\n".toByteArray(Charsets.US_ASCII))
+        return out.toByteArray()
+    }
 
+    /**
+     * Converts a receipt or continuous roll Bitmap into TSPL2 continuous-media commands (GAP 0 mm, 0 mm).
+     * This lets Xprinter XP-365B and other TSPL label printers print bills cleanly on continuous receipt
+     * paper WITHOUT endless blank paper feeding! Automatically slices tall bills into 130mm frames to stay
+     * safely within 4MB printer RAM.
+     */
+    fun bitmapToTsplContinuousReceipt(bmp: Bitmap, paperWidthMm: Int, tailMarginMm: Int = 14): ByteArray {
+        val w = bmp.width
+        val totalH = bmp.height
+        if (w <= 0 || totalH <= 0) return ByteArray(0)
+        val rowBytes = (w + 7) / 8
+        val widthMm = if (paperWidthMm >= 80 || w >= 576) 76 else 52
+        // Center 576px (72mm) cleanly on a 76mm (608-dot) printhead like XP-365B
+        val xOffset = if (widthMm == 76 && w <= 576) ((608 - w) / 2).coerceAtLeast(0) else 0
+
+        val out = ByteArrayOutputStream()
+        var y = 0
+        while (y < totalH) {
+            val chunkH = minOf(MAX_TSPL_CHUNK_DOTS, totalH - y)
+            val isLast = (y + chunkH >= totalH)
+            val heightMm = ((chunkH + 7) / 8).coerceAtLeast(4) + (if (isLast) tailMarginMm.coerceAtLeast(0) else 0)
+            val header = buildString {
+                append(buildTsplContinuousHeader(widthMm, heightMm))
+                append("BITMAP $xOffset,0,$rowBytes,$chunkH,0,")
+            }
+            out.write(header.toByteArray(Charsets.US_ASCII))
+            writeTsplBitmapRows(out, bmp, startY = y, height = chunkH)
+            out.write("\r\nPRINT 1,1\r\n".toByteArray(Charsets.US_ASCII))
+            y += chunkH
+        }
+        return out.toByteArray()
+    }
+
+    private fun writeTsplBitmapRows(out: ByteArrayOutputStream, bmp: Bitmap, startY: Int, height: Int) {
+        val w = bmp.width
+        val rowBytes = (w + 7) / 8
         val rowPixels = IntArray(w)
-        for (y in 0 until h) {
-            bmp.getPixels(rowPixels, 0, w, 0, y, w, 1)
+        for (dy in 0 until height) {
+            bmp.getPixels(rowPixels, 0, w, 0, startY + dy, w, 1)
             for (bx in 0 until rowBytes) {
                 var byteVal = 0xFF // Start all white (1 = white in TSPL)
                 for (bit in 0 until 8) {
@@ -422,8 +610,6 @@ object ThermalPrinter {
                 out.write(byteVal)
             }
         }
-        out.write("\r\nPRINT ${copies.coerceIn(1, 500)},1\r\n".toByteArray(Charsets.US_ASCII))
-        return out.toByteArray()
     }
 
     private fun makeCutGuideBitmap(widthPx: Int): Bitmap {
@@ -441,9 +627,11 @@ object ThermalPrinter {
 
     suspend fun printTestPage(context: Context, shop: ShopEntity): Result<Unit> {
         val effMm = resolveEffectiveReceiptWidthMm(shop)
+        val effMode = resolveEffectiveWorkMode(shop)
+        val modeTag = if (effMode == PrinterWorkMode.LABEL_TSPL) "TSPL Label (GAP 0)" else "ESC/POS Receipt"
         val testSale = SaleEntity(
             id = "test", shopId = shop.id, invoiceNumber = "${shop.invoicePrefix.ifBlank { "INV" }}-TEST-001",
-            customerName = "Auto Size: ${effMm}mm", cashierName = "Admin",
+            customerName = "$modeTag • ${effMm}mm", cashierName = "Admin",
             subtotalCents = 150000L, itemDiscountCents = 0L, billDiscountCents = 0L,
             taxCents = 0L, grandTotalCents = 150000L, totalCostCents = 100000L, profitCents = 50000L,
             paymentMethod = "CASH", cashPaidCents = 200000L, paidAmountCents = 150000L, changeAmountCents = 50000L
@@ -455,11 +643,24 @@ object ThermalPrinter {
         return printReceipt(context, shop, testSale, testItems)
     }
 
-    suspend fun kickCashDrawer(context: Context, shop: ShopEntity): Result<Unit> =
-        sendBytes(context, shop.printerType, shop.printerName, shop.printerAddress, shop.printerPort, byteArrayOf(0x1B, 0x70, 0x00, 0x19, 0xFA.toByte()))
+    suspend fun kickCashDrawer(context: Context, shop: ShopEntity): Result<Unit> {
+        val effMode = resolveEffectiveWorkMode(shop)
+        val cmd = if (effMode == PrinterWorkMode.LABEL_TSPL) {
+            "CASHDRAWER 0,100,100\r\n".toByteArray(Charsets.US_ASCII)
+        } else {
+            byteArrayOf(0x1B, 0x70, 0x00, 0x19, 0xFA.toByte())
+        }
+        return sendBytes(context, shop.printerType, shop.printerName, shop.printerAddress, shop.printerPort, cmd)
+    }
 
-    fun buildReceiptRasterBytes(shop: ShopEntity, sale: SaleEntity, items: List<SaleItemEntity>): ByteArray {
+    fun buildReceiptRasterBytes(
+        shop: ShopEntity,
+        sale: SaleEntity,
+        items: List<SaleItemEntity>,
+        workModeOverride: PrinterWorkMode = _workMode.value
+    ): ByteArray {
         val effMm = resolveEffectiveReceiptWidthMm(shop)
+        val effMode = resolveEffectiveWorkMode(shop, workModeOverride)
         val w = if (effMm >= 80) 576 else 384
         val pad = if (w >= 576) 14 else 10
         val innerW = w - pad * 2
@@ -593,7 +794,11 @@ object ThermalPrinter {
             y += blk.height
             blk.recycle()
         }
-        val out = bitmapToEscPos(merged, feedLines = 4, cutPaper = true)
+        val out = if (effMode == PrinterWorkMode.LABEL_TSPL) {
+            bitmapToTsplContinuousReceipt(merged, effMm)
+        } else {
+            bitmapToEscPos(merged, feedLines = 4, cutPaper = true)
+        }
         merged.recycle()
         return out
     }
@@ -712,7 +917,7 @@ object ThermalPrinter {
         adapter.cancelDiscovery()
         device.createRfcommSocketToServiceRecord(SPP_UUID).use { s ->
             s.connect()
-            // Chunked write for reliable large multi-label Bluetooth transfers
+            // Chunked write for reliable large multi-label and TSPL receipt Bluetooth transfers
             var off = 0
             while (off < payload.size) {
                 val len = minOf(2048, payload.size - off)
@@ -721,7 +926,7 @@ object ThermalPrinter {
                 if (off < payload.size) Thread.sleep(12L)
             }
             s.outputStream.flush()
-            Thread.sleep(180L)
+            Thread.sleep(if (payload.size > 32_768) 280L else 180L)
         }
     }
 
