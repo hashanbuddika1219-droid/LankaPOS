@@ -141,7 +141,8 @@ fun AuthSignInPanel(
     val auth = remember { FirebaseBootstrap.authOrNull(context) }
     val webClientId = remember(context) {
         val id = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-        if (id != 0) context.getString(id) else ""
+        val fromRes = if (id != 0) context.getString(id).trim() else ""
+        fromRes.ifBlank { BuildConfig.GOOGLE_WEB_CLIENT_ID.trim() }
     }
 
     var isSignUpMode by remember { mutableStateOf(false) }

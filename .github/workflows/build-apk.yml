@@ -66,11 +66,13 @@ jobs:
           ./gradlew :app:assembleRelease --stacktrace
           cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/ZELVO.apk
 
-      - name: Verify APK Signing Certificate Matches Firebase SHA-1
+      - name: Verify APK Signing Certificate & Google Sign-In Client ID
         env:
           HAS_KEYSTORE: ${{ secrets.DEBUG_KEYSTORE_BASE64 != '' }}
+          HAS_GS: ${{ secrets.GOOGLE_SERVICES_JSON != '' }}
         run: |
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
+          AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1)
           echo "Using apksigner: $APKSIGNER"
           CERT_INFO=$("$APKSIGNER" verify --print-certs app/build/outputs/apk/release/ZELVO.apk)
           echo "$CERT_INFO"
@@ -80,6 +82,13 @@ jobs:
               exit 1
             }
             echo "Verified: APK SHA-1 matches Firebase registered certificate!"
+          fi
+          if [ "$HAS_GS" = "true" ]; then
+            "$AAPT2" dump resources app/build/outputs/apk/release/ZELVO.apk | grep -q "string/default_web_client_id" || {
+              echo "::error::string/default_web_client_id was stripped from ZELVO.apk!"
+              exit 1
+            }
+            echo "Verified: default_web_client_id is preserved inside ZELVO.apk!"
           fi
 
       - name: Upload ZELVO APK Artifact

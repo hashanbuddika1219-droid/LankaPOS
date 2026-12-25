@@ -17,8 +17,19 @@ android {
         applicationId = "com.lankapos.app"
         minSdk = 24
         targetSdk = 37
-        versionCode = 8
-        versionName = "1.4.0"
+        versionCode = 9
+        versionName = "1.4.1"
+
+        val gsFile = file("google-services.json")
+        val extractedWebClientId = if (gsFile.exists()) {
+            val raw = gsFile.readText()
+            Regex("\"client_id\"\\s*:\\s*\"([^\"]+\\.apps\\.googleusercontent\\.com)\"\\s*,\\s*\"client_type\"\\s*:\\s*3")
+                .find(raw)?.groupValues?.getOrNull(1)
+                ?: Regex("\"client_type\"\\s*:\\s*3\\s*,\\s*\"client_id\"\\s*:\\s*\"([^\"]+\\.apps\\.googleusercontent\\.com)\"")
+                    .find(raw)?.groupValues?.getOrNull(1)
+                ?: ""
+        } else ""
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$extractedWebClientId\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
