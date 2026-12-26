@@ -567,7 +567,9 @@ fun OwnerAdminPanelScreen(
                                     Column(Modifier.weight(1f)) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Text(
-                                                sh.shopName.ifBlank { "Unnamed Shop" },
+                                                (if (sh.shopName.isBlank() || sh.shopName.trim() == "My ZELVO Shop")
+                                                    sh.displayName.ifBlank { sh.email.substringBefore('@') }
+                                                else sh.shopName).ifBlank { "Unnamed Shop" },
                                                 fontWeight = FontWeight.ExtraBold,
                                                 fontSize = 15.5.sp,
                                                 maxLines = 1,

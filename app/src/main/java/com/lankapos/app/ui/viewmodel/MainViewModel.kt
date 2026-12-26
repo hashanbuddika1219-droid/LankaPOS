@@ -787,7 +787,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun pushHeartbeatOnce(user: CloudUserInfo, isOnline: Boolean) {
-        val shop = activeShop.value ?: db.shopDao().getShop(activeShopId.value) ?: return
+        var shop = activeShop.value ?: db.shopDao().getShop(activeShopId.value) ?: return
+        // Placeholder shop name -> use the signed-in registrant's own name (never the admin's).
+        if (shop.name.isBlank() || shop.name.trim() == "My ZELVO Shop") {
+            val ownName = user.displayName.trim()
+                .ifBlank { user.email.substringBefore('@').trim() }
+            if (ownName.isNotBlank()) {
+                shop = shop.copy(
+                    name = ownName.take(120),
+                    updatedAt = System.currentTimeMillis(),
+                    syncStatus = SyncStatus.PENDING
+                )
+                runCatching { db.shopDao().upsert(shop) }
+            }
+        }
         val prodCount = runCatching { db.productDao().getProductCountNow(shop.id) }.getOrDefault(0)
         val salesCount = runCatching { db.saleDao().getSalesCountNow(shop.id) }.getOrDefault(0)
         val custCount = runCatching { db.partyDao().getCustomerCountNow(shop.id) }.getOrDefault(0)
