@@ -107,6 +107,7 @@ fun InventoryScreen(
     onAdjustStock: (ProductEntity, Double, String) -> Unit,
     onImportCsv: (String) -> Unit,
     onImportSpreadsheet: (ByteArray, String) -> Unit = { bytes, _ -> onImportCsv(bytes.toString(Charsets.UTF_8)) },
+    onToggleFavorite: (ProductEntity) -> Unit = { onSaveProduct(it.copy(isFavorite = !it.isFavorite)) },
     onOpenBarcodeStudio: () -> Unit,
     onNotify: (String) -> Unit
 ) {
@@ -247,35 +248,56 @@ fun InventoryScreen(
                         placeholder = { Text("Search name, SKU, barcode") },
                         leadingIcon = { Icon(Icons.Default.Search, null, tint = BrandBlue) },
                         trailingIcon = {
-                            if (search.isNotEmpty()) {
-                                IconButton(onClick = { onSearchChange("") }) { Icon(Icons.Default.Close, "Clear") }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (search.isNotEmpty()) {
+                                    IconButton(onClick = { onSearchChange("") }) {
+                                        Icon(Icons.Default.Close, "Clear", modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        onOpenScannerForBarcode { scanned ->
+                                            val code = scanned.trim()
+                                            if (code.isNotEmpty()) {
+                                                onTabChange(0)
+                                                onSearchChange(code)
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Icon(Icons.Default.QrCodeScanner, "Scan Barcode", tint = BrandBlue)
+                                }
                             }
                         },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(
-                            "${s.all} (${stats.totalCount})",
-                            "${s.lowStock} (${stats.lowStockCount})",
-                            "${s.outOfStock} (${stats.outOfStockCount})",
-                            "${s.expiringSoon} (${stats.expiringCount})",
-                            "${s.expired} (${stats.expiredCount})",
-                            "Movements"
-                        ).forEachIndexed { i, label ->
-                            item { PosChip(label = label, selected = tab == i, onClick = { onTabChange(i) }) }
+                            0 to "${s.all} (${stats.totalCount})",
+                            5 to "★ Pinned (${stats.pinnedCount})",
+                            1 to "${s.lowStock} (${stats.lowStockCount})",
+                            2 to "${s.outOfStock} (${stats.outOfStockCount})",
+                            3 to "${s.expiringSoon} (${stats.expiringCount})",
+                            4 to "${s.expired} (${stats.expiredCount})",
+                            6 to "Movements"
+                        ).forEach { (tabIndex, label) ->
+                            item(key = "inv_tab_$tabIndex") {
+                                PosChip(label = label, selected = tab == tabIndex, onClick = { onTabChange(tabIndex) })
+                            }
                         }
                     }
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
 
-            if (tab == 5) {
+            if (tab == 6) {
                 if (movements.isEmpty()) {
                     EmptyBox(Icons.Default.History, "No stock movements yet", "Sales, purchases, and adjustments appear here.")
                 } else {
-                    LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 108.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(movements, key = { it.id }, contentType = { "movement" }) { m ->
                             val pos = m.qtyDelta >= 0
                             PosCard {
@@ -292,28 +314,57 @@ fun InventoryScreen(
                     }
                 }
             } else if (products.isEmpty()) {
-                EmptyBox(Icons.Default.Inventory2, "No products yet", "Tap + Add Items to scan & add products rapidly, or import CSV.")
+                val q = search.trim()
+                Column(
+                    Modifier.fillMaxSize().padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    EmptyBox(
+                        icon = if (tab == 5) Icons.Default.Star else Icons.Default.Inventory2,
+                        title = if (q.isNotEmpty()) "No item matches \"$q\"" else if (tab == 5) "No pinned items yet" else "No products yet",
+                        subtitle = if (q.isNotEmpty()) "Tap below to add a new product with this code right away."
+                        else if (tab == 5) "Tap ★ Pin on any fast-moving product to keep it on top."
+                        else "Tap + Add Items to scan & add products rapidly, or tap Excel / Import."
+                    )
+                    if (q.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = {
+                                rapidInitialBarcode = q
+                                showRapidAdd = true
+                            },
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Add New Product ($q)", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
             } else {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 92.dp),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 108.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(products, key = { it.id }, contentType = { "inv_card" }) { p ->
+                        val breakdown = UnitUtils.breakdownSummary(p.unit, p.sellingPriceCents, cur)
                         PosCard(onClick = { editingProduct = p }) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                     ProductAvatar(p, sizeDp = 42)
                                     Column(Modifier.weight(1f)) {
-                                        Text(p.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            p.name,
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                         Text(
                                             listOf(p.category, p.barcode, if (p.expiryDateMillis != null) "Exp ${Money.formatDate(p.expiryDateMillis)}" else "").filter { it.isNotBlank() }.joinToString(" • "),
                                             style = MaterialTheme.typography.labelSmall, color = InkSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis
                                         )
-                                        val breakdown = UnitUtils.breakdownSummary(p.unit, p.sellingPriceCents, cur)
-                                        if (breakdown.isNotBlank()) {
-                                            Text(breakdown, style = MaterialTheme.typography.labelSmall, color = BrandBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(
@@ -328,9 +379,25 @@ fun InventoryScreen(
                                         )
                                     }
                                 }
+                                if (breakdown.isNotBlank()) {
+                                    Surface(
+                                        color = BrandBlueSoft.copy(alpha = 0.7f),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = breakdown,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = BrandBlueDark,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     TextButton(
-                                        onClick = { onSaveProduct(p.copy(isFavorite = !p.isFavorite)) },
+                                        onClick = { onToggleFavorite(p) },
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                                     ) {
                                         Icon(

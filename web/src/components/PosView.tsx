@@ -686,21 +686,34 @@ export const PosView: React.FC<Props> = ({
               />
             </div>
 
-            {paymentMethod === 'CASH' && (
-              <>
-                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-subtle)' }}>Quick presets</div>
-                <div className="chip-bar">
-                  <button className="chip" onClick={() => setTenderedStr(formatPlain(grandTotalCents))}>
-                    Exact
-                  </button>
-                  {[500, 1000, 2000, 5000, 10000].map((note) => (
-                    <button key={note} className="chip" onClick={() => setTenderedStr(String(note))}>
-                      {cur} {note}
+            {paymentMethod === 'CASH' && (() => {
+              const totalRs = Math.max(1, Math.ceil(grandTotalCents / 100));
+              const round100 = Math.ceil(totalRs / 100) * 100;
+              const round500 = Math.ceil(totalRs / 500) * 500;
+              const round1000 = Math.ceil(totalRs / 1000) * 1000;
+              const round5000 = Math.ceil(totalRs / 5000) * 5000;
+              const smartNotes = Array.from(
+                new Set([100, 200, 500, 1000, 2000, 5000, 10000, round100, round500, round1000, round5000])
+              )
+                .filter((n) => n > totalRs)
+                .sort((a, b) => a - b)
+                .slice(0, 5);
+              return (
+                <>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-subtle)' }}>Quick presets</div>
+                  <div className="chip-bar">
+                    <button className="chip" onClick={() => setTenderedStr(formatPlain(grandTotalCents))}>
+                      Exact
                     </button>
-                  ))}
-                </div>
-              </>
-            )}
+                    {smartNotes.map((note) => (
+                      <button key={note} className="chip" onClick={() => setTenderedStr(String(note))}>
+                        {cur} {note}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              );
+            })()}
           </div>
         )}
 
@@ -755,7 +768,11 @@ export const PosView: React.FC<Props> = ({
           disabled={cart.length === 0 || busy || (creditDueCents > 0 && !selectedCustomer)}
           onClick={submitSale}
         >
-          {busy ? 'Saving...' : `Complete Sale • ${formatMoney(grandTotalCents, cur)}`}
+          {busy
+            ? 'Saving...'
+            : creditDueCents > 0 && !selectedCustomer
+              ? 'Select Customer for Credit'
+              : `Complete Sale • ${formatMoney(grandTotalCents, cur)}`}
         </button>
       </div>
     );
@@ -791,6 +808,7 @@ export const PosView: React.FC<Props> = ({
               style={{ padding: '7px 9px', borderRadius: 10 }}
               title="Clear Order"
               onClick={() => {
+                if (cart.length >= 2 && !window.confirm(`Clear all ${cart.length} items from this bill?`)) return;
                 setCart([]);
                 setLastScan(null);
               }}
@@ -1126,18 +1144,31 @@ export const PosView: React.FC<Props> = ({
               </button>
             </div>
             <div className="chip-bar">
-              {[1, 2, 3, 4, 5, 6, 10, 12].map((q) => (
-                <button
-                  key={q}
-                  className={`chip ${Number(quickQtyStr) === q ? 'active' : ''}`}
-                  onClick={() => {
-                    updateCartQty(quickQtyIdx, q);
-                    setQuickQtyIdx(null);
-                  }}
-                >
-                  {q}
-                </button>
-              ))}
+              {isFractionalUnit(cart[quickQtyIdx].unit)
+                ? getUnitQuickPresets(cart[quickQtyIdx].unit).map((pr) => (
+                    <button
+                      key={pr.label}
+                      className={`chip ${Math.abs(Number(quickQtyStr) - pr.baseQty) < 0.001 ? 'active' : ''}`}
+                      onClick={() => {
+                        updateCartQty(quickQtyIdx, pr.baseQty);
+                        setQuickQtyIdx(null);
+                      }}
+                    >
+                      {pr.label} • {formatPlain(Math.round(pr.baseQty * cart[quickQtyIdx].unitPriceCents))}
+                    </button>
+                  ))
+                : [1, 2, 3, 4, 5, 6, 10, 12].map((q) => (
+                    <button
+                      key={q}
+                      className={`chip ${Number(quickQtyStr) === q ? 'active' : ''}`}
+                      onClick={() => {
+                        updateCartQty(quickQtyIdx, q);
+                        setQuickQtyIdx(null);
+                      }}
+                    >
+                      {q}
+                    </button>
+                  ))}
             </div>
             <div>
               <label className="label">Enter Quantity ({cart[quickQtyIdx].unit})</label>

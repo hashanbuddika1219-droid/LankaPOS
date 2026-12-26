@@ -916,12 +916,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     notes = notes, exchangeRefInvoiceNumber = c.exchangeRefInvoice, heldBillIdToDelete = c.resumedHeldBillId
                 )
                 _cart.value = CartState()
+                _lastScanFeedback.value = null
+                _isCheckingOut.value = false
+                checkoutGuard.set(false)
                 notify("Saved ${sale.invoiceNumber}")
                 onDone(sale, items)
                 scheduleAutoSync()
                 if (shouldPrint && shop.printerType != "NONE" && shop.printerAddress.isNotBlank()) {
-                    ThermalPrinter.printReceipt(app, shop, sale, items)
-                        .onFailure { notify("Saved, print failed: ${it.localizedMessage}") }
+                    // Run auto-print in a separate non-blocking coroutine so slow/offline printers never block the next sale!
+                    viewModelScope.launch {
+                        ThermalPrinter.printReceipt(app, shop, sale, items)
+                            .onFailure { notify("Bill saved — Printer offline (tap Print on receipt)") }
+                    }
                 }
             } catch (e: Exception) {
                 notify(e.localizedMessage ?: "Checkout failed")

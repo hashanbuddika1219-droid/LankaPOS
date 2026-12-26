@@ -548,7 +548,9 @@ export function App() {
     );
     notify(`Bill ${sale.invoiceNumber} saved!`);
     if (args.shouldPrint) {
-      await smartPrintReceipt(shop, sale, args.cart, printerWorkMode);
+      void smartPrintReceipt(shop, sale, args.cart, printerWorkMode).catch(() => {
+        notify('Bill saved — Printer offline (tap Print on receipt)');
+      });
     }
     return sale;
   };

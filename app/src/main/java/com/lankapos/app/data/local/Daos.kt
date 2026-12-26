@@ -54,6 +54,7 @@ interface StaffDao {
 
 data class ProductStatsRow(
     val totalCount: Int = 0,
+    val pinnedCount: Int = 0,
     val stockValueCents: Long = 0L,
     val lowStockCount: Int = 0,
     val outOfStockCount: Int = 0,
@@ -66,6 +67,7 @@ interface ProductDao {
     @Query("""
         SELECT
             COUNT(*) AS totalCount,
+            COALESCE(SUM(CASE WHEN isFavorite = 1 THEN 1 ELSE 0 END), 0) AS pinnedCount,
             CAST(COALESCE(SUM(CASE WHEN stockQty > 0 THEN ROUND(stockQty * (CASE WHEN purchasePriceCents > 0 THEN purchasePriceCents ELSE sellingPriceCents END)) ELSE 0 END), 0) AS INTEGER) AS stockValueCents,
             COALESCE(SUM(CASE WHEN stockQty > 0 AND stockQty <= minStock THEN 1 ELSE 0 END), 0) AS lowStockCount,
             COALESCE(SUM(CASE WHEN stockQty <= 0 THEN 1 ELSE 0 END), 0) AS outOfStockCount,
@@ -80,7 +82,7 @@ interface ProductDao {
         SELECT * FROM products
         WHERE shopId = :shopId AND isDeleted = 0
           AND (:category = 'All' OR (:category = '★ Pinned' AND isFavorite = 1) OR category = :category)
-          AND (:q = '' OR name LIKE '%' || :q || '%' OR barcode LIKE '%' || :q || '%' OR sku LIKE '%' || :q || '%' OR extraBarcodes LIKE '%' || :q || '%')
+          AND (:q = '' OR name LIKE '%' || :q || '%' OR barcode LIKE '%' || :q || '%' OR sku LIKE '%' || :q || '%' OR extraBarcodes LIKE '%' || :q || '%' OR category LIKE '%' || :q || '%' OR brand LIKE '%' || :q || '%')
         ORDER BY isFavorite DESC, soldCount DESC, name ASC
         LIMIT :limit
     """)
@@ -90,7 +92,7 @@ interface ProductDao {
         SELECT COUNT(*) FROM products
         WHERE shopId = :shopId AND isDeleted = 0
           AND (:category = 'All' OR (:category = '★ Pinned' AND isFavorite = 1) OR category = :category)
-          AND (:q = '' OR name LIKE '%' || :q || '%' OR barcode LIKE '%' || :q || '%' OR sku LIKE '%' || :q || '%' OR extraBarcodes LIKE '%' || :q || '%')
+          AND (:q = '' OR name LIKE '%' || :q || '%' OR barcode LIKE '%' || :q || '%' OR sku LIKE '%' || :q || '%' OR extraBarcodes LIKE '%' || :q || '%' OR category LIKE '%' || :q || '%' OR brand LIKE '%' || :q || '%')
     """)
     fun observePosProductsCount(shopId: String, category: String, q: String): Flow<Int>
 
@@ -105,13 +107,14 @@ interface ProductDao {
     @Query("""
         SELECT * FROM products
         WHERE shopId = :shopId AND isDeleted = 0
-          AND (:q = '' OR name LIKE '%' || :q || '%' OR barcode LIKE '%' || :q || '%' OR sku LIKE '%' || :q || '%' OR extraBarcodes LIKE '%' || :q || '%')
+          AND (:q = '' OR name LIKE '%' || :q || '%' OR barcode LIKE '%' || :q || '%' OR sku LIKE '%' || :q || '%' OR extraBarcodes LIKE '%' || :q || '%' OR category LIKE '%' || :q || '%' OR brand LIKE '%' || :q || '%')
           AND (
             :tab = 0
             OR (:tab = 1 AND stockQty > 0 AND stockQty <= minStock)
             OR (:tab = 2 AND stockQty <= 0)
             OR (:tab = 3 AND expiryDateMillis IS NOT NULL AND expiryDateMillis >= :now AND expiryDateMillis <= :thirtyDays)
             OR (:tab = 4 AND expiryDateMillis IS NOT NULL AND expiryDateMillis > 0 AND expiryDateMillis < :now)
+            OR (:tab = 5 AND isFavorite = 1)
           )
         ORDER BY isFavorite DESC, name ASC
         LIMIT :limit
@@ -121,13 +124,14 @@ interface ProductDao {
     @Query("""
         SELECT COUNT(*) FROM products
         WHERE shopId = :shopId AND isDeleted = 0
-          AND (:q = '' OR name LIKE '%' || :q || '%' OR barcode LIKE '%' || :q || '%' OR sku LIKE '%' || :q || '%' OR extraBarcodes LIKE '%' || :q || '%')
+          AND (:q = '' OR name LIKE '%' || :q || '%' OR barcode LIKE '%' || :q || '%' OR sku LIKE '%' || :q || '%' OR extraBarcodes LIKE '%' || :q || '%' OR category LIKE '%' || :q || '%' OR brand LIKE '%' || :q || '%')
           AND (
             :tab = 0
             OR (:tab = 1 AND stockQty > 0 AND stockQty <= minStock)
             OR (:tab = 2 AND stockQty <= 0)
             OR (:tab = 3 AND expiryDateMillis IS NOT NULL AND expiryDateMillis >= :now AND expiryDateMillis <= :thirtyDays)
             OR (:tab = 4 AND expiryDateMillis IS NOT NULL AND expiryDateMillis > 0 AND expiryDateMillis < :now)
+            OR (:tab = 5 AND isFavorite = 1)
           )
     """)
     fun observeInventoryProductsCount(shopId: String, q: String, tab: Int, now: Long, thirtyDays: Long): Flow<Int>
@@ -142,7 +146,7 @@ interface ProductDao {
         SELECT * FROM products
         WHERE shopId = :shopId AND isDeleted = 0
           AND (:category = 'All' OR (:category = '★ Pinned' AND isFavorite = 1) OR category = :category)
-          AND (:q = '' OR name LIKE '%' || :q || '%' OR barcode LIKE '%' || :q || '%' OR sku LIKE '%' || :q || '%' OR extraBarcodes LIKE '%' || :q || '%')
+          AND (:q = '' OR name LIKE '%' || :q || '%' OR barcode LIKE '%' || :q || '%' OR sku LIKE '%' || :q || '%' OR extraBarcodes LIKE '%' || :q || '%' OR category LIKE '%' || :q || '%' OR brand LIKE '%' || :q || '%')
         ORDER BY isFavorite DESC, soldCount DESC, name ASC
         LIMIT :limit OFFSET :offset
     """)

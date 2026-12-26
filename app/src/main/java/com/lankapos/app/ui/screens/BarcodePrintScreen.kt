@@ -67,6 +67,7 @@ fun BarcodePrintScreen(
     onLoadMore: () -> Unit,
     onSaveProduct: (ProductEntity) -> Unit,
     onGenerateMissingInCategory: (String) -> Unit,
+    onOpenScannerForBarcode: ((String) -> Unit) -> Unit = {},
     onOpenPrinterSetup: () -> Unit,
     onBack: () -> Unit,
     onNotify: (String) -> Unit
@@ -281,15 +282,27 @@ fun BarcodePrintScreen(
                         }
                     }
 
-                    // Search box
+                    // Search box with 1-tap Barcode Scan icon
                     OutlinedTextField(
                         value = search,
                         onValueChange = onSearchChange,
                         placeholder = { Text("Search product name, barcode or SKU...") },
                         leadingIcon = { Icon(Icons.Default.Search, null, tint = BrandBlue) },
                         trailingIcon = {
-                            if (search.isNotEmpty()) {
-                                IconButton(onClick = { onSearchChange("") }) { Icon(Icons.Default.Close, "Clear") }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (search.isNotEmpty()) {
+                                    IconButton(onClick = { onSearchChange("") }) {
+                                        Icon(Icons.Default.Close, "Clear", modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                                IconButton(onClick = {
+                                    onOpenScannerForBarcode { scanned ->
+                                        onCategoryChange("All")
+                                        onSearchChange(scanned.trim())
+                                    }
+                                }) {
+                                    Icon(Icons.Default.QrCodeScanner, "Scan Barcode to Search", tint = BrandBlue)
+                                }
                             }
                         },
                         singleLine = true,

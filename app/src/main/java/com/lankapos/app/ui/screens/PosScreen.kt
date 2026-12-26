@@ -130,6 +130,8 @@ fun PosScreen(
     var showCheckout by remember { mutableStateOf(false) }
     var showManualDialog by remember { mutableStateOf(false) }
     var showHeldDialog by remember { mutableStateOf(false) }
+    var showClearConfirm by remember { mutableStateOf(false) }
+    var isPrintingReceipt by remember { mutableStateOf(false) }
     var editLineIndex by remember { mutableIntStateOf(-1) }
     var quickQtyLineIndex by remember { mutableIntStateOf(-1) }
     var unitPickerProduct by remember { mutableStateOf<ProductEntity?>(null) }
@@ -192,7 +194,7 @@ fun PosScreen(
         cart.lines.filter { it.productId.isNotBlank() }.groupBy { it.productId }.mapValues { it.value.sumOf { l -> l.qty } }
     }
     val grandTotal = cart.grandTotalCents(shop)
-    val scannerPaused = showCheckout || completedPair != null || showManualDialog || showHeldDialog || editLineIndex >= 0 || quickQtyLineIndex >= 0 || unitPickerProduct != null
+    val scannerPaused = showCheckout || completedPair != null || showManualDialog || showHeldDialog || showClearConfirm || editLineIndex >= 0 || quickQtyLineIndex >= 0 || unitPickerProduct != null
 
     val scannerBanner = remember(lastScanFeedback, cur) {
         lastScanFeedback?.let { fb ->
@@ -334,7 +336,10 @@ fun PosScreen(
                                 }
                                 if (cart.lines.isNotEmpty()) {
                                     IconButton(
-                                        onClick = onClearCart,
+                                        onClick = {
+                                            if (cart.lines.size >= 2) showClearConfirm = true
+                                            else onClearCart()
+                                        },
                                         modifier = Modifier.size(38.dp)
                                     ) {
                                         Icon(Icons.Default.DeleteSweep, "Clear Order", tint = InkDark, modifier = Modifier.size(22.dp))
@@ -818,13 +823,19 @@ fun PosScreen(
             shop = shop,
             sale = sale,
             items = items,
-            printerWorkMode = printerWorkMode,
-            onTogglePrinterMode = onTogglePrinterMode,
+            isPrinting = isPrintingReceipt,
             onPrint = {
-                scope.launch {
-                    ThermalPrinter.printReceipt(context, shop, sale, items)
-                        .onSuccess { onNotify(s.receiptPrinted) }
-                        .onFailure { onNotify(it.localizedMessage ?: "Printer not connected") }
+                if (!isPrintingReceipt) {
+                    scope.launch {
+                        isPrintingReceipt = true
+                        try {
+                            ThermalPrinter.printReceipt(context, shop, sale, items)
+                                .onSuccess { onNotify(s.receiptPrinted) }
+                                .onFailure { onNotify(it.localizedMessage ?: "Printer not connected") }
+                        } finally {
+                            isPrintingReceipt = false
+                        }
+                    }
                 }
             },
             onExportPdf = {
@@ -835,6 +846,7 @@ fun PosScreen(
                 ReceiptAndReportExporter.shareReceiptText(context, shop, sale, items)
             },
             onNewSale = {
+                isPrintingReceipt = false
                 completedPair = null
             }
         )
@@ -1058,12 +1070,24 @@ fun PosScreen(
         )
     }
 
-    // 1-Tap Quick Quantity Dialog (tap the Qty number in Active Order to punch in exact qty fast!)
+    // 1-Tap Quick Quantity Dialog (shows 100g/250g/500g/1kg + By Price for measurable units, or 1..12 for pcs!)
     if (quickQtyLineIndex in cart.lines.indices) {
         val line = cart.lines[quickQtyLineIndex]
+        val isMeasurable = remember(line.unit) { UnitUtils.isMeasurableUnit(line.unit) }
+        val unitPresets = remember(line.unit) { UnitUtils.quickPresets(line.unit) }
+        var byPriceMode by remember(quickQtyLineIndex) { mutableStateOf(false) }
         var qtyInput by remember(quickQtyLineIndex) { mutableStateOf(Money.formatQty(line.qty)) }
-        val parsedQty = qtyInput.toDoubleOrNull() ?: 0.0
-        val previewTotal = Money.lineTotalCents(parsedQty, line.unitPriceCents, line.discountCents)
+        var budgetInput by remember(quickQtyLineIndex) { mutableStateOf("") }
+        val parsedQty = if (byPriceMode && isMeasurable) {
+            UnitUtils.qtyFromBudgetCents(Money.parseToCents(budgetInput), line.unitPriceCents)
+        } else {
+            qtyInput.toDoubleOrNull() ?: 0.0
+        }
+        val previewTotal = if (byPriceMode && isMeasurable) {
+            Money.parseToCents(budgetInput)
+        } else {
+            Money.lineTotalCents(parsedQty, line.unitPriceCents, line.discountCents)
+        }
         AlertDialog(
             onDismissRequest = { quickQtyLineIndex = -1 },
             containerColor = MaterialTheme.colorScheme.surface,
@@ -1080,44 +1104,93 @@ fun PosScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(listOf(1, 2, 3, 4, 5, 6, 10, 12)) { q ->
-                            PosChip(
-                                label = q.toString(),
-                                selected = parsedQty == q.toDouble(),
-                                onClick = {
-                                    onUpdateQty(quickQtyLineIndex, q.toDouble())
-                                    quickQtyLineIndex = -1
-                                }
-                            )
+                    if (isMeasurable && unitPresets.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(unitPresets) { pr ->
+                                val prPrice = Money.multiplyQtyCents(pr.qtyInBaseUnit, line.unitPriceCents)
+                                val shortPrice = if (prPrice % 100L == 0L) "${prPrice / 100L}" else Money.formatPlain(prPrice)
+                                PosChip(
+                                    label = "${pr.label} • $shortPrice",
+                                    selected = !byPriceMode && kotlin.math.abs(parsedQty - pr.qtyInBaseUnit) < 0.001,
+                                    onClick = {
+                                        onUpdateQty(quickQtyLineIndex, pr.qtyInBaseUnit)
+                                        quickQtyLineIndex = -1
+                                    }
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            PosChip("By ${line.unit}", !byPriceMode, { byPriceMode = false }, modifier = Modifier.weight(1f))
+                            PosChip("By Price ($cur)", byPriceMode, { byPriceMode = true }, modifier = Modifier.weight(1f))
+                        }
+                    } else {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(listOf(1, 2, 3, 4, 5, 6, 10, 12)) { q ->
+                                PosChip(
+                                    label = q.toString(),
+                                    selected = parsedQty == q.toDouble(),
+                                    onClick = {
+                                        onUpdateQty(quickQtyLineIndex, q.toDouble())
+                                        quickQtyLineIndex = -1
+                                    }
+                                )
+                            }
                         }
                     }
-                    OutlinedTextField(
-                        value = qtyInput,
-                        onValueChange = { qtyInput = it },
-                        label = { Text("Enter Quantity (${line.unit})") },
-                        textStyle = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.ExtraBold,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = {
-                            if (parsedQty >= 0.0) {
-                                onUpdateQty(quickQtyLineIndex, parsedQty)
-                                quickQtyLineIndex = -1
-                            }
-                        }),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    if (byPriceMode && isMeasurable) {
+                        OutlinedTextField(
+                            value = budgetInput,
+                            onValueChange = { budgetInput = it },
+                            label = { Text("Customer Amount ($cur)") },
+                            placeholder = { Text("e.g. 200") },
+                            textStyle = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = {
+                                if (parsedQty > 0.0) {
+                                    onUpdateQty(quickQtyLineIndex, parsedQty)
+                                    quickQtyLineIndex = -1
+                                }
+                            }),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        OutlinedTextField(
+                            value = qtyInput,
+                            onValueChange = { qtyInput = it },
+                            label = { Text("Enter Quantity (${line.unit})") },
+                            textStyle = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = {
+                                if (parsedQty >= 0.0) {
+                                    onUpdateQty(quickQtyLineIndex, parsedQty)
+                                    quickQtyLineIndex = -1
+                                }
+                            }),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     if (parsedQty > 0.0) {
                         Surface(color = BrandBlueSoft, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Line Total", color = BrandBlueDark, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    if (isMeasurable) UnitUtils.formatQtyWithSubUnit(parsedQty, line.unit) else "Line Total",
+                                    color = BrandBlueDark,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                                 Text(Money.format(previewTotal, cur), color = BrandBlueDark, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
                             }
                         }
@@ -1140,6 +1213,27 @@ fun PosScreen(
                     quickQtyLineIndex = -1
                     editLineIndex = target
                 }) { Text("Edit Price / Unit") }
+            }
+        )
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Clear Current Bill?", fontWeight = FontWeight.ExtraBold) },
+            text = { Text("Remove all ${cart.itemCount} items (${Money.format(grandTotal, cur)}) from this order?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearConfirm = false
+                        onClearCart()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RoseDanger, contentColor = Color.White)
+                ) { Text("Clear Bill", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) { Text("Keep Order") }
             }
         )
     }
@@ -1304,9 +1398,21 @@ private fun PaymentSettlementDialog(
         }
     }
 
-    val cashC = if (method == "CASH" || method == "SPLIT") Money.parseToCents(cashStr) else 0L
-    val cardC = if (method == "CARD" || method == "SPLIT") Money.parseToCents(cardStr) else 0L
-    val bankC = if (method == "BANK" || method == "SPLIT") Money.parseToCents(bankStr) else 0L
+    val cashC = when {
+        method == "CASH" -> if (cashStr.isBlank()) total else Money.parseToCents(cashStr)
+        method == "SPLIT" -> Money.parseToCents(cashStr)
+        else -> 0L
+    }
+    val cardC = when {
+        method == "CARD" -> if (cardStr.isBlank()) total else Money.parseToCents(cardStr)
+        method == "SPLIT" -> Money.parseToCents(cardStr)
+        else -> 0L
+    }
+    val bankC = when {
+        method == "BANK" -> if (bankStr.isBlank()) total else Money.parseToCents(bankStr)
+        method == "SPLIT" -> Money.parseToCents(bankStr)
+        else -> 0L
+    }
     val tendered = cashC + cardC + bankC
     val change = Money.changeCents(tendered, total)
     val due = Money.creditDueCents(tendered, total)
@@ -1543,13 +1649,28 @@ private fun PaymentSettlementDialog(
                                 modifier = Modifier.fillMaxWidth()
                             )
 
+                            val smartCashPresets = remember(total) {
+                                val totalRupees = kotlin.math.ceil(total / 100.0).toLong().coerceAtLeast(1L)
+                                val candidates = linkedSetOf<Long>()
+                                // Next clean Sri Lankan note / rounded cash amounts >= bill total
+                                val round100 = ((totalRupees + 99L) / 100L) * 100L
+                                val round500 = ((totalRupees + 499L) / 500L) * 500L
+                                val round1000 = ((totalRupees + 999L) / 1000L) * 1000L
+                                val round5000 = ((totalRupees + 4999L) / 5000L) * 5000L
+                                listOf(100L, 200L, 500L, 1000L, 2000L, 5000L, 10000L, round100, round500, round1000, round5000)
+                                    .filter { it > totalRupees }
+                                    .sorted()
+                                    .take(5)
+                                    .forEach { candidates.add(it) }
+                                candidates.toList()
+                            }
                             Text("Quick presets", fontSize = 12.sp, color = InkSubtle, fontWeight = FontWeight.SemiBold)
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 item {
                                     PosChip(s.exact, false, { cashEdited = true; cashStr = Money.formatInput(total) })
                                 }
-                                listOf(500L, 1000L, 2000L, 5000L, 10000L).forEach { note ->
-                                    item {
+                                smartCashPresets.forEach { note ->
+                                    item(key = "note_$note") {
                                         PosChip("$cur $note", false, { cashEdited = true; cashStr = note.toString() })
                                     }
                                 }
@@ -1656,6 +1777,7 @@ private fun PaymentSettlementDialog(
                             Text(
                                 when {
                                     isCheckingOut -> "Saving..."
+                                    needsCustomer -> "Select Customer for Credit"
                                     shop.autoPrint && hasPrinter -> s.completeAndPrint
                                     else -> "Complete Sale • ${Money.format(total, cur)}"
                                 },
@@ -1711,8 +1833,7 @@ private fun ReceiptResultDialog(
     shop: ShopEntity,
     sale: SaleEntity,
     items: List<SaleItemEntity>,
-    printerWorkMode: PrinterWorkMode = PrinterWorkMode.AUTO,
-    onTogglePrinterMode: () -> Unit = {},
+    isPrinting: Boolean = false,
     onPrint: () -> Unit,
     onExportPdf: () -> Unit,
     onShare: () -> Unit,
@@ -1792,13 +1913,24 @@ private fun ReceiptResultDialog(
                     ) {
                         Button(
                             onClick = onPrint,
+                            enabled = !isPrinting,
                             shape = RoundedCornerShape(999.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
                             modifier = Modifier.fillMaxWidth().height(50.dp)
                         ) {
-                            Icon(Icons.Default.Print, null, modifier = Modifier.size(19.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Print Receipt", fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold)
+                            if (isPrinting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Printing...", fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold)
+                            } else {
+                                Icon(Icons.Default.Print, null, modifier = Modifier.size(19.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Print Receipt", fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold)
+                            }
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),

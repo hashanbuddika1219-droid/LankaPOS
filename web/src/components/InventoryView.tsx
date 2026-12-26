@@ -48,6 +48,7 @@ export const InventoryView: React.FC<Props> = ({
   const [editing, setEditing] = useState<ProductDoc | null>(null);
   const [showEditor, setShowEditor] = useState(false);
   const [showCamScan, setShowCamScan] = useState(false);
+  const [showSearchScan, setShowSearchScan] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const [pendingImport, setPendingImport] = useState<{ fileName: string; items: ImportedProductDraft[]; skipped: number } | null>(null);
   const [importingBusy, setImportingBusy] = useState(false);
@@ -261,12 +262,74 @@ export const InventoryView: React.FC<Props> = ({
           <Search size={16} style={{ position: 'absolute', left: 12, top: 13, color: 'var(--blue)' }} />
           <input
             className="input"
-            style={{ paddingLeft: 36 }}
+            style={{ paddingLeft: 36, paddingRight: search ? 78 : 44 }}
             placeholder="Search name, category, SKU, or barcode..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
+          {search && (
+            <button
+              type="button"
+              title="Clear search"
+              onClick={() => setSearch('')}
+              style={{
+                position: 'absolute',
+                right: 40,
+                top: 6,
+                height: 30,
+                width: 30,
+                border: 'none',
+                background: 'transparent',
+                color: 'var(--text-subtle)',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <X size={16} />
+            </button>
+          )}
+          <button
+            type="button"
+            title="Scan Barcode to Search"
+            onClick={() => setShowSearchScan((v) => !v)}
+            style={{
+              position: 'absolute',
+              right: 6,
+              top: 5,
+              height: 32,
+              width: 32,
+              borderRadius: 9,
+              border: 'none',
+              background: showSearchScan ? 'var(--blue)' : 'var(--blue-soft)',
+              color: showSearchScan ? '#fff' : 'var(--blue)',
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Camera size={16} />
+          </button>
         </div>
+        {showSearchScan && (
+          <div style={{ borderRadius: 12, overflow: 'hidden', border: '1.5px solid var(--blue)' }}>
+            <LiveScannerBox
+              isPaused={false}
+              feedback={null}
+              onDetected={(code) => {
+                const clean = code.trim();
+                if (clean) {
+                  setFilter('ALL');
+                  setSearch(clean);
+                  setShowSearchScan(false);
+                  onNotify(`Searched barcode: ${clean}`);
+                }
+              }}
+            />
+          </div>
+        )}
         <div className="chip-bar">
           <button className={`chip ${filter === 'ALL' ? 'active' : ''}`} onClick={() => setFilter('ALL')}>
             All ({active.length})
@@ -285,8 +348,25 @@ export const InventoryView: React.FC<Props> = ({
 
       <div className="col" style={{ gap: 8 }}>
         {filtered.length === 0 ? (
-          <div className="card" style={{ textAlign: 'center', padding: 30, color: 'var(--text-subtle)' }}>
-            No products yet. Tap <strong>+ Add Item</strong> to add your first item!
+          <div className="card col" style={{ textAlign: 'center', alignItems: 'center', gap: 10, padding: 28, color: 'var(--text-subtle)' }}>
+            {search.trim() ? (
+              <>
+                <div>No item matches <strong>&ldquo;{search.trim()}&rdquo;</strong></div>
+                <button
+                  className="btn btn-primary"
+                  onClick={() => {
+                    const q = search.trim();
+                    openNew();
+                    if (/^\d{4,}$/.test(q)) setBarcode(q);
+                    else setName(q);
+                  }}
+                >
+                  <Plus size={16} /> Add New Product ({search.trim()})
+                </button>
+              </>
+            ) : (
+              <div>No products yet. Tap <strong>+ Add Item</strong> to add your first item!</div>
+            )}
           </div>
         ) : (
           filtered.map((p) => {
@@ -304,7 +384,6 @@ export const InventoryView: React.FC<Props> = ({
                         Wholesale: {formatMoney(p.wholesalePriceCents, cur)} {p.wholesaleMinQty > 0 ? `(min ${p.wholesaleMinQty})` : ''}
                       </div>
                     )}
-                    {bd && <div style={{ fontSize: 11.5, color: 'var(--blue)', fontWeight: 600, marginTop: 2 }}>{bd}</div>}
                   </div>
                   <div style={{ textAlign: 'right' }}>
                     <div className="tnum" style={{ fontWeight: 800, color: 'var(--blue)', fontSize: 15 }}>
@@ -319,6 +398,21 @@ export const InventoryView: React.FC<Props> = ({
                     </span>
                   </div>
                 </div>
+                {bd && (
+                  <div
+                    style={{
+                      fontSize: 11.5,
+                      color: 'var(--blue)',
+                      background: 'var(--blue-soft)',
+                      borderRadius: 8,
+                      padding: '4px 8px',
+                      fontWeight: 700,
+                      marginTop: 6,
+                    }}
+                  >
+                    {bd}
+                  </div>
+                )}
                 <div className="row-between" style={{ marginTop: 8, flexWrap: 'wrap', gap: 6 }}>
                   <div className="row" style={{ gap: 5 }}>
                     <button

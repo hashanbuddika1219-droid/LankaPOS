@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Printer, Sparkles, Plus, Minus, Search, Trash2, CheckSquare, ArrowLeftRight } from 'lucide-react';
+import { Printer, Sparkles, Plus, Minus, Search, Trash2, CheckSquare, ArrowLeftRight, Camera, X } from 'lucide-react';
 import type { BarcodeLabelPreset, ProductDoc, ShopDoc } from '../types';
 import { formatMoney, formatQty, generateEan13 } from '../utils';
 import {
@@ -9,6 +9,7 @@ import {
   type PrinterWorkMode,
 } from '../printEngine';
 import { smartPrintBarcodeLabels } from '../webThermalPrinter';
+import { LiveScannerBox } from './LiveScannerBox';
 
 interface Props {
   shop: ShopDoc;
@@ -42,6 +43,7 @@ export const BarcodePrintView: React.FC<Props> = ({
 }) => {
   const [selectedCat, setSelectedCat] = useState('All');
   const [search, setSearch] = useState('');
+  const [showSearchScan, setShowSearchScan] = useState(false);
   const [queue, setQueue] = useState<Record<string, BarcodePrintJob>>({});
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [opts, setOpts] = useState<BarcodePrintOptions>({
@@ -250,12 +252,74 @@ export const BarcodePrintView: React.FC<Props> = ({
           <Search size={16} style={{ position: 'absolute', left: 12, top: 13, color: 'var(--blue)' }} />
           <input
             className="input"
-            style={{ paddingLeft: 36 }}
+            style={{ paddingLeft: 36, paddingRight: search ? 78 : 44 }}
             placeholder="Search product name, barcode or SKU..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
+          {search && (
+            <button
+              type="button"
+              title="Clear search"
+              onClick={() => setSearch('')}
+              style={{
+                position: 'absolute',
+                right: 40,
+                top: 6,
+                height: 30,
+                width: 30,
+                border: 'none',
+                background: 'transparent',
+                color: 'var(--text-subtle)',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <X size={16} />
+            </button>
+          )}
+          <button
+            type="button"
+            title="Scan Barcode to Search"
+            onClick={() => setShowSearchScan((v) => !v)}
+            style={{
+              position: 'absolute',
+              right: 6,
+              top: 5,
+              height: 32,
+              width: 32,
+              borderRadius: 9,
+              border: 'none',
+              background: showSearchScan ? 'var(--blue)' : 'var(--blue-soft)',
+              color: showSearchScan ? '#fff' : 'var(--blue)',
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Camera size={16} />
+          </button>
         </div>
+        {showSearchScan && (
+          <div style={{ borderRadius: 12, overflow: 'hidden', border: '1.5px solid var(--blue)' }}>
+            <LiveScannerBox
+              isPaused={false}
+              feedback={null}
+              onDetected={(code) => {
+                const clean = code.trim();
+                if (clean) {
+                  setSelectedCat('All');
+                  setSearch(clean);
+                  setShowSearchScan(false);
+                  onNotify(`Found barcode: ${clean}`);
+                }
+              }}
+            />
+          </div>
+        )}
 
         <div className="chip-bar">
           {categories.map((cat) => (

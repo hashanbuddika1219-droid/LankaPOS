@@ -198,6 +198,8 @@ private fun ZelvoRoot(vm: MainViewModel) {
 
         if (tab == 4 && moreRoute != MoreRoute.HUB) {
             BackHandler { moreRoute = MoreRoute.HUB }
+        } else if (tab == 1 && !posScanMode) {
+            BackHandler { posScanMode = true }
         } else if (tab != 0) {
             BackHandler { tab = 0 }
         }
@@ -372,6 +374,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             onAdjustStock = vm::adjustStock,
                             onImportCsv = vm::importCsv,
                             onImportSpreadsheet = vm::importSpreadsheetBytes,
+                            onToggleFavorite = vm::toggleProductFavorite,
                             onOpenBarcodeStudio = { navigateMore(MoreRoute.BARCODE_PRINT) },
                             onNotify = vm::notify
                         )
@@ -492,6 +495,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
                                 onLoadMore = vm::loadMoreBarcodeProducts,
                                 onSaveProduct = vm::saveProduct,
                                 onGenerateMissingInCategory = vm::generateMissingBarcodesForCategory,
+                                onOpenScannerForBarcode = { cb -> scanTarget = cb; showScanner = true },
                                 onOpenPrinterSetup = { moreRoute = MoreRoute.PRINTER },
                                 onBack = { moreRoute = MoreRoute.HUB },
                                 onNotify = vm::notify
