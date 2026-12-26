@@ -100,7 +100,12 @@ export function printReceiptAutoSize(
   const align = shop.headerAlign === 'LEFT' ? 'left' : 'center';
   const fontSize =
     shop.receiptFontSize === 'COMPACT' ? '10px' : shop.receiptFontSize === 'LARGE' ? '13px' : '11.5px';
-  const barcodeSrc = shop.showBarcode ? renderBarcodeSvgDataUrl(sale.invoiceNumber, 36) : '';
+  const totalDisc = sale.itemDiscountCents + sale.billDiscountCents;
+  const totalQty = items.reduce((s, it) => s + it.qty, 0);
+  const footerText =
+    !shop.receiptFooter || shop.receiptFooter.trim() === 'Thank you! Come again.'
+      ? 'ස්තූතියි! නැවත එන්න.\nThank you! Come again.'
+      : shop.receiptFooter;
 
   const rowsHtml =
     items.length > 0
@@ -149,7 +154,7 @@ export function printReceiptAutoSize(
       ${rowsHtml}
       <div style="border-top:1px dashed #000;margin:6px 0;"></div>
       <div style="display:flex;justify-content:space-between;"><span>Subtotal</span><span>${escapeHtml(formatMoney(sale.subtotalCents, cur))}</span></div>
-      ${shop.showDiscounts && sale.itemDiscountCents + sale.billDiscountCents > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Discount</span><span>-${escapeHtml(formatMoney(sale.itemDiscountCents + sale.billDiscountCents, cur))}</span></div>` : ''}
+      ${shop.showDiscounts && totalDisc > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Discount</span><span>-${escapeHtml(formatMoney(totalDisc, cur))}</span></div>` : ''}
       ${sale.taxCents > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Tax (${shop.taxRate}%)</span><span>${escapeHtml(formatMoney(sale.taxCents, cur))}</span></div>` : ''}
       <div style="display:flex;justify-content:space-between;font-size:1.22em;font-weight:800;margin-top:4px;"><span>TOTAL</span><span>${escapeHtml(formatMoney(sale.grandTotalCents, cur))}</span></div>
       ${
@@ -160,8 +165,10 @@ export function printReceiptAutoSize(
              ${sale.creditAmountCents > 0 ? `<div style="display:flex;justify-content:space-between;font-weight:700;"><span>Balance Due</span><span>${escapeHtml(formatMoney(sale.creditAmountCents, cur))}</span></div>` : ''}`
           : ''
       }
-      ${barcodeSrc ? `<div style="text-align:center;margin:7px 0;"><img src="${barcodeSrc}" style="max-width:96%;height:38px;" /></div>` : ''}
-      ${shop.receiptFooter ? `<div style="text-align:center;margin-top:6px;">${escapeHtml(shop.receiptFooter)}</div>` : ''}
+      <div style="border-top:1px dashed #000;margin:6px 0;"></div>
+      ${items.length > 0 ? `<div style="text-align:center;font-size:0.88em;">Items: ${items.length} • Qty: ${escapeHtml(formatQty(totalQty))}</div>` : ''}
+      ${shop.showDiscounts && totalDisc > 0 ? `<div style="text-align:center;font-weight:800;margin-top:4px;">★ You Saved ${escapeHtml(formatMoney(totalDisc, cur))}! ★</div>` : ''}
+      <div style="text-align:center;margin-top:5px;white-space:pre-line;">${escapeHtml(footerText)}</div>
       ${shop.showAppBranding ? `<div style="text-align:center;font-size:0.8em;color:#555;margin-top:4px;">Powered by ZELVO</div>` : ''}
     </div>
   `;

@@ -604,16 +604,16 @@ object ReceiptAndReportExporter {
             if (sale.changeAmountCents > 0L) { c.drawText("Change", 40f, y, pText); c.drawText(Money.format(sale.changeAmountCents, cur), 555f, y, pRight); y += 16f }
             if (sale.creditAmountCents > 0L) { c.drawText("Balance Due", 40f, y, pText); c.drawText(Money.format(sale.creditAmountCents, cur), 555f, y, pRight); y += 16f }
         }
-        if (shop.showBarcode) {
-            BarcodeUtils.generateBarcodeBitmap(sale.invoiceNumber, 260, 56)?.let { bar ->
-                y += 10f
-                c.drawBitmap(bar, (pageW - 260) / 2f, y, null)
-                bar.recycle()
-                y += 66f
-            }
-        }
         val pCenter = Paint(pMeta).apply { textAlign = Paint.Align.CENTER }
-        if (shop.receiptFooter.isNotBlank()) { c.drawText(shop.receiptFooter, pageW / 2f, y + 8f, pCenter); y += 18f }
+        if (shop.showDiscounts && disc > 0L) {
+            val pSave = Paint(pCenter).apply { color = Color.parseColor("#047857"); typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
+            c.drawText("You Saved ${Money.format(disc, cur)} today!", pageW / 2f, y + 10f, pSave)
+            y += 20f
+        }
+        val footerText = if (shop.receiptFooter.isBlank() || shop.receiptFooter.trim() == "Thank you! Come again.") {
+            "ස්තූතියි! නැවත එන්න. • Thank you! Come again."
+        } else shop.receiptFooter
+        c.drawText(footerText, pageW / 2f, y + 10f, pCenter); y += 18f
         if (shop.showAppBranding) c.drawText("Powered by ZELVO", pageW / 2f, y + 8f, pCenter)
 
         doc.finishPage(page)

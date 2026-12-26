@@ -194,7 +194,6 @@ fun ReceiptCustomizerScreen(
                         ToggleRow("Customer Name", draft.showCustomer) { draft = draft.copy(showCustomer = it) }
                         ToggleRow("Discounts Breakdown", draft.showDiscounts) { draft = draft.copy(showDiscounts = it) }
                         ToggleRow("Payment / Change / Balance", draft.showPaymentBreakdown) { draft = draft.copy(showPaymentBreakdown = it) }
-                        ToggleRow("Invoice Barcode (Code 128)", draft.showBarcode) { draft = draft.copy(showBarcode = it) }
                         ToggleRow("\"Powered by ZELVO\" Footer", draft.showAppBranding) { draft = draft.copy(showAppBranding = it) }
                     }
                 }

@@ -70,7 +70,7 @@ export function buildDefaultShop(uid: string, label?: string | null, shopId = 'd
     showCustomer: true,
     showDiscounts: true,
     showPaymentBreakdown: true,
-    showBarcode: true,
+    showBarcode: false,
     showAppBranding: true,
   };
 }

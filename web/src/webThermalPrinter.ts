@@ -555,7 +555,19 @@ function renderReceiptCanvas(shop: ShopDoc, sale: SaleDoc, items: CartItem[], pa
     if (sale.changeAmountCents > 0) cmds.push({ kind: 'row', left: 'Change', right: formatMoney(sale.changeAmountCents, cur), size: basePx + 1, bold: true });
     if (sale.creditAmountCents > 0) cmds.push({ kind: 'row', left: 'Balance Due', right: formatMoney(sale.creditAmountCents, cur), size: basePx + 1, bold: true });
   }
-  if (shop.receiptFooter) cmds.push({ kind: 'text', txt: shop.receiptFooter, size: basePx - 1, align: 'center' });
+  cmds.push({ kind: 'rule' });
+  if (items.length > 0) {
+    const totalQty = items.reduce((s, it) => s + it.qty, 0);
+    cmds.push({ kind: 'text', txt: `Items: ${items.length}  •  Qty: ${formatQty(totalQty)}`, size: basePx - 2, align: 'center' });
+  }
+  if (shop.showDiscounts && totDisc > 0) {
+    cmds.push({ kind: 'text', txt: `*** You Saved ${formatMoney(totDisc, cur)} ***`, size: basePx - 1, bold: true, align: 'center' });
+  }
+  const footerText =
+    !shop.receiptFooter || shop.receiptFooter.trim() === 'Thank you! Come again.'
+      ? 'ස්තූතියි! නැවත එන්න. • Thank you! Come again.'
+      : shop.receiptFooter;
+  cmds.push({ kind: 'text', txt: footerText, size: basePx - 1, align: 'center' });
   if (shop.showAppBranding) cmds.push({ kind: 'text', txt: 'Powered by ZELVO', size: basePx - 4, align: 'center' });
 
   // Measure height with wrapping

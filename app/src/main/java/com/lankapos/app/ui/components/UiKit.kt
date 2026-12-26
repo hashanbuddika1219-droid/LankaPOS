@@ -345,9 +345,6 @@ fun ReceiptPreviewCard(
     modifier: Modifier = Modifier
 ) {
     val logoBmp = rememberCachedBitmap(if (shop.showLogo) shop.logoPath else "", maxPx = 240)
-    val barcodeBmp = remember(sale.invoiceNumber, shop.showBarcode) {
-        if (shop.showBarcode) BarcodeUtils.generateBarcodeBitmap(sale.invoiceNumber, 360, 68) else null
-    }
     val baseSp = when (shop.receiptFontSize) {
         "COMPACT" -> 10f
         "LARGE" -> 13f
@@ -375,171 +372,240 @@ fun ReceiptPreviewCard(
         "SPLIT" -> "Split"
         else -> sale.paymentMethod
     }
+    val isPaid = sale.creditAmountCents <= 0L
+    val totalDisc = sale.itemDiscountCents + sale.billDiscountCents
+    val footerText = when {
+        shop.receiptFooter.isBlank() || shop.receiptFooter.trim() == "Thank you! Come again." ->
+            "ස්තූතියි! නැවත එන්න.\nThank you! Come again."
+        else -> shop.receiptFooter
+    }
 
     Surface(
         color = Color.White,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
-        shadowElevation = 3.dp,
+        shadowElevation = 4.dp,
         modifier = modifier
             .widthIn(max = if (effectivePaperMm >= 80) 360.dp else 320.dp)
             .fillMaxWidth()
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = headerHoriz) {
-                if (logoBmp != null) {
-                    Image(
-                        bitmap = logoBmp.asImageBitmap(),
-                        contentDescription = "Shop Logo",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .height(logoHeightDp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .padding(bottom = 4.dp)
-                    )
-                }
-                Text(
-                    text = shop.name.ifBlank { "My Shop" },
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = (baseSp + 4f).sp,
-                    color = Color(0xFF0F172A),
-                    textAlign = headerAlign
-                )
-                if (shop.headerNote.isNotBlank()) {
-                    Text(shop.headerNote, fontSize = (baseSp - 0.5f).sp, color = Color(0xFF334155), textAlign = headerAlign)
-                }
-                if (shop.showAddress && shop.address.isNotBlank()) {
-                    Text(shop.address, fontSize = (baseSp - 0.5f).sp, color = Color(0xFF475569), textAlign = headerAlign)
-                }
-                if (shop.showPhone && shop.phone.isNotBlank()) {
-                    Text("Tel: ${shop.phone}", fontSize = (baseSp - 0.5f).sp, color = Color(0xFF475569), textAlign = headerAlign)
-                }
-                val regParts = buildList {
-                    if (shop.showBrn && shop.brn.isNotBlank()) add("BRN: ${shop.brn}")
-                    if (shop.showTin && shop.tin.isNotBlank()) add("TIN: ${shop.tin}")
-                }
-                if (regParts.isNotEmpty()) {
-                    Text(regParts.joinToString("  "), fontSize = (baseSp - 1.5f).sp, color = Color(0xFF64748B), textAlign = headerAlign)
-                }
-            }
-
-            HorizontalDivider(color = Color(0xFFCBD5E1), modifier = Modifier.padding(vertical = 4.dp))
-
-            // Two-column metadata header matching crisp modern Sri Lankan POS receipts
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(Modifier.weight(1f)) {
-                    Text("BILL", fontSize = (baseSp - 2.5f).sp, color = Color(0xFF64748B), fontWeight = FontWeight.Bold)
-                    Text("#${sale.invoiceNumber}", fontSize = (baseSp - 0.5f).sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F172A))
-                }
-                if (shop.showDateTime) {
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text("DATE & TIME", fontSize = (baseSp - 2.5f).sp, color = Color(0xFF64748B), fontWeight = FontWeight.Bold)
-                        Text(Money.formatDateTime(sale.createdAt, shop.timeZone), fontSize = (baseSp - 0.5f).sp, fontFamily = FontFamily.Monospace, color = Color(0xFF0F172A))
-                    }
-                }
-            }
-            Spacer(Modifier.height(2.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                if (shop.showCashier && sale.cashierName.isNotBlank()) {
-                    Column(Modifier.weight(1f)) {
-                        Text("CASHIER", fontSize = (baseSp - 2.5f).sp, color = Color(0xFF64748B), fontWeight = FontWeight.Bold)
-                        Text(sale.cashierName, fontSize = (baseSp - 0.5f).sp, fontWeight = FontWeight.Medium, color = Color(0xFF0F172A))
-                    }
-                } else {
-                    Spacer(Modifier.weight(1f))
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text("PAYMENT METHOD", fontSize = (baseSp - 2.5f).sp, color = Color(0xFF64748B), fontWeight = FontWeight.Bold)
-                    Text(paymentLabel, fontSize = (baseSp - 0.5f).sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F172A))
-                }
-            }
-            if (shop.showCustomer && sale.customerName.isNotBlank()) {
-                Text("Customer: ${sale.customerName}", fontSize = (baseSp - 0.5f).sp, color = Color(0xFF334155))
-            }
-
-            HorizontalDivider(color = Color(0xFFCBD5E1), modifier = Modifier.padding(vertical = 4.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("ITEM", fontSize = (baseSp - 1.5f).sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
-                Text("AMOUNT ($cur)", fontSize = (baseSp - 1.5f).sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
-            }
-            HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(bottom = 2.dp))
-
-            items.forEach { line ->
-                Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                    Text(line.name, fontSize = (baseSp + 0.5f).sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F172A), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(
-                            "${Money.formatQty(line.qty)} ${if (line.unit != "pcs") line.unit + " " else ""}× ${Money.formatPlain(line.unitPriceCents)}" +
-                                if (shop.showDiscounts && line.discountCents > 0) " (-${Money.formatPlain(line.discountCents)})" else "",
-                            fontSize = (baseSp - 1f).sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = Color(0xFF475569)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Subtle crisp brand top accent strip
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .background(BrandBlue)
+            )
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = headerHoriz) {
+                    if (logoBmp != null) {
+                        Image(
+                            bitmap = logoBmp.asImageBitmap(),
+                            contentDescription = "Shop Logo",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .height(logoHeightDp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .padding(bottom = 4.dp)
                         )
+                    }
+                    Text(
+                        text = shop.name.ifBlank { "My Shop" },
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = (baseSp + 4.5f).sp,
+                        color = Color(0xFF0F172A),
+                        textAlign = headerAlign
+                    )
+                    if (shop.headerNote.isNotBlank()) {
+                        Text(shop.headerNote, fontSize = (baseSp - 0.5f).sp, color = Color(0xFF334155), textAlign = headerAlign)
+                    }
+                    if (shop.showAddress && shop.address.isNotBlank()) {
+                        Text(shop.address, fontSize = (baseSp - 0.5f).sp, color = Color(0xFF475569), textAlign = headerAlign)
+                    }
+                    if (shop.showPhone && shop.phone.isNotBlank()) {
+                        Text("Tel: ${shop.phone}", fontSize = (baseSp - 0.5f).sp, color = Color(0xFF475569), textAlign = headerAlign)
+                    }
+                    val regParts = buildList {
+                        if (shop.showBrn && shop.brn.isNotBlank()) add("BRN: ${shop.brn}")
+                        if (shop.showTin && shop.tin.isNotBlank()) add("TIN: ${shop.tin}")
+                    }
+                    if (regParts.isNotEmpty()) {
+                        Text(regParts.joinToString("  •  "), fontSize = (baseSp - 1.5f).sp, color = Color(0xFF64748B), textAlign = headerAlign)
+                    }
+                }
+
+                HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(vertical = 4.dp))
+
+                // Two-column metadata header + crisp PAID / CREDIT badge
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("BILL", fontSize = (baseSp - 2.5f).sp, color = Color(0xFF64748B), fontWeight = FontWeight.Bold)
+                        Text("#${sale.invoiceNumber}", fontSize = (baseSp - 0.5f).sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F172A))
+                    }
+                    Surface(
+                        color = if (isPaid) Color(0xFFECFDF5) else Color(0xFFFEF2F2),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, if (isPaid) Color(0xFFA7F3D0) else Color(0xFFFECACA))
+                    ) {
                         Text(
-                            Money.formatPlain(line.totalCents),
-                            fontSize = fontSizeSp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
+                            text = if (isPaid) "✓ PAID" else "CREDIT DUE",
+                            color = if (isPaid) Color(0xFF047857) else Color(0xFFDC2626),
+                            fontSize = (baseSp - 2f).sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    if (shop.showDateTime) {
+                        Column(Modifier.weight(1f)) {
+                            Text("DATE & TIME", fontSize = (baseSp - 2.5f).sp, color = Color(0xFF64748B), fontWeight = FontWeight.Bold)
+                            Text(Money.formatDateTime(sale.createdAt, shop.timeZone), fontSize = (baseSp - 0.5f).sp, fontFamily = FontFamily.Monospace, color = Color(0xFF0F172A))
+                        }
+                    } else if (shop.showCashier && sale.cashierName.isNotBlank()) {
+                        Column(Modifier.weight(1f)) {
+                            Text("CASHIER", fontSize = (baseSp - 2.5f).sp, color = Color(0xFF64748B), fontWeight = FontWeight.Bold)
+                            Text(sale.cashierName, fontSize = (baseSp - 0.5f).sp, fontWeight = FontWeight.Medium, color = Color(0xFF0F172A))
+                        }
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("PAYMENT", fontSize = (baseSp - 2.5f).sp, color = Color(0xFF64748B), fontWeight = FontWeight.Bold)
+                        Text(
+                            if (shop.showCashier && sale.cashierName.isNotBlank() && shop.showDateTime) "$paymentLabel • ${sale.cashierName}" else paymentLabel,
+                            fontSize = (baseSp - 0.5f).sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = Color(0xFF0F172A)
                         )
                     }
                 }
-            }
+                if (shop.showCustomer && sale.customerName.isNotBlank()) {
+                    Text("Customer: ${sale.customerName}", fontSize = (baseSp - 0.5f).sp, fontWeight = FontWeight.Medium, color = Color(0xFF334155))
+                }
 
-            HorizontalDivider(color = Color(0xFF0F172A), thickness = 1.2.dp, modifier = Modifier.padding(vertical = 4.dp))
-            val totalDisc = sale.itemDiscountCents + sale.billDiscountCents
-            if ((shop.showDiscounts && totalDisc > 0L) || sale.taxCents > 0L) {
-                ReceiptRow("Subtotal", Money.formatPlain(sale.subtotalCents), fontSizeSp)
-            }
-            if (shop.showDiscounts && totalDisc > 0L) {
-                ReceiptRow("Discount", "-${Money.formatPlain(totalDisc)}", fontSizeSp)
-            }
-            if (sale.taxCents > 0L) {
-                ReceiptRow("Tax (${shop.taxRate}%)", Money.formatPlain(sale.taxCents), fontSizeSp)
-            }
-            ReceiptRow("TOTAL", Money.format(sale.grandTotalCents, cur), (baseSp + 4f).sp, bold = true)
+                HorizontalDivider(color = Color(0xFFCBD5E1), modifier = Modifier.padding(vertical = 4.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("ITEM", fontSize = (baseSp - 1.5f).sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
+                    Text("AMOUNT ($cur)", fontSize = (baseSp - 1.5f).sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
+                }
+                HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(bottom = 2.dp))
 
-            if (shop.showPaymentBreakdown) {
-                Spacer(Modifier.height(2.dp))
-                if (sale.cashPaidCents > 0L) ReceiptRow("Cash tendered", Money.formatPlain(sale.cashPaidCents), fontSizeSp)
-                if (sale.cardPaidCents > 0L) ReceiptRow("Card paid", Money.formatPlain(sale.cardPaidCents), fontSizeSp)
-                if (sale.bankPaidCents > 0L) ReceiptRow("LankaQR / Bank", Money.formatPlain(sale.bankPaidCents), fontSizeSp)
-                if (sale.changeAmountCents > 0L) ReceiptRow("Change", Money.formatPlain(sale.changeAmountCents), (baseSp + 1.5f).sp, bold = true)
-                if (sale.creditAmountCents > 0L) ReceiptRow("Balance Due", Money.formatPlain(sale.creditAmountCents), (baseSp + 1.5f).sp, bold = true)
-            }
+                items.forEach { line ->
+                    Column(Modifier.fillMaxWidth().padding(vertical = 2.5.dp)) {
+                        Text(line.name, fontSize = (baseSp + 0.5f).sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F172A), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(
+                                "${Money.formatQty(line.qty)} ${if (line.unit != "pcs") line.unit + " " else ""}× ${Money.formatPlain(line.unitPriceCents)}" +
+                                    if (shop.showDiscounts && line.discountCents > 0) " (-${Money.formatPlain(line.discountCents)})" else "",
+                                fontSize = (baseSp - 1f).sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color(0xFF475569)
+                            )
+                            Text(
+                                Money.formatPlain(line.totalCents),
+                                fontSize = fontSizeSp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF0F172A)
+                            )
+                        }
+                    }
+                }
 
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Items: ${items.size}  •  Qty: ${Money.formatQty(totalQty)}",
-                fontSize = (baseSp - 1f).sp,
-                color = Color(0xFF475569),
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
+                HorizontalDivider(color = Color(0xFF0F172A), thickness = 1.2.dp, modifier = Modifier.padding(vertical = 4.dp))
+                if ((shop.showDiscounts && totalDisc > 0L) || sale.taxCents > 0L) {
+                    ReceiptRow("Subtotal", Money.formatPlain(sale.subtotalCents), fontSizeSp)
+                }
+                if (shop.showDiscounts && totalDisc > 0L) {
+                    ReceiptRow("Discount", "-${Money.formatPlain(totalDisc)}", fontSizeSp)
+                }
+                if (sale.taxCents > 0L) {
+                    ReceiptRow("Tax (${shop.taxRate}%)", Money.formatPlain(sale.taxCents), fontSizeSp)
+                }
 
-            if (barcodeBmp != null) {
-                Spacer(Modifier.height(4.dp))
-                Image(
-                    bitmap = barcodeBmp.asImageBitmap(),
-                    contentDescription = "Invoice Barcode",
-                    contentScale = ContentScale.FillWidth,
-                    modifier = Modifier.fillMaxWidth().height(42.dp)
+                // Crisp highlighted TOTAL box so the final amount is unmistakable
+                Surface(
+                    color = Color(0xFFF8FAFC),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("TOTAL", fontSize = (baseSp + 3.5f).sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF0F172A))
+                        Text(
+                            Money.format(sale.grandTotalCents, cur),
+                            fontSize = (baseSp + 4.5f).sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = Color(0xFF0F172A)
+                        )
+                    }
+                }
+
+                if (shop.showPaymentBreakdown) {
+                    Spacer(Modifier.height(2.dp))
+                    if (sale.cashPaidCents > 0L) ReceiptRow("Cash tendered", Money.formatPlain(sale.cashPaidCents), fontSizeSp)
+                    if (sale.cardPaidCents > 0L) ReceiptRow("Card paid", Money.formatPlain(sale.cardPaidCents), fontSizeSp)
+                    if (sale.bankPaidCents > 0L) ReceiptRow("LankaQR / Bank", Money.formatPlain(sale.bankPaidCents), fontSizeSp)
+                    if (sale.changeAmountCents > 0L) ReceiptRow("Change", Money.formatPlain(sale.changeAmountCents), (baseSp + 1.5f).sp, bold = true)
+                    if (sale.creditAmountCents > 0L) ReceiptRow("Balance Due", Money.formatPlain(sale.creditAmountCents), (baseSp + 1.5f).sp, bold = true)
+                }
+
+                if (shop.showDiscounts && totalDisc > 0L) {
+                    Surface(
+                        color = Color(0xFFECFDF5),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp)
+                    ) {
+                        Text(
+                            text = "★ You Saved ${Money.format(totalDisc, cur)} today!",
+                            color = Color(0xFF047857),
+                            fontSize = (baseSp - 0.5f).sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                DashedLine()
+                Text(
+                    text = "Items: ${items.size}  •  Qty: ${Money.formatQty(totalQty)}",
+                    fontSize = (baseSp - 1f).sp,
+                    color = Color(0xFF64748B),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
                 )
-            }
-
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = shop.receiptFooter.ifBlank { "ස්තූතියි, නැවත එන්න!\nThank you, come again!" },
-                fontSize = (baseSp - 0.5f).sp,
-                color = Color(0xFF334155),
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
-            if (shop.showAppBranding) {
-                Text("Powered by ZELVO", fontSize = 9.sp, color = Color(0xFF94A3B8), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 2.dp))
+                Text(
+                    text = footerText,
+                    fontSize = (baseSp - 0.5f).sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFF1E293B),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+                )
+                if (shop.showAppBranding) {
+                    Text(
+                        "Powered by ZELVO",
+                        fontSize = 9.sp,
+                        color = Color(0xFF94A3B8),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+                    )
+                }
             }
         }
     }

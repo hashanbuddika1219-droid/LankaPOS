@@ -375,103 +375,151 @@ export const PosView: React.FC<Props> = ({
         </div>
 
         {/* Crisp Paper Receipt Card */}
-        <div className="receipt-paper">
-          <div style={{ textAlign: 'center', marginBottom: 10 }}>
-            <div style={{ fontWeight: 900, fontSize: 18, color: '#0f172a' }}>{shop.name}</div>
-            {shop.address && <div style={{ fontSize: 12, color: '#475569' }}>{shop.address}</div>}
-            {shop.phone && <div style={{ fontSize: 12, color: '#475569' }}>Tel: {shop.phone}</div>}
-          </div>
-
-          <div className="receipt-hr" />
-
-          <div className="row-between" style={{ fontSize: 12, marginBottom: 6 }}>
-            <div>
-              <div className="receipt-meta-label">BILL</div>
-              <div className="receipt-mono" style={{ fontWeight: 700 }}>#{sale.invoiceNumber}</div>
+        <div className="receipt-paper" style={{ overflow: 'hidden', padding: 0 }}>
+          <div style={{ height: 4, background: 'var(--blue)', width: '100%' }} />
+          <div style={{ padding: '16px 16px 18px' }}>
+            <div style={{ textAlign: 'center', marginBottom: 10 }}>
+              <div style={{ fontWeight: 900, fontSize: 18, color: '#0f172a' }}>{shop.name}</div>
+              {shop.address && <div style={{ fontSize: 12, color: '#475569' }}>{shop.address}</div>}
+              {shop.phone && <div style={{ fontSize: 12, color: '#475569' }}>Tel: {shop.phone}</div>}
             </div>
-            <div style={{ textAlign: 'right' }}>
-              <div className="receipt-meta-label">DATE &amp; TIME</div>
-              <div className="receipt-mono">{formatDateTime(sale.createdAt)}</div>
-            </div>
-          </div>
 
-          <div className="row-between" style={{ fontSize: 12 }}>
-            <div>
-              <div className="receipt-meta-label">CASHIER</div>
-              <div style={{ fontWeight: 600 }}>{sale.cashierName || 'Owner'}</div>
-            </div>
-            <div style={{ textAlign: 'right' }}>
-              <div className="receipt-meta-label">PAYMENT METHOD</div>
-              <div style={{ fontWeight: 700 }}>{payLabel}</div>
-            </div>
-          </div>
+            <div className="receipt-hr" />
 
-          <div className="receipt-hr" />
-
-          <div className="row-between" style={{ fontSize: 11, fontWeight: 800, color: '#475569', marginBottom: 6 }}>
-            <span>ITEM</span>
-            <span>AMOUNT ({cur})</span>
-          </div>
-
-          <div className="col" style={{ gap: 7 }}>
-            {items.map((it, i) => (
-              <div key={`${it.productId}_${i}`}>
-                <div style={{ fontWeight: 700, fontSize: 13.5, color: '#0f172a' }}>{it.name}</div>
-                <div className="row-between receipt-mono" style={{ fontSize: 12, color: '#475569' }}>
-                  <span>
-                    {formatQty(it.qty)} {it.unit !== 'pcs' ? `${it.unit} ` : ''}× {formatPlain(it.unitPriceCents)}
-                  </span>
-                  <span style={{ fontWeight: 800, color: '#0f172a' }}>
-                    {formatPlain(Math.round(it.qty * it.unitPriceCents))}
-                  </span>
-                </div>
+            <div className="row-between" style={{ fontSize: 12, marginBottom: 6, alignItems: 'center' }}>
+              <div>
+                <div className="receipt-meta-label">BILL</div>
+                <div className="receipt-mono" style={{ fontWeight: 700 }}>#{sale.invoiceNumber}</div>
               </div>
-            ))}
-          </div>
+              <span
+                style={{
+                  background: sale.creditAmountCents <= 0 ? '#ecfdf5' : '#fef2f2',
+                  color: sale.creditAmountCents <= 0 ? '#047857' : '#dc2626',
+                  border: `1px solid ${sale.creditAmountCents <= 0 ? '#a7f3d0' : '#fecaca'}`,
+                  borderRadius: 999,
+                  padding: '3px 9px',
+                  fontSize: 10.5,
+                  fontWeight: 800,
+                }}
+              >
+                {sale.creditAmountCents <= 0 ? '✓ PAID' : 'CREDIT DUE'}
+              </span>
+            </div>
 
-          <div className="receipt-hr-bold" />
+            <div className="row-between" style={{ fontSize: 12 }}>
+              <div>
+                <div className="receipt-meta-label">DATE &amp; TIME</div>
+                <div className="receipt-mono">{formatDateTime(sale.createdAt)}</div>
+              </div>
+              <div style={{ textAlign: 'right' }}>
+                <div className="receipt-meta-label">PAYMENT</div>
+                <div style={{ fontWeight: 700 }}>{payLabel}{sale.cashierName ? ` • ${sale.cashierName}` : ''}</div>
+              </div>
+            </div>
 
-          {sale.billDiscountCents > 0 && (
-            <div className="row-between receipt-mono" style={{ fontSize: 12.5, marginBottom: 4 }}>
-              <span>Discount</span>
-              <span>-{formatPlain(sale.billDiscountCents)}</span>
-            </div>
-          )}
-          <div className="row-between" style={{ fontSize: 19, fontWeight: 900, color: '#0f172a', marginBottom: 6 }}>
-            <span>TOTAL</span>
-            <span className="tnum">{formatMoney(sale.grandTotalCents, cur)}</span>
-          </div>
+            <div className="receipt-hr" />
 
-          {sale.cashPaidCents > 0 && (
-            <div className="row-between receipt-mono" style={{ fontSize: 13, color: '#334155', marginBottom: 3 }}>
-              <span>Cash tendered</span>
-              <span>{formatPlain(sale.cashPaidCents)}</span>
+            <div className="row-between" style={{ fontSize: 11, fontWeight: 800, color: '#475569', marginBottom: 6 }}>
+              <span>ITEM</span>
+              <span>AMOUNT ({cur})</span>
             </div>
-          )}
-          {sale.bankPaidCents > 0 && (
-            <div className="row-between receipt-mono" style={{ fontSize: 13, color: '#334155', marginBottom: 3 }}>
-              <span>LankaQR / Bank</span>
-              <span>{formatPlain(sale.bankPaidCents)}</span>
-            </div>
-          )}
-          {sale.changeAmountCents > 0 && (
-            <div className="row-between receipt-mono" style={{ fontSize: 15, fontWeight: 900, color: '#0f172a' }}>
-              <span>Change</span>
-              <span>{formatPlain(sale.changeAmountCents)}</span>
-            </div>
-          )}
-          {sale.creditAmountCents > 0 && (
-            <div className="row-between receipt-mono" style={{ fontSize: 15, fontWeight: 900, color: 'var(--rose)' }}>
-              <span>Balance Due</span>
-              <span>{formatPlain(sale.creditAmountCents)}</span>
-            </div>
-          )}
 
-          <div style={{ textAlign: 'center', fontSize: 12, color: '#475569', marginTop: 12 }}>
-            Items: {items.length} &nbsp;•&nbsp; Qty: {formatQty(receiptTotalQty)}
-          </div>
-          <div style={{ textAlign: 'center', fontSize: 12, color: '#334155', marginTop: 6, whiteSpace: 'pre-line' }}>
-            {shop.receiptFooter || 'ස්තූතියි, නැවත එන්න!\nThank you, come again!'}
+            <div className="col" style={{ gap: 7 }}>
+              {items.map((it, i) => (
+                <div key={`${it.productId}_${i}`}>
+                  <div style={{ fontWeight: 700, fontSize: 13.5, color: '#0f172a' }}>{it.name}</div>
+                  <div className="row-between receipt-mono" style={{ fontSize: 12, color: '#475569' }}>
+                    <span>
+                      {formatQty(it.qty)} {it.unit !== 'pcs' ? `${it.unit} ` : ''}× {formatPlain(it.unitPriceCents)}
+                    </span>
+                    <span style={{ fontWeight: 800, color: '#0f172a' }}>
+                      {formatPlain(Math.round(it.qty * it.unitPriceCents))}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="receipt-hr-bold" />
+
+            {sale.itemDiscountCents + sale.billDiscountCents > 0 && (
+              <div className="row-between receipt-mono" style={{ fontSize: 12.5, marginBottom: 4 }}>
+                <span>Discount</span>
+                <span>-{formatPlain(sale.itemDiscountCents + sale.billDiscountCents)}</span>
+              </div>
+            )}
+            <div
+              className="row-between"
+              style={{
+                fontSize: 18.5,
+                fontWeight: 900,
+                color: '#0f172a',
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                borderRadius: 10,
+                padding: '8px 10px',
+                marginBottom: 8,
+              }}
+            >
+              <span>TOTAL</span>
+              <span className="tnum">{formatMoney(sale.grandTotalCents, cur)}</span>
+            </div>
+
+            {sale.cashPaidCents > 0 && (
+              <div className="row-between receipt-mono" style={{ fontSize: 13, color: '#334155', marginBottom: 3 }}>
+                <span>Cash tendered</span>
+                <span>{formatPlain(sale.cashPaidCents)}</span>
+              </div>
+            )}
+            {sale.bankPaidCents > 0 && (
+              <div className="row-between receipt-mono" style={{ fontSize: 13, color: '#334155', marginBottom: 3 }}>
+                <span>LankaQR / Bank</span>
+                <span>{formatPlain(sale.bankPaidCents)}</span>
+              </div>
+            )}
+            {sale.changeAmountCents > 0 && (
+              <div className="row-between receipt-mono" style={{ fontSize: 15, fontWeight: 900, color: '#0f172a' }}>
+                <span>Change</span>
+                <span>{formatPlain(sale.changeAmountCents)}</span>
+              </div>
+            )}
+            {sale.creditAmountCents > 0 && (
+              <div className="row-between receipt-mono" style={{ fontSize: 15, fontWeight: 900, color: 'var(--rose)' }}>
+                <span>Balance Due</span>
+                <span>{formatPlain(sale.creditAmountCents)}</span>
+              </div>
+            )}
+
+            {sale.itemDiscountCents + sale.billDiscountCents > 0 && (
+              <div style={{ textAlign: 'center', marginTop: 8 }}>
+                <span
+                  style={{
+                    display: 'inline-block',
+                    background: '#ecfdf5',
+                    color: '#047857',
+                    borderRadius: 999,
+                    padding: '4px 12px',
+                    fontSize: 11.5,
+                    fontWeight: 800,
+                  }}
+                >
+                  ★ You Saved {formatMoney(sale.itemDiscountCents + sale.billDiscountCents, cur)} today!
+                </span>
+              </div>
+            )}
+
+            <div style={{ borderTop: '1px dashed #cbd5e1', margin: '10px 0 8px' }} />
+            <div style={{ textAlign: 'center', fontSize: 11.5, color: '#64748b' }}>
+              Items: {items.length} &nbsp;•&nbsp; Qty: {formatQty(receiptTotalQty)}
+            </div>
+            <div style={{ textAlign: 'center', fontSize: 12, fontWeight: 600, color: '#1e293b', marginTop: 5, whiteSpace: 'pre-line' }}>
+              {!shop.receiptFooter || shop.receiptFooter.trim() === 'Thank you! Come again.'
+                ? 'ස්තූතියි! නැවත එන්න.\nThank you! Come again.'
+                : shop.receiptFooter}
+            </div>
+            {shop.showAppBranding && (
+              <div style={{ textAlign: 'center', fontSize: 10, color: '#94a3b8', marginTop: 4 }}>Powered by ZELVO</div>
+            )}
           </div>
         </div>
 

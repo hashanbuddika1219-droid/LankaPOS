@@ -50,7 +50,7 @@ data class ShopEntity(
     val showCustomer: Boolean = true,
     val showDiscounts: Boolean = true,
     val showPaymentBreakdown: Boolean = true,
-    val showBarcode: Boolean = true,
+    val showBarcode: Boolean = false,
     val showAppBranding: Boolean = true,
     val autoSyncEnabled: Boolean = true,
     val ownerUid: String = "",

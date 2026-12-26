@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Check, Image as ImageIcon, Printer, Trash2 } from 'lucide-react';
 import type { CartItem, SaleDoc, ShopDoc } from '../types';
 import { formatDateTime, formatMoney, formatPlain } from '../utils';
-import { renderBarcodeSvgDataUrl, type PrinterWorkMode } from '../printEngine';
+import type { PrinterWorkMode } from '../printEngine';
 import { getCustomLogoDataUrl, setCustomLogoDataUrl, smartPrintReceipt } from '../webThermalPrinter';
 
 interface Props {
@@ -13,8 +13,8 @@ interface Props {
 }
 
 const FOOTER_PRESETS = [
+  'ස්තූතියි! නැවත එන්න.\nThank you! Come again.',
   'Thank you! Come again.',
-  'ස්තුතියි! නැවත පැමිණෙන්න.',
   'நன்றி! மீண்டும் வருக.',
   'No returns after 7 days.',
 ];
@@ -71,8 +71,6 @@ export const ReceiptCustomizerView: React.FC<Props> = ({
     []
   );
 
-  const barcodeSvg = useMemo(() => renderBarcodeSvgDataUrl(sampleSale.invoiceNumber, 34), [sampleSale.invoiceNumber]);
-
   const handleUploadLogo = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -111,7 +109,6 @@ export const ReceiptCustomizerView: React.FC<Props> = ({
     ['showCustomer', 'Customer Name'],
     ['showDiscounts', 'Discounts Breakdown'],
     ['showPaymentBreakdown', 'Payment / Change / Balance'],
-    ['showBarcode', 'Invoice Barcode (Code 128)'],
     ['showAppBranding', '"Powered by ZELVO" Footer'],
   ];
 
@@ -135,6 +132,7 @@ export const ReceiptCustomizerView: React.FC<Props> = ({
             background: '#ffffff',
             color: '#0f172a',
             border: '1px solid #cbd5e1',
+            borderTop: '4px solid var(--blue)',
             borderRadius: 14,
             padding: '16px 14px',
             boxShadow: '0 8px 24px rgba(15,23,42,0.08)',
@@ -163,7 +161,10 @@ export const ReceiptCustomizerView: React.FC<Props> = ({
             )}
           </div>
           <div style={{ borderTop: '1px dashed #94a3b8', margin: '8px 0' }} />
-          <div><strong>Invoice:</strong> {sampleSale.invoiceNumber}</div>
+          <div className="row-between" style={{ alignItems: 'center' }}>
+            <span><strong>Invoice:</strong> {sampleSale.invoiceNumber}</span>
+            <span style={{ background: '#ecfdf5', color: '#047857', borderRadius: 999, padding: '1px 7px', fontSize: 10, fontWeight: 800 }}>✓ PAID</span>
+          </div>
           {draft.showDateTime && <div>Date: {formatDateTime(sampleSale.createdAt)}</div>}
           {draft.showCashier && <div>Cashier: {sampleSale.cashierName}</div>}
           {draft.showCustomer && <div>Customer: {sampleSale.customerName}</div>}
@@ -188,7 +189,7 @@ export const ReceiptCustomizerView: React.FC<Props> = ({
           {sampleSale.taxCents > 0 && (
             <div className="row-between"><span>Tax ({draft.taxRate}%)</span><span className="tnum">{formatMoney(sampleSale.taxCents, cur)}</span></div>
           )}
-          <div className="row-between" style={{ fontWeight: 900, fontSize: fontPx + 2.5, marginTop: 3 }}>
+          <div className="row-between" style={{ fontWeight: 900, fontSize: fontPx + 2.5, marginTop: 4, background: '#f8fafc', padding: '6px 8px', borderRadius: 8 }}>
             <span>TOTAL</span>
             <span className="tnum">{formatMoney(sampleSale.grandTotalCents, cur)}</span>
           </div>
@@ -196,15 +197,23 @@ export const ReceiptCustomizerView: React.FC<Props> = ({
             <>
               <div style={{ borderTop: '1px dashed #94a3b8', margin: '8px 0' }} />
               <div className="row-between"><span>Cash (CASH)</span><span className="tnum">{formatMoney(sampleSale.cashPaidCents, cur)}</span></div>
-              <div className="row-between" style={{ fontWeight: 700 }}><span>Change</span><span className="tnum">{formatMoney(sampleSale.changeAmountCents, cur)}</span></div>
+              <div style={{ fontWeight: 700 }} className="row-between"><span>Change</span><span className="tnum">{formatMoney(sampleSale.changeAmountCents, cur)}</span></div>
             </>
           )}
-          {draft.showBarcode && (
-            <div style={{ textAlign: 'center', margin: '8px 0' }}>
-              <img src={barcodeSvg} alt="Barcode" style={{ maxWidth: '94%', height: 34 }} />
+          {draft.showDiscounts && (
+            <div style={{ textAlign: 'center', marginTop: 7 }}>
+              <span style={{ background: '#ecfdf5', color: '#047857', borderRadius: 999, padding: '2px 10px', fontSize: 10.5, fontWeight: 800 }}>
+                ★ You Saved {formatMoney(5000, cur)} today!
+              </span>
             </div>
           )}
-          {draft.receiptFooter && <div style={{ textAlign: 'center', marginTop: 6 }}>{draft.receiptFooter}</div>}
+          <div style={{ borderTop: '1px dashed #cbd5e1', margin: '8px 0 6px' }} />
+          <div style={{ textAlign: 'center', fontSize: fontPx - 1.5, color: '#64748b' }}>Items: 2 • Qty: 2</div>
+          <div style={{ textAlign: 'center', marginTop: 4, whiteSpace: 'pre-line', fontWeight: 600 }}>
+            {!draft.receiptFooter || draft.receiptFooter.trim() === 'Thank you! Come again.'
+              ? 'ස්තූතියි! නැවත එන්න.\nThank you! Come again.'
+              : draft.receiptFooter}
+          </div>
           {draft.showAppBranding && (
             <div style={{ textAlign: 'center', fontSize: 10, color: '#64748b', marginTop: 4 }}>Powered by ZELVO</div>
           )}

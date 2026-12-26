@@ -766,23 +766,23 @@ object ThermalPrinter {
             addRule()
             if (sale.cashPaidCents > 0L) addRow("Cash (${sale.paymentMethod})", Money.format(sale.cashPaidCents, cur), baseSize - 1f)
             if (sale.cardPaidCents > 0L) addRow("Card", Money.format(sale.cardPaidCents, cur), baseSize - 1f)
-            if (sale.bankPaidCents > 0L) addRow("Bank Transfer", Money.format(sale.bankPaidCents, cur), baseSize - 1f)
+            if (sale.bankPaidCents > 0L) addRow("LankaQR / Bank", Money.format(sale.bankPaidCents, cur), baseSize - 1f)
             if (sale.changeAmountCents > 0L) addRow("Change", Money.format(sale.changeAmountCents, cur), baseSize + 1f, bold = true)
             if (sale.creditAmountCents > 0L) addRow("Balance Due", Money.format(sale.creditAmountCents, cur), baseSize + 1f, bold = true)
         }
 
-        if (shop.showBarcode) {
-            val barW = (innerW - 20).coerceAtLeast(200)
-            val barH = if (w >= 576) 84 else 68
-            BarcodeUtils.generateBarcodeBitmap(sale.invoiceNumber, barW, barH)?.let { bar ->
-                val b = Bitmap.createBitmap(w, barH + 14, Bitmap.Config.ARGB_8888)
-                val c = Canvas(b); c.drawColor(Color.WHITE)
-                c.drawBitmap(bar, ((w - bar.width) / 2f), 8f, null)
-                bar.recycle()
-                blocks.add(b)
-            }
+        addRule()
+        val totalQty = items.sumOf { it.qty }
+        addTextBlock("Items: ${items.size}  •  Qty: ${Money.formatQty(totalQty)}", baseSize - 2f, alignment = Layout.Alignment.ALIGN_CENTER)
+        if (shop.showDiscounts && totalDisc > 0L) {
+            addTextBlock("*** You Saved ${Money.format(totalDisc, cur)} ***", baseSize - 1f, bold = true, alignment = Layout.Alignment.ALIGN_CENTER)
         }
-        if (shop.receiptFooter.isNotBlank()) addTextBlock(shop.receiptFooter, baseSize - 1f, alignment = Layout.Alignment.ALIGN_CENTER)
+        val footerText = when {
+            shop.receiptFooter.isBlank() || shop.receiptFooter.trim() == "Thank you! Come again." ->
+                "ස්තූතියි! නැවත එන්න.\nThank you! Come again."
+            else -> shop.receiptFooter
+        }
+        addTextBlock(footerText, baseSize - 1f, alignment = Layout.Alignment.ALIGN_CENTER)
         if (shop.showAppBranding) addTextBlock("Powered by ZELVO", baseSize - 4f, alignment = Layout.Alignment.ALIGN_CENTER)
 
         val totalH = blocks.sumOf { it.height } + 24
