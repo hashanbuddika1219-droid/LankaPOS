@@ -566,4 +566,138 @@ class LankaPosRepository(val db: LankaPosDatabase) {
             db.auditAndSyncDao().insertAudit(AuditLogEntity(id("aud"), shop.id, actorName, "TRANSFER", "${product.name} ×$qty: ${from.name} → ${to.name}", now))
         }
     }
+
+    /**
+     * Records a Tuition/Academy class fee payment atomically AND creates a linked SaleEntity +
+     * Cash Drawer entry so Today's Income, Reports, Cash-in-Hand & Thermal Receipts stay 100% in sync!
+     */
+    suspend fun recordTuitionFeePaymentAtomic(
+        shop: ShopEntity,
+        branchName: String,
+        cashierName: String,
+        student: TuitionStudentEntity,
+        cls: TuitionClassEntity,
+        monthKey: String,
+        amountCents: Long,
+        paymentMethod: String,
+        note: String = ""
+    ): Triple<TuitionFeePaymentEntity, SaleEntity, List<SaleItemEntity>> {
+        val now = System.currentTimeMillis()
+        val safeAmt = amountCents.coerceAtLeast(0L)
+        val method = paymentMethod.uppercase().ifBlank { "CASH" }
+        val monthLabel = com.lankapos.app.core.TuitionHelpers.formatMonthLabel(monthKey)
+
+        lateinit var savedPayment: TuitionFeePaymentEntity
+        lateinit var savedSale: SaleEntity
+        lateinit var savedItems: List<SaleItemEntity>
+
+        db.withTransaction {
+            val freshShop = db.shopDao().getShop(shop.id) ?: shop
+            val nextSeq = freshShop.lastBillNumber + 1L
+            db.shopDao().incrementBillNumber(shop.id, now)
+            val prefix = freshShop.invoicePrefix.ifBlank { "FEE" }
+            val receiptNo = Money.generateInvoiceNumber(
+                prefix = prefix,
+                sequence = nextSeq,
+                epochMillis = now,
+                timeZoneId = freshShop.timeZone
+            )
+
+            val saleId = id("sal")
+            val feeId = id("tfp")
+            val itemLabel = "${cls.name} — $monthLabel Fee"
+            val summaryNote = buildString {
+                append("Student: ${student.name} (${student.studentCode})")
+                if (cls.grade.isNotBlank()) append(" • ${cls.grade}")
+                if (note.isNotBlank()) append(" • ${note.trim()}")
+            }.take(950)
+
+            val cashCents = if (method == "CASH") safeAmt else 0L
+            val cardCents = if (method == "CARD") safeAmt else 0L
+            val bankCents = if (method == "BANK") safeAmt else 0L
+
+            savedSale = SaleEntity(
+                id = saleId,
+                shopId = shop.id,
+                branchId = freshShop.activeBranchId,
+                branchName = branchName,
+                invoiceNumber = receiptNo,
+                status = "COMPLETED",
+                customerId = student.id,
+                customerName = "${student.name} (${student.studentCode})",
+                cashierName = cashierName,
+                subtotalCents = safeAmt,
+                itemDiscountCents = 0L,
+                billDiscountCents = 0L,
+                billDiscountPercent = 0.0,
+                taxCents = 0L,
+                grandTotalCents = safeAmt,
+                totalCostCents = 0L,
+                profitCents = safeAmt,
+                paymentMethod = method,
+                cashPaidCents = cashCents,
+                cardPaidCents = cardCents,
+                bankPaidCents = bankCents,
+                paidAmountCents = safeAmt,
+                creditAmountCents = 0L,
+                changeAmountCents = 0L,
+                exchangeRefInvoiceNumber = "",
+                notes = summaryNote,
+                createdAt = now,
+                updatedAt = now,
+                syncStatus = SyncStatus.PENDING
+            )
+            savedItems = listOf(
+                SaleItemEntity(
+                    id = id("sli"),
+                    saleId = saleId,
+                    shopId = shop.id,
+                    productId = "",
+                    name = itemLabel,
+                    barcode = student.studentCode,
+                    unit = "month",
+                    qty = 1.0,
+                    purchasePriceCents = 0L,
+                    unitPriceCents = safeAmt,
+                    discountCents = 0L,
+                    totalCents = safeAmt
+                )
+            )
+
+            db.saleDao().insertSale(savedSale)
+            db.saleDao().insertSaleItems(savedItems)
+            if (cashCents > 0L) db.saleDao().insertPayment(PaymentEntity(id("pay"), shop.id, saleId, "STUDENT", student.id, "CASH", cashCents, receiptNo, cashierName, now))
+            if (cardCents > 0L) db.saleDao().insertPayment(PaymentEntity(id("pay"), shop.id, saleId, "STUDENT", student.id, "CARD", cardCents, receiptNo, cashierName, now))
+            if (bankCents > 0L) db.saleDao().insertPayment(PaymentEntity(id("pay"), shop.id, saleId, "STUDENT", student.id, "BANK", bankCents, receiptNo, cashierName, now))
+
+            val openShift = db.expenseAndDrawerDao().getOpenSession(shop.id)
+            if (openShift != null && cashCents > 0L) {
+                db.expenseAndDrawerDao().upsertSession(openShift.copy(cashSalesCents = openShift.cashSalesCents + cashCents))
+            }
+
+            savedPayment = TuitionFeePaymentEntity(
+                id = feeId,
+                shopId = shop.id,
+                studentId = student.id,
+                studentCode = student.studentCode,
+                studentName = student.name,
+                classId = cls.id,
+                className = cls.name,
+                monthKey = monthKey,
+                amountCents = safeAmt,
+                paymentMethod = method,
+                receiptNumber = receiptNo,
+                saleId = saleId,
+                note = note.trim(),
+                paidAt = now,
+                syncStatus = SyncStatus.PENDING
+            )
+            db.tuitionDao().insertFeePayment(savedPayment)
+            db.auditAndSyncDao().insertAudit(
+                AuditLogEntity(id("aud"), shop.id, cashierName, "TUITION_FEE", "$receiptNo • ${student.name} • ${cls.name} ($monthLabel) • ${Money.format(safeAmt, shop.currency)}", now)
+            )
+            db.auditAndSyncDao().enqueue(SyncRecordEntity(id("syn"), "sales", saleId, "UPSERT", createdAt = now))
+        }
+        return Triple(savedPayment, savedSale, savedItems)
+    }
 }

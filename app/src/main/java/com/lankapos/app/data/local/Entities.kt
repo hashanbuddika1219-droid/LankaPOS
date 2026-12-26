@@ -456,3 +456,98 @@ data class SyncRecordEntity(
     val errorMessage: String = "",
     val createdAt: Long = System.currentTimeMillis()
 )
+
+// ==================== TUITION / EDUCATION / ACADEMY ENTITIES ====================
+
+@Entity(
+    tableName = "tuition_classes",
+    indices = [Index(value = ["shopId"], name = "idx_tuition_classes_shop")]
+)
+data class TuitionClassEntity(
+    @PrimaryKey val id: String,
+    val shopId: String,
+    val name: String,
+    val subject: String = "General",
+    val grade: String = "All Grades",
+    val teacherName: String = "",
+    val schedule: String = "",
+    val monthlyFeeCents: Long = 0L,
+    val active: Boolean = true,
+    val updatedAt: Long = System.currentTimeMillis(),
+    val syncStatus: String = SyncStatus.PENDING
+)
+
+@Entity(
+    tableName = "tuition_students",
+    indices = [
+        Index(value = ["shopId"], name = "idx_tuition_students_shop"),
+        Index(value = ["shopId", "studentCode"], name = "idx_tuition_students_code")
+    ]
+)
+data class TuitionStudentEntity(
+    @PrimaryKey val id: String,
+    val shopId: String,
+    val studentCode: String,
+    val name: String,
+    val grade: String = "",
+    val phone: String = "",
+    val parentName: String = "",
+    val parentPhone: String = "",
+    val schoolName: String = "",
+    val enrolledClassIds: String = "", // comma-separated class IDs
+    val feeConcessionPercent: Double = 0.0, // 0=Full, 50=Half Card, 100=Free Card
+    val notes: String = "",
+    val active: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val syncStatus: String = SyncStatus.PENDING
+)
+
+@Entity(
+    tableName = "tuition_attendance",
+    indices = [
+        Index(value = ["shopId", "dateKey"], name = "idx_tuition_att_shop_date"),
+        Index(value = ["shopId", "classId", "dateKey"], name = "idx_tuition_att_class_date"),
+        Index(value = ["shopId", "studentId"], name = "idx_tuition_att_student")
+    ]
+)
+data class TuitionAttendanceEntity(
+    @PrimaryKey val id: String,
+    val shopId: String,
+    val classId: String,
+    val className: String,
+    val studentId: String,
+    val studentCode: String,
+    val studentName: String,
+    val dateKey: String, // yyyy-MM-dd
+    val status: String, // PRESENT, ABSENT, LATE
+    val markedAt: Long = System.currentTimeMillis(),
+    val note: String = "",
+    val syncStatus: String = SyncStatus.PENDING
+)
+
+@Entity(
+    tableName = "tuition_fee_payments",
+    indices = [
+        Index(value = ["shopId", "monthKey"], name = "idx_tuition_fee_shop_month"),
+        Index(value = ["shopId", "studentId"], name = "idx_tuition_fee_student"),
+        Index(value = ["shopId", "classId", "monthKey"], name = "idx_tuition_fee_class_month")
+    ]
+)
+data class TuitionFeePaymentEntity(
+    @PrimaryKey val id: String,
+    val shopId: String,
+    val studentId: String,
+    val studentCode: String,
+    val studentName: String,
+    val classId: String,
+    val className: String,
+    val monthKey: String, // yyyy-MM
+    val amountCents: Long,
+    val paymentMethod: String = "CASH", // CASH, CARD, BANK
+    val receiptNumber: String = "",
+    val saleId: String = "",
+    val note: String = "",
+    val paidAt: Long = System.currentTimeMillis(),
+    val syncStatus: String = SyncStatus.PENDING
+)

@@ -13,9 +13,12 @@ import com.lankapos.app.LankaPosApp
 import com.lankapos.app.core.AppUpdateInfo
 import com.lankapos.app.core.AppUpdateManager
 import com.lankapos.app.core.AppUpdateUtils
+import com.lankapos.app.core.BusinessProfileCatalog
+import com.lankapos.app.core.BusinessTypeProfile
 import com.lankapos.app.core.CsvCodec
 import com.lankapos.app.core.Money
 import com.lankapos.app.core.PinCrypto
+import com.lankapos.app.core.TuitionHelpers
 import com.lankapos.app.data.CartLine
 import com.lankapos.app.data.cloud.CloudSyncState
 import com.lankapos.app.data.cloud.FirebaseBootstrap
@@ -93,6 +96,19 @@ private fun FirebaseUser.toCloudUserInfo(): CloudUserInfo = CloudUserInfo(
     email = email.orEmpty(),
     displayName = displayName.orEmpty(),
     photoUrl = photoUrl?.toString()
+)
+
+data class TuitionAttendanceScanFeedback(
+    val scannedCode: String,
+    val found: Boolean,
+    val student: TuitionStudentEntity? = null,
+    val targetClass: TuitionClassEntity? = null,
+    val feePaidForMonth: Boolean = false,
+    val isFreeCard: Boolean = false,
+    val netFeeCents: Long = 0L,
+    val monthKey: String = "",
+    val message: String = "",
+    val timestampMs: Long = System.currentTimeMillis()
 )
 
 data class CartState(
@@ -266,6 +282,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val activeShop: StateFlow<ShopEntity?> = activeShopId
         .flatMapLatest { db.shopDao().observeShop(it) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val businessProfile: StateFlow<BusinessTypeProfile> = activeShop
+        .map { BusinessProfileCatalog.resolve(it?.businessType) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, BusinessProfileCatalog.DEFAULT_PROFILE)
+
+    // ---------- TUITION / ACADEMY FLOWS (ACTIVE IN TUITION & GYM MODES) ----------
+    val tuitionClasses: StateFlow<List<TuitionClassEntity>> = activeShopId
+        .flatMapLatest { db.tuitionDao().observeClasses(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val tuitionStudents: StateFlow<List<TuitionStudentEntity>> = activeShopId
+        .flatMapLatest { db.tuitionDao().observeStudents(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val tuitionAttendance: StateFlow<List<TuitionAttendanceEntity>> = activeShopId
+        .flatMapLatest { db.tuitionDao().observeAttendance(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val tuitionFeePayments: StateFlow<List<TuitionFeePaymentEntity>> = activeShopId
+        .flatMapLatest { db.tuitionDao().observeFeePayments(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // ---------- HIGH-SCALE SQLITE-PAGED PRODUCT FLOWS (50,000+ ITEMS WITH ZERO LAG) ----------
     private val statsDayAnchor: Long = System.currentTimeMillis()
@@ -1561,12 +1595,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun createNewShop(name: String, type: String, phone: String) {
         val newId = "shop_${UUID.randomUUID().toString().take(10)}"
         val now = System.currentTimeMillis()
+        val cleanType = type.trim().ifBlank { BusinessProfileCatalog.DEFAULT_PROFILE.displayName }
+        val profile = BusinessProfileCatalog.resolve(cleanType)
         viewModelScope.launch {
-            db.shopDao().upsert(ShopEntity(id = newId, name = name.trim(), businessType = type.trim(), phone = phone.trim(), updatedAt = now))
+            db.shopDao().upsert(
+                ShopEntity(
+                    id = newId,
+                    name = name.trim(),
+                    businessType = profile.displayName,
+                    phone = phone.trim(),
+                    invoicePrefix = profile.defaultInvoicePrefix,
+                    receiptFooter = profile.defaultReceiptFooter,
+                    updatedAt = now
+                )
+            )
             db.branchDao().upsert(BranchEntity("main_$newId", newId, "Main Branch", isDefault = true, updatedAt = now))
             prefs.setActiveShopId(newId)
             _cart.value = CartState()
-            notify("Switched to $name")
+            notify("${profile.iconEmoji} Created ${name.trim()} (${profile.displayName})")
+            scheduleAutoSync()
+            _currentUser.value?.let { pushHeartbeatOnce(it, isOnline = isInForeground) }
+        }
+    }
+
+    fun updateShopBusinessType(shop: ShopEntity, newBusinessType: String) {
+        val cleanType = newBusinessType.trim().ifBlank { BusinessProfileCatalog.DEFAULT_PROFILE.displayName }
+        val oldProfile = BusinessProfileCatalog.resolve(shop.businessType)
+        val newProfile = BusinessProfileCatalog.resolve(cleanType)
+        val updatedPrefix = if (shop.invoicePrefix == oldProfile.defaultInvoicePrefix || shop.invoicePrefix == "INV") {
+            newProfile.defaultInvoicePrefix
+        } else shop.invoicePrefix
+        val updatedFooter = if (shop.receiptFooter == oldProfile.defaultReceiptFooter || shop.receiptFooter == "Thank you! Come again.") {
+            newProfile.defaultReceiptFooter
+        } else shop.receiptFooter
+        viewModelScope.launch {
+            db.shopDao().upsert(
+                shop.copy(
+                    businessType = newProfile.displayName,
+                    invoicePrefix = updatedPrefix,
+                    receiptFooter = updatedFooter,
+                    updatedAt = System.currentTimeMillis(),
+                    syncStatus = SyncStatus.PENDING
+                )
+            )
+            _cart.value = CartState()
+            notify("${newProfile.iconEmoji} Customized for ${newProfile.displayName} ✓")
+            scheduleAutoSync()
+            _currentUser.value?.let { pushHeartbeatOnce(it, isOnline = isInForeground) }
         }
     }
 
@@ -1574,6 +1649,266 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             prefs.setActiveShopId(shopId)
             _cart.value = CartState()
+        }
+    }
+
+    // ---------- TUITION / ACADEMY ACTIONS (CLASSES, STUDENTS, QR ATTENDANCE, MONTHLY FEES) ----------
+
+    fun saveTuitionClass(cls: TuitionClassEntity) {
+        val sid = activeShopId.value
+        val now = System.currentTimeMillis()
+        viewModelScope.launch {
+            val id = cls.id.ifBlank { "cls_${UUID.randomUUID().toString().take(10)}" }
+            db.tuitionDao().upsertClass(
+                cls.copy(
+                    id = id,
+                    shopId = sid,
+                    name = cls.name.trim(),
+                    subject = cls.subject.trim().ifBlank { "General" },
+                    grade = cls.grade.trim().ifBlank { "All Grades" },
+                    teacherName = cls.teacherName.trim(),
+                    schedule = cls.schedule.trim(),
+                    active = true,
+                    updatedAt = now,
+                    syncStatus = SyncStatus.PENDING
+                )
+            )
+            notify("Saved class: ${cls.name.trim()} ✓")
+        }
+    }
+
+    fun archiveTuitionClass(classId: String) {
+        viewModelScope.launch {
+            db.tuitionDao().archiveClass(classId, System.currentTimeMillis())
+            notify("Class removed")
+        }
+    }
+
+    fun saveTuitionStudent(student: TuitionStudentEntity) {
+        val sid = activeShopId.value
+        val now = System.currentTimeMillis()
+        viewModelScope.launch {
+            val id = student.id.ifBlank { "stu_${UUID.randomUUID().toString().take(10)}" }
+            val code = student.studentCode.trim().ifBlank {
+                val count = db.tuitionDao().countAllStudents(sid)
+                "ST${1001 + count}"
+            }
+            db.tuitionDao().upsertStudent(
+                student.copy(
+                    id = id,
+                    shopId = sid,
+                    studentCode = code,
+                    name = student.name.trim(),
+                    grade = student.grade.trim(),
+                    phone = student.phone.trim(),
+                    parentName = student.parentName.trim(),
+                    parentPhone = student.parentPhone.trim(),
+                    schoolName = student.schoolName.trim(),
+                    feeConcessionPercent = student.feeConcessionPercent.coerceIn(0.0, 100.0),
+                    notes = student.notes.trim(),
+                    active = true,
+                    createdAt = if (student.createdAt > 0L) student.createdAt else now,
+                    updatedAt = now,
+                    syncStatus = SyncStatus.PENDING
+                )
+            )
+            notify("Saved ${student.name.trim()} ($code) ✓")
+        }
+    }
+
+    fun archiveTuitionStudent(studentId: String) {
+        viewModelScope.launch {
+            db.tuitionDao().archiveStudent(studentId, System.currentTimeMillis())
+            notify("Student removed")
+        }
+    }
+
+    fun markTuitionAttendance(
+        cls: TuitionClassEntity,
+        student: TuitionStudentEntity,
+        dateKey: String,
+        status: String,
+        note: String = ""
+    ) {
+        val sid = activeShopId.value
+        val now = System.currentTimeMillis()
+        val detId = "${sid}_${cls.id}_${student.id}_$dateKey"
+        viewModelScope.launch {
+            db.tuitionDao().upsertAttendance(
+                TuitionAttendanceEntity(
+                    id = detId,
+                    shopId = sid,
+                    classId = cls.id,
+                    className = cls.name,
+                    studentId = student.id,
+                    studentCode = student.studentCode,
+                    studentName = student.name,
+                    dateKey = dateKey,
+                    status = status,
+                    markedAt = now,
+                    note = note.trim(),
+                    syncStatus = SyncStatus.PENDING
+                )
+            )
+        }
+    }
+
+    fun markRemainingStudentsAbsent(
+        cls: TuitionClassEntity,
+        enrolledStudents: List<TuitionStudentEntity>,
+        alreadyMarkedStudentIds: Set<String>,
+        dateKey: String
+    ) {
+        val sid = activeShopId.value
+        val now = System.currentTimeMillis()
+        val pending = enrolledStudents.filter { it.id !in alreadyMarkedStudentIds }
+        if (pending.isEmpty()) {
+            notify("All students are already marked ✓")
+            return
+        }
+        viewModelScope.launch {
+            val batch = pending.map { st ->
+                TuitionAttendanceEntity(
+                    id = "${sid}_${cls.id}_${st.id}_$dateKey",
+                    shopId = sid,
+                    classId = cls.id,
+                    className = cls.name,
+                    studentId = st.id,
+                    studentCode = st.studentCode,
+                    studentName = st.name,
+                    dateKey = dateKey,
+                    status = "ABSENT",
+                    markedAt = now,
+                    syncStatus = SyncStatus.PENDING
+                )
+            }
+            db.tuitionDao().upsertAttendanceBatch(batch)
+            notify("Marked ${batch.size} remaining as Absent")
+        }
+    }
+
+    fun scanStudentForAttendance(
+        rawCode: String,
+        selectedClass: TuitionClassEntity?,
+        dateKey: String,
+        monthKey: String,
+        onResult: (TuitionAttendanceScanFeedback) -> Unit
+    ) {
+        val code = rawCode.trim()
+        if (code.isBlank()) return
+        val sid = activeShopId.value
+        viewModelScope.launch {
+            val student = db.tuitionDao().findStudentByCode(sid, code)
+                ?: tuitionStudents.value.firstOrNull {
+                    it.studentCode.equals(code, ignoreCase = true) || it.phone.equals(code, ignoreCase = true)
+                }
+            if (student == null) {
+                onResult(
+                    TuitionAttendanceScanFeedback(
+                        scannedCode = code,
+                        found = false,
+                        message = "Student ID '$code' not found! Register student first."
+                    )
+                )
+                return@launch
+            }
+            val enrolledIds = TuitionHelpers.parseEnrolledClassIds(student.enrolledClassIds)
+            val targetClass = selectedClass
+                ?: tuitionClasses.value.firstOrNull { it.id in enrolledIds }
+                ?: tuitionClasses.value.firstOrNull()
+            if (targetClass == null) {
+                onResult(
+                    TuitionAttendanceScanFeedback(
+                        scannedCode = code,
+                        found = true,
+                        student = student,
+                        message = "Create a class first to mark attendance for ${student.name}"
+                    )
+                )
+                return@launch
+            }
+            // Mark PRESENT deterministically
+            val detId = "${sid}_${targetClass.id}_${student.id}_$dateKey"
+            db.tuitionDao().upsertAttendance(
+                TuitionAttendanceEntity(
+                    id = detId,
+                    shopId = sid,
+                    classId = targetClass.id,
+                    className = targetClass.name,
+                    studentId = student.id,
+                    studentCode = student.studentCode,
+                    studentName = student.name,
+                    dateKey = dateKey,
+                    status = "PRESENT",
+                    markedAt = System.currentTimeMillis(),
+                    syncStatus = SyncStatus.PENDING
+                )
+            )
+            // Auto-check monthly fee payment status for this class & month!
+            val netFee = TuitionHelpers.calculateNetFeeCents(targetClass.monthlyFeeCents, student.feeConcessionPercent)
+            val paidRecord = tuitionFeePayments.value.firstOrNull {
+                it.studentId == student.id && it.classId == targetClass.id && it.monthKey == monthKey
+            }
+            val isFreeCard = netFee == 0L
+            val isFeePaid = isFreeCard || paidRecord != null
+            onResult(
+                TuitionAttendanceScanFeedback(
+                    scannedCode = code,
+                    found = true,
+                    student = student,
+                    targetClass = targetClass,
+                    feePaidForMonth = isFeePaid,
+                    isFreeCard = isFreeCard,
+                    netFeeCents = netFee,
+                    monthKey = monthKey,
+                    message = if (isFeePaid) {
+                        "${student.name} (${student.studentCode}) • PRESENT ✓ • ${TuitionHelpers.formatMonthLabel(monthKey)} Fee PAID ✓"
+                    } else {
+                        "${student.name} (${student.studentCode}) • PRESENT ✓ • ${TuitionHelpers.formatMonthLabel(monthKey)} Fee UNPAID!"
+                    }
+                )
+            )
+        }
+    }
+
+    fun collectTuitionFee(
+        student: TuitionStudentEntity,
+        cls: TuitionClassEntity,
+        monthKey: String,
+        amountCents: Long,
+        paymentMethod: String,
+        note: String,
+        onCompleted: (SaleEntity, List<SaleItemEntity>) -> Unit
+    ) {
+        val shop = activeShop.value ?: return
+        val branchName = branches.value.firstOrNull { it.id == shop.activeBranchId }?.name ?: "Main Branch"
+        viewModelScope.launch {
+            runCatching {
+                repo.recordTuitionFeePaymentAtomic(
+                    shop = shop,
+                    branchName = branchName,
+                    cashierName = activeCashierName.value,
+                    student = student,
+                    cls = cls,
+                    monthKey = monthKey,
+                    amountCents = amountCents,
+                    paymentMethod = paymentMethod,
+                    note = note
+                )
+            }.onSuccess { (payment, sale, items) ->
+                notify("Fee Recorded: ${student.name} • ${payment.receiptNumber} ✓")
+                scheduleAutoSync()
+                onCompleted(sale, items)
+            }.onFailure { err ->
+                notify(err.localizedMessage ?: "Could not record fee payment")
+            }
+        }
+    }
+
+    fun deleteTuitionFeePayment(paymentId: String) {
+        viewModelScope.launch {
+            db.tuitionDao().deleteFeePayment(paymentId)
+            notify("Fee entry removed")
         }
     }
 

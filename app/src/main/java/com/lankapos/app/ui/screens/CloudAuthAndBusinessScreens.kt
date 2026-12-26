@@ -737,40 +737,212 @@ fun BusinessProfilesScreen(
     activeShopId: String,
     onSelect: (String) -> Unit,
     onCreate: (String, String, String) -> Unit,
+    onUpdateBusinessType: (ShopEntity, String) -> Unit = { _, _ -> },
     onBack: () -> Unit
 ) {
     var showAdd by remember { mutableStateOf(false) }
+    var editTypeShop by remember { mutableStateOf<ShopEntity?>(null) }
+
+    val businessTypeOptions = remember {
+        com.lankapos.app.core.BusinessProfileCatalog.ALL_PROFILES.map { p ->
+            com.lankapos.app.ui.components.PosDropdownOption(
+                value = p.displayName,
+                label = "${p.iconEmoji} ${p.displayName}",
+                subtitle = "${p.group} • ${p.subtitle}"
+            )
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         TopBarHeader("Business Profiles", onBack, actions = {
             IconButton(onClick = { showAdd = true }) { Icon(Icons.Default.AddBusiness, "Add Business", tint = BrandBlue) }
         })
         LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(shops, key = { it.id }) { sh ->
-                PosCard(onClick = { onSelect(sh.id); onBack() }) {
-                    Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column {
-                            Text(sh.name, fontWeight = FontWeight.Bold)
-                            Text("${sh.businessType} • ${sh.currency}", style = MaterialTheme.typography.labelSmall, color = InkSubtle)
+            item {
+                Surface(
+                    color = BrandBlueSoft,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, BrandBlueTint),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.AutoAwesome, null, tint = BrandBlue, modifier = Modifier.size(22.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Auto-Customize by Business Type", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp, color = BrandBlueDark)
+                            Text(
+                                "ව්‍යාපාර වර්ගය තේරූ විගස ඇප් එක ඒකටම ගැලපෙන ලෙස වෙනස් වේ (උදා: Tuition Class → සිසුන්, පැමිණීම & පන්ති සල්ලි).",
+                                fontSize = 11.5.sp,
+                                color = InkMuted
+                            )
                         }
-                        if (sh.id == activeShopId) StatusBadge("Active", EmeraldPay, EmeraldBg)
                     }
+                }
+            }
+            items(shops, key = { it.id }) { sh ->
+                val prof = remember(sh.businessType) { com.lankapos.app.core.BusinessProfileCatalog.resolve(sh.businessType) }
+                PosCard(onClick = { onSelect(sh.id); onBack() }) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(prof.iconEmoji, fontSize = 18.sp)
+                                Text(sh.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Text(
+                                "${prof.displayName} • ${sh.currency}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = InkSubtle
+                            )
+                            Text(
+                                prof.group + if (prof.isTuitionMode) " • Dedicated Attendance & Fees Mode" else "",
+                                fontSize = 10.5.sp,
+                                color = BrandBlue,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            IconButton(onClick = { editTypeShop = sh }, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Default.Tune, "Change Business Type", tint = BrandBlue, modifier = Modifier.size(18.dp))
+                            }
+                            if (sh.id == activeShopId) StatusBadge("Active", EmeraldPay, EmeraldBg)
+                        }
+                    }
+                }
+            }
+            item {
+                Button(
+                    onClick = { showAdd = true },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Icon(Icons.Default.AddBusiness, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Create New Business Profile", fontWeight = FontWeight.Bold)
                 }
             }
         }
     }
+
     if (showAdd) {
         var name by remember { mutableStateOf("") }
-        var type by remember { mutableStateOf("Grocery / Retail") }
+        var type by remember { mutableStateOf(com.lankapos.app.core.BusinessProfileCatalog.DEFAULT_PROFILE.displayName) }
         var phone by remember { mutableStateOf("") }
+        val selectedProfile = remember(type) { com.lankapos.app.core.BusinessProfileCatalog.resolve(type) }
+
         AlertDialog(
-            onDismissRequest = { showAdd = false }, title = { Text("New Business Profile") },
-            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Shop Name*") }, singleLine = true)
-                OutlinedTextField(value = type, onValueChange = { type = it }, label = { Text("Business Type") }, singleLine = true)
-                OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, singleLine = true)
-            } },
-            confirmButton = { Button(enabled = name.isNotBlank(), onClick = { onCreate(name, type, phone); showAdd = false }) { Text("Create") } },
+            onDismissRequest = { showAdd = false },
+            title = { Text("New Business Profile", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text(if (selectedProfile.isTuitionMode) "Institute / Class Name*" else "Business / Shop Name*") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    com.lankapos.app.ui.components.PosDropdownField(
+                        label = "Business Type (▼ තෝරන්න)",
+                        selectedLabel = "${selectedProfile.iconEmoji} ${selectedProfile.displayName}",
+                        options = businessTypeOptions,
+                        allowCustom = true,
+                        onSelect = { opt -> type = opt.value }
+                    )
+                    // Live Auto-Customization Preview Card
+                    Surface(
+                        color = if (selectedProfile.isTuitionMode) EmeraldBg else BrandBlueSoft,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, if (selectedProfile.isTuitionMode) EmeraldPay.copy(alpha = 0.4f) else BrandBlueTint),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "${selectedProfile.iconEmoji} ${selectedProfile.group} — Auto-Customized!",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 12.sp,
+                                color = if (selectedProfile.isTuitionMode) EmeraldPay else BrandBlueDark
+                            )
+                            Text(
+                                selectedProfile.featureSummary,
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "Categories: ${selectedProfile.defaultCategories.take(5).joinToString(", ")}...",
+                                fontSize = 10.5.sp,
+                                color = InkSubtle,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = phone,
+                        onValueChange = { phone = it },
+                        label = { Text("Phone") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = name.isNotBlank(),
+                    onClick = { onCreate(name, type, phone); showAdd = false }
+                ) { Text("Create & Customize", fontWeight = FontWeight.Bold) }
+            },
             dismissButton = { TextButton(onClick = { showAdd = false }) { Text("Cancel") } }
+        )
+    }
+
+    // Edit Business Type Dialog for an existing shop
+    editTypeShop?.let { sh ->
+        var type by remember(sh.id) { mutableStateOf(sh.businessType) }
+        val selectedProfile = remember(type) { com.lankapos.app.core.BusinessProfileCatalog.resolve(type) }
+        AlertDialog(
+            onDismissRequest = { editTypeShop = null },
+            title = { Text("Change Business Type", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(sh.name, fontWeight = FontWeight.Bold, color = BrandBlue)
+                    com.lankapos.app.ui.components.PosDropdownField(
+                        label = "Business Type (▼ තෝරන්න)",
+                        selectedLabel = "${selectedProfile.iconEmoji} ${selectedProfile.displayName}",
+                        options = businessTypeOptions,
+                        allowCustom = true,
+                        onSelect = { opt -> type = opt.value }
+                    )
+                    Surface(
+                        color = if (selectedProfile.isTuitionMode) EmeraldBg else BrandBlueSoft,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                "${selectedProfile.iconEmoji} ${selectedProfile.group}",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = if (selectedProfile.isTuitionMode) EmeraldPay else BrandBlueDark
+                            )
+                            Text(selectedProfile.featureSummary, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = { onUpdateBusinessType(sh, type); editTypeShop = null }) {
+                    Text("Save & Apply", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = { TextButton(onClick = { editTypeShop = null }) { Text("Cancel") } }
         )
     }
 }

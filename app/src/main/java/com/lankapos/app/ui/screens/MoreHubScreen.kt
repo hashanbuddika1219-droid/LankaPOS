@@ -36,6 +36,7 @@ enum class MoreRoute {
 @Composable
 fun MoreHubScreen(
     shopName: String,
+    businessProfile: com.lankapos.app.core.BusinessTypeProfile = com.lankapos.app.core.BusinessProfileCatalog.DEFAULT_PROFILE,
     activeCashier: String,
     currentUser: CloudUserInfo?,
     openShiftActive: Boolean,
@@ -47,6 +48,7 @@ fun MoreHubScreen(
     onLockNow: () -> Unit
 ) {
     val s = LocalAppStrings.current
+    val terms = businessProfile.terminology
     var askSignOut by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -57,7 +59,13 @@ fun MoreHubScreen(
         item {
             Column(Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
                 Text(s.navMore, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold))
-                Text("$shopName • $activeCashier", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    "$shopName • ${businessProfile.iconEmoji} ${businessProfile.displayName} • $activeCashier",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 
@@ -164,8 +172,15 @@ fun MoreHubScreen(
         item {
             PosCard {
                 Column {
-                    HubRow(Icons.AutoMirrored.Filled.ReceiptLong, s.invoices, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.BILLS) }
-                    HubRow(Icons.Default.LocalShipping, s.suppliers, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.SUPPLIERS) }
+                    HubRow(
+                        Icons.AutoMirrored.Filled.ReceiptLong,
+                        if (businessProfile.mode == com.lankapos.app.core.BusinessWorkspaceMode.RETAIL) s.invoices else terms.billsLabel,
+                        BrandBlue,
+                        BrandBlueSoft
+                    ) { onNavigate(MoreRoute.BILLS) }
+                    if (terms.showSuppliers) {
+                        HubRow(Icons.Default.LocalShipping, s.suppliers, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.SUPPLIERS) }
+                    }
                     HubRow(Icons.Default.AccountBalanceWallet, s.cashDrawer, if (openShiftActive) EmeraldPay else BrandBlue, if (openShiftActive) EmeraldBg else BrandBlueSoft) { onNavigate(MoreRoute.DRAWER) }
                     HubRow(Icons.Default.Assessment, s.reports, BrandBlue, BrandBlueSoft, showDivider = false) { onNavigate(MoreRoute.REPORTS) }
                 }
@@ -175,12 +190,19 @@ fun MoreHubScreen(
             PosCard {
                 Column {
                     HubRow(Icons.Default.Store, s.branches, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.BRANCHES) }
-                    HubRow(Icons.Default.EventAvailable, s.batches, AmberWarn, AmberBg) { onNavigate(MoreRoute.BATCHES) }
-                    HubRow(Icons.Default.QrCode2, s.barcodeLabels, EmeraldPay, EmeraldBg) { onNavigate(MoreRoute.BARCODE_PRINT) }
+                    if (terms.showBatchesExpiry) {
+                        HubRow(Icons.Default.EventAvailable, s.batches, AmberWarn, AmberBg) { onNavigate(MoreRoute.BATCHES) }
+                    }
+                    HubRow(
+                        Icons.Default.QrCode2,
+                        if (businessProfile.isTuitionMode) terms.barcodeMenuLabel else s.barcodeLabels,
+                        EmeraldPay,
+                        EmeraldBg
+                    ) { onNavigate(MoreRoute.BARCODE_PRINT) }
                     HubRow(Icons.Default.Palette, s.receiptDesign, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.RECEIPT_DESIGN) }
                     HubRow(Icons.Default.Print, s.printerSetup, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.PRINTER) }
                     HubRow(Icons.Default.Group, s.staffRoles, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.STAFF) }
-                    HubRow(Icons.Default.Business, s.businessProfiles, BrandBlue, BrandBlueSoft, showDivider = false) { onNavigate(MoreRoute.BUSINESSES) }
+                    HubRow(Icons.Default.Business, "${s.businessProfiles} (${businessProfile.iconEmoji})", BrandBlue, BrandBlueSoft, showDivider = false) { onNavigate(MoreRoute.BUSINESSES) }
                 }
             }
         }

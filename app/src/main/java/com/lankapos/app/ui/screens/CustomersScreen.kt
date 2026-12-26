@@ -34,6 +34,7 @@ import com.lankapos.app.ui.theme.*
 @Composable
 fun CustomersScreen(
     shop: ShopEntity,
+    businessProfile: com.lankapos.app.core.BusinessTypeProfile = com.lankapos.app.core.BusinessProfileCatalog.DEFAULT_PROFILE,
     customers: List<CustomerEntity>,
     ledger: List<LedgerEntryEntity>,
     sales: List<SaleEntity>,
@@ -43,6 +44,9 @@ fun CustomersScreen(
     onNotify: (String) -> Unit
 ) {
     val s = LocalAppStrings.current
+    val terms = businessProfile.terminology
+    val partyPlural = if (terms.partyPlural == "Customers") s.navCustomers else terms.partyPlural
+    val partySingular = terms.partySingular
     val context = LocalContext.current
     val cur = shop.currency
     var search by remember { mutableStateOf("") }
@@ -67,12 +71,12 @@ fun CustomersScreen(
             Surface(color = MaterialTheme.colorScheme.surface) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(s.navCustomers, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold))
+                        Text(partyPlural, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold))
                         StatusBadge("Due: ${Money.format(totalDue, cur)}", if (totalDue > 0) RoseDanger else EmeraldPay, if (totalDue > 0) RoseBg else EmeraldBg)
                     }
                     OutlinedTextField(
                         value = search, onValueChange = { search = it },
-                        placeholder = { Text("Search name or phone") },
+                        placeholder = { Text("Search ${partySingular.lowercase()} name or phone") },
                         leadingIcon = { Icon(Icons.Default.Search, null, tint = BrandBlue) },
                         trailingIcon = {
                             if (search.isNotEmpty()) IconButton(onClick = { search = "" }) { Icon(Icons.Default.Close, "Clear") }
@@ -88,7 +92,7 @@ fun CustomersScreen(
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
 
             if (filtered.isEmpty()) {
-                EmptyBox(Icons.Default.People, "No customers yet", "Add customers for credit sales, limits, discounts & statements.")
+                EmptyBox(Icons.Default.People, "No ${partyPlural.lowercase()} yet", "Add ${partyPlural.lowercase()} for credit billing, balances, discounts & statements.")
             } else {
                 LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 92.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(filtered, key = { it.id }) { c ->
@@ -131,7 +135,7 @@ fun CustomersScreen(
         ExtendedFloatingActionButton(
             onClick = { editing = null; showEditor = true },
             icon = { Icon(Icons.Default.PersonAdd, null) },
-            text = { Text("Add Customer", fontWeight = FontWeight.Bold) },
+            text = { Text("Add $partySingular", fontWeight = FontWeight.Bold) },
             containerColor = BrandBlue,
             contentColor = Color.White,
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
@@ -146,7 +150,7 @@ fun CustomersScreen(
         var discStr by remember { mutableStateOf(editing?.discountPercent?.takeIf { it > 0 }?.toString().orEmpty()) }
         AlertDialog(
             onDismissRequest = { showEditor = false },
-            title = { Text(if (editing == null) "Add Customer" else "Edit Customer") },
+            title = { Text(if (editing == null) "Add $partySingular" else "Edit $partySingular") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name*") }, singleLine = true)

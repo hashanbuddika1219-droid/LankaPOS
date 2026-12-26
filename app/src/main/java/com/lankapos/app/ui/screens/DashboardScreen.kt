@@ -47,6 +47,7 @@ import com.lankapos.app.ui.viewmodel.DashboardSummary
 @Composable
 fun DashboardScreen(
     shop: ShopEntity,
+    businessProfile: com.lankapos.app.core.BusinessTypeProfile = com.lankapos.app.core.BusinessProfileCatalog.DEFAULT_PROFILE,
     summary: DashboardSummary,
     openSession: CashDrawerSessionEntity?,
     activeCashier: String,
@@ -67,6 +68,7 @@ fun DashboardScreen(
     onOpenDrawer: () -> Unit,
     onOpenExpenses: () -> Unit,
     onOpenReports: () -> Unit,
+    onOpenBusinessProfiles: () -> Unit = {},
     onOpenLock: () -> Unit,
     onOpenSignIn: () -> Unit,
     onOpenSync: () -> Unit,
@@ -121,8 +123,22 @@ fun DashboardScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(shop.name, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(activeCashier, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Surface(
+                                onClick = onOpenBusinessProfiles,
+                                color = BrandBlueSoft,
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    "${businessProfile.iconEmoji} ${businessProfile.displayName}",
+                                    color = BrandBlueDark,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
                             val badgeText = when {
                                 syncState is CloudSyncState.Syncing -> "Syncing..."
                                 currentUser != null && pendingSyncCount > 0 -> "$pendingSyncCount ${s.pendingSync}"
@@ -315,7 +331,12 @@ fun DashboardScreen(
                 ) {
                     Icon(Icons.Default.PointOfSale, null)
                     Spacer(Modifier.width(8.dp))
-                    Text(s.startBilling, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), maxLines = 1)
+                    Text(
+                        if (businessProfile.mode == com.lankapos.app.core.BusinessWorkspaceMode.RETAIL && businessProfile.id != "PHARMACY") s.startBilling else businessProfile.terminology.primaryActionLabel,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 Button(
                     onClick = onOpenScanner,
@@ -333,7 +354,12 @@ fun DashboardScreen(
         // Quick 4-tile shortcuts (unique high-frequency routes not on bottom nav)
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                QuickShortcut(Icons.AutoMirrored.Filled.ReceiptLong, s.billsCount, Modifier.weight(1f), onOpenBills)
+                QuickShortcut(
+                    Icons.AutoMirrored.Filled.ReceiptLong,
+                    if (businessProfile.mode == com.lankapos.app.core.BusinessWorkspaceMode.RETAIL) s.billsCount else businessProfile.terminology.billsLabel,
+                    Modifier.weight(1f),
+                    onOpenBills
+                )
                 QuickShortcut(Icons.Default.AccountBalanceWallet, "Drawer", Modifier.weight(1f), onOpenDrawer)
                 QuickShortcut(Icons.Default.MoneyOff, s.expenses, Modifier.weight(1f), onOpenExpenses)
                 QuickShortcut(Icons.Default.Assessment, "Reports", Modifier.weight(1f), onOpenReports)
@@ -368,8 +394,8 @@ fun DashboardScreen(
             }
         }
 
-        // Alerts Row
-        if (summary.lowStockCount > 0 || summary.outOfStockCount > 0 || summary.expiredCount > 0 || summary.expiringCount > 0) {
+        // Alerts Row (shown for businesses that track physical stock/expiry)
+        if (businessProfile.terminology.showStockAlerts && (summary.lowStockCount > 0 || summary.outOfStockCount > 0 || summary.expiredCount > 0 || summary.expiringCount > 0)) {
             item {
                 PosCard(onClick = onOpenInventory, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

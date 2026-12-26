@@ -514,6 +514,7 @@ fun AppSettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var shopName by remember(shop.name) { mutableStateOf(shop.name) }
+    var businessType by remember(shop.businessType) { mutableStateOf(shop.businessType) }
     var addr by remember(shop.address) { mutableStateOf(shop.address) }
     var phone by remember(shop.phone) { mutableStateOf(shop.phone) }
     var brn by remember(shop.brn) { mutableStateOf(shop.brn) }
@@ -524,6 +525,17 @@ fun AppSettingsScreen(
     var autoSync by remember(shop.autoSyncEnabled) { mutableStateOf(shop.autoSyncEnabled) }
     var footer by remember(shop.receiptFooter) { mutableStateOf(shop.receiptFooter) }
     var pinInput by remember { mutableStateOf("") }
+
+    val selectedBusinessProfile = remember(businessType) { com.lankapos.app.core.BusinessProfileCatalog.resolve(businessType) }
+    val businessTypeOptions = remember {
+        com.lankapos.app.core.BusinessProfileCatalog.ALL_PROFILES.map { p ->
+            com.lankapos.app.ui.components.PosDropdownOption(
+                value = p.displayName,
+                label = "${p.iconEmoji} ${p.displayName}",
+                subtitle = "${p.group} • ${p.subtitle}"
+            )
+        }
+    }
 
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -567,6 +579,31 @@ fun AppSettingsScreen(
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Shop Profile & Sri Lanka Receipt Details", fontWeight = FontWeight.Bold)
                         OutlinedTextField(value = shopName, onValueChange = { shopName = it }, label = { Text("Business Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        com.lankapos.app.ui.components.PosDropdownField(
+                            label = "Business Type (▼ Auto-Customize)",
+                            selectedLabel = "${selectedBusinessProfile.iconEmoji} ${selectedBusinessProfile.displayName}",
+                            options = businessTypeOptions,
+                            allowCustom = true,
+                            onSelect = { opt ->
+                                val oldProf = com.lankapos.app.core.BusinessProfileCatalog.resolve(businessType)
+                                val newProf = com.lankapos.app.core.BusinessProfileCatalog.resolve(opt.value)
+                                businessType = newProf.displayName
+                                if (prefix == oldProf.defaultInvoicePrefix || prefix == "INV") prefix = newProf.defaultInvoicePrefix
+                                if (footer == oldProf.defaultReceiptFooter || footer == "Thank you! Come again.") footer = newProf.defaultReceiptFooter
+                            }
+                        )
+                        Surface(
+                            color = if (selectedBusinessProfile.isTuitionMode) EmeraldBg else BrandBlueSoft,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "${selectedBusinessProfile.iconEmoji} ${selectedBusinessProfile.featureSummary}",
+                                fontSize = 11.5.sp,
+                                color = if (selectedBusinessProfile.isTuitionMode) EmeraldPay else BrandBlueDark,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
                         OutlinedTextField(value = addr, onValueChange = { addr = it }, label = { Text("Address") }, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -591,11 +628,12 @@ fun AppSettingsScreen(
                             onSaveShop(
                                 shop.copy(
                                     name = shopName.trim().ifBlank { shop.name },
+                                    businessType = selectedBusinessProfile.displayName,
                                     address = addr.trim(),
                                     phone = phone.trim(),
                                     brn = brn.trim(),
                                     tin = tin.trim(),
-                                    invoicePrefix = prefix.trim().ifBlank { "INV" },
+                                    invoicePrefix = prefix.trim().ifBlank { selectedBusinessProfile.defaultInvoicePrefix },
                                     taxEnabled = taxEnabled,
                                     taxRate = (taxRate.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0),
                                     receiptFooter = footer.trim(),

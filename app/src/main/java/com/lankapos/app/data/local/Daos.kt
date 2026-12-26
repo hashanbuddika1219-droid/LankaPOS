@@ -413,3 +413,48 @@ interface AuditAndSyncDao {
     @Query("UPDATE sync_records SET status = 'ERROR', errorMessage = :err WHERE id = :id")
     suspend fun markRecordError(id: String, err: String)
 }
+
+@Dao
+interface TuitionDao {
+    @Query("SELECT * FROM tuition_classes WHERE shopId = :shopId AND active = 1 ORDER BY grade ASC, name ASC")
+    fun observeClasses(shopId: String): Flow<List<TuitionClassEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertClass(cls: TuitionClassEntity)
+
+    @Query("UPDATE tuition_classes SET active = 0, updatedAt = :now WHERE id = :id")
+    suspend fun archiveClass(id: String, now: Long)
+
+    @Query("SELECT * FROM tuition_students WHERE shopId = :shopId AND active = 1 ORDER BY name ASC")
+    fun observeStudents(shopId: String): Flow<List<TuitionStudentEntity>>
+
+    @Query("SELECT * FROM tuition_students WHERE shopId = :shopId AND active = 1 AND UPPER(studentCode) = UPPER(:code) LIMIT 1")
+    suspend fun findStudentByCode(shopId: String, code: String): TuitionStudentEntity?
+
+    @Query("SELECT COUNT(*) FROM tuition_students WHERE shopId = :shopId")
+    suspend fun countAllStudents(shopId: String): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertStudent(student: TuitionStudentEntity)
+
+    @Query("UPDATE tuition_students SET active = 0, updatedAt = :now WHERE id = :id")
+    suspend fun archiveStudent(id: String, now: Long)
+
+    @Query("SELECT * FROM tuition_attendance WHERE shopId = :shopId ORDER BY markedAt DESC LIMIT 3000")
+    fun observeAttendance(shopId: String): Flow<List<TuitionAttendanceEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAttendance(record: TuitionAttendanceEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAttendanceBatch(records: List<TuitionAttendanceEntity>)
+
+    @Query("SELECT * FROM tuition_fee_payments WHERE shopId = :shopId ORDER BY paidAt DESC LIMIT 3000")
+    fun observeFeePayments(shopId: String): Flow<List<TuitionFeePaymentEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertFeePayment(payment: TuitionFeePaymentEntity)
+
+    @Query("DELETE FROM tuition_fee_payments WHERE id = :id")
+    suspend fun deleteFeePayment(id: String)
+}

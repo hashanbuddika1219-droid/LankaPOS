@@ -85,6 +85,7 @@ private data class ProductDraftRow(
 @Composable
 fun InventoryScreen(
     shop: ShopEntity,
+    businessProfile: com.lankapos.app.core.BusinessTypeProfile = com.lankapos.app.core.BusinessProfileCatalog.DEFAULT_PROFILE,
     products: List<ProductEntity>,
     totalMatches: Int,
     stats: ProductStatsRow,
@@ -165,8 +166,8 @@ fun InventoryScreen(
         if (shouldLoadMore) onLoadMore()
     }
 
-    val categoryOptions = remember(categories) {
-        (categories.filter { it != "All" } + UnitUtils.DEFAULT_CATEGORIES)
+    val categoryOptions = remember(categories, businessProfile.id) {
+        (categories.filter { it != "All" } + businessProfile.defaultCategories + UnitUtils.DEFAULT_CATEGORIES)
             .distinctBy { it.lowercase() }
             .map { PosDropdownOption(it, it) }
     }
@@ -215,15 +216,22 @@ fun InventoryScreen(
         return
     }
 
+    val catalogHeading = if (businessProfile.terminology.navCatalog == "Inventory") s.navInventory else businessProfile.terminology.navCatalog
+
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(Modifier.fillMaxSize()) {
             Surface(color = MaterialTheme.colorScheme.surface) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(Modifier.weight(1f)) {
-                            Text(s.navInventory, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold))
-                            val countText = if (stats.totalCount == 1) "1 item" else "${stats.totalCount} items"
-                            Text("$countText • Value: ${Money.format(stats.stockValueCents, cur)}", style = MaterialTheme.typography.labelSmall, color = InkSubtle)
+                            Text(catalogHeading, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold))
+                            val countText = if (stats.totalCount == 1) "1 ${businessProfile.terminology.itemSingular.lowercase()}" else "${stats.totalCount} ${businessProfile.terminology.itemPlural.lowercase()}"
+                            Text(
+                                if (businessProfile.terminology.trackPhysicalStock) "$countText • Value: ${Money.format(stats.stockValueCents, cur)}"
+                                else "$countText • ${businessProfile.iconEmoji} ${businessProfile.displayName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = InkSubtle
+                            )
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             IconButton(onClick = onOpenBarcodeStudio) {

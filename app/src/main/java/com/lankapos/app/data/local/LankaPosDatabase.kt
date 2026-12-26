@@ -28,9 +28,13 @@ import androidx.room.RoomDatabase
         CashDrawerEntryEntity::class,
         ReturnEntity::class,
         AuditLogEntity::class,
-        SyncRecordEntity::class
+        SyncRecordEntity::class,
+        TuitionClassEntity::class,
+        TuitionStudentEntity::class,
+        TuitionAttendanceEntity::class,
+        TuitionFeePaymentEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = true
 )
 abstract class LankaPosDatabase : RoomDatabase() {
@@ -45,6 +49,7 @@ abstract class LankaPosDatabase : RoomDatabase() {
     abstract fun purchaseDao(): PurchaseDao
     abstract fun expenseAndDrawerDao(): ExpenseAndDrawerDao
     abstract fun auditAndSyncDao(): AuditAndSyncDao
+    abstract fun tuitionDao(): TuitionDao
 
     companion object {
         @Volatile
@@ -91,6 +96,105 @@ abstract class LankaPosDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `tuition_classes` (
+                        `id` TEXT NOT NULL,
+                        `shopId` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `subject` TEXT NOT NULL,
+                        `grade` TEXT NOT NULL,
+                        `teacherName` TEXT NOT NULL,
+                        `schedule` TEXT NOT NULL,
+                        `monthlyFeeCents` INTEGER NOT NULL,
+                        `active` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `syncStatus` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_tuition_classes_shop` ON `tuition_classes` (`shopId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `tuition_students` (
+                        `id` TEXT NOT NULL,
+                        `shopId` TEXT NOT NULL,
+                        `studentCode` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `grade` TEXT NOT NULL,
+                        `phone` TEXT NOT NULL,
+                        `parentName` TEXT NOT NULL,
+                        `parentPhone` TEXT NOT NULL,
+                        `schoolName` TEXT NOT NULL,
+                        `enrolledClassIds` TEXT NOT NULL,
+                        `feeConcessionPercent` REAL NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `active` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `syncStatus` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_tuition_students_shop` ON `tuition_students` (`shopId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_tuition_students_code` ON `tuition_students` (`shopId`, `studentCode`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `tuition_attendance` (
+                        `id` TEXT NOT NULL,
+                        `shopId` TEXT NOT NULL,
+                        `classId` TEXT NOT NULL,
+                        `className` TEXT NOT NULL,
+                        `studentId` TEXT NOT NULL,
+                        `studentCode` TEXT NOT NULL,
+                        `studentName` TEXT NOT NULL,
+                        `dateKey` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `markedAt` INTEGER NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `syncStatus` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_tuition_att_shop_date` ON `tuition_attendance` (`shopId`, `dateKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_tuition_att_class_date` ON `tuition_attendance` (`shopId`, `classId`, `dateKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_tuition_att_student` ON `tuition_attendance` (`shopId`, `studentId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `tuition_fee_payments` (
+                        `id` TEXT NOT NULL,
+                        `shopId` TEXT NOT NULL,
+                        `studentId` TEXT NOT NULL,
+                        `studentCode` TEXT NOT NULL,
+                        `studentName` TEXT NOT NULL,
+                        `classId` TEXT NOT NULL,
+                        `className` TEXT NOT NULL,
+                        `monthKey` TEXT NOT NULL,
+                        `amountCents` INTEGER NOT NULL,
+                        `paymentMethod` TEXT NOT NULL,
+                        `receiptNumber` TEXT NOT NULL,
+                        `saleId` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `paidAt` INTEGER NOT NULL,
+                        `syncStatus` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_tuition_fee_shop_month` ON `tuition_fee_payments` (`shopId`, `monthKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_tuition_fee_student` ON `tuition_fee_payments` (`shopId`, `studentId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_tuition_fee_class_month` ON `tuition_fee_payments` (`shopId`, `classId`, `monthKey`)")
+            }
+        }
+
         fun get(context: Context): LankaPosDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -99,7 +203,7 @@ abstract class LankaPosDatabase : RoomDatabase() {
                     "lankapos.db"
                 )
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }
