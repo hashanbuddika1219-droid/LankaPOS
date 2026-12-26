@@ -306,7 +306,24 @@ export interface HeldBillLocal {
   createdAt: number;
 }
 
-export type BarcodeLabelPreset = 'AUTO' | '58MM' | '80MM_2UP' | '40x30' | '50x30' | 'A4_SHEET';
+export type BarcodeLabelPreset =
+  | 'AUTO'
+  | '25x15'
+  | '30x15'
+  | '30x20'
+  | '35x25'
+  | '38x25'
+  | '40x20'
+  | '40x30'
+  | '50x25'
+  | '50x30'
+  | '50x40'
+  | '60x40'
+  | '70x40'
+  | '58MM'
+  | '80MM_2UP'
+  | 'A4_SHEET'
+  | 'CUSTOM';
 export type NavTab = 'dashboard' | 'pos' | 'inventory' | 'barcodes' | 'customers' | 'more';
 export type MoreView =
   | 'hub'

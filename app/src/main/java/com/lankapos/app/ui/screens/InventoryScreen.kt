@@ -94,6 +94,8 @@ fun InventoryScreen(
     suppliers: List<SupplierEntity>,
     movements: List<StockMovementEntity>,
     prefillBarcode: String?,
+    barcodeLabelConfig: com.lankapos.app.core.BarcodeLabelConfig = com.lankapos.app.core.BarcodeLabelConfig(),
+    onSaveBarcodeLabelConfig: (com.lankapos.app.core.BarcodeLabelConfig) -> Unit = {},
     onConsumePrefill: () -> Unit,
     onSearchChange: (String) -> Unit,
     onTabChange: (Int) -> Unit,
@@ -509,6 +511,8 @@ fun InventoryScreen(
         SingleItemBarcodeDialog(
             shop = shop,
             product = p,
+            savedConfig = barcodeLabelConfig,
+            onSaveConfig = onSaveBarcodeLabelConfig,
             onSaveBarcode = { code ->
                 val updated = p.copy(barcode = code)
                 onSaveProduct(updated)

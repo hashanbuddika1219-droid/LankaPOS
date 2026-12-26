@@ -51,6 +51,14 @@ class AppPreferences(private val context: Context) {
         val DISMISSED_UPDATE_VERSION = stringPreferencesKey("dismissed_update_version")
         val LAST_AUTO_BACKUP_MS = longPreferencesKey("last_auto_backup_ms")
         val LAST_AUTO_BACKUP_SUMMARY = stringPreferencesKey("last_auto_backup_summary")
+        // Saved Barcode Sticker Size & Auto-Customize preferences
+        val BARCODE_SIZE_CODE = stringPreferencesKey("barcode_size_code")
+        val BARCODE_CUSTOM_W_MM = stringPreferencesKey("barcode_custom_w_mm")
+        val BARCODE_CUSTOM_H_MM = stringPreferencesKey("barcode_custom_h_mm")
+        val BARCODE_SHOW_SHOP = booleanPreferencesKey("barcode_show_shop")
+        val BARCODE_SHOW_PRICE = booleanPreferencesKey("barcode_show_price")
+        val BARCODE_SHOW_UNIT = booleanPreferencesKey("barcode_show_unit")
+        val BARCODE_SHOW_CODE = booleanPreferencesKey("barcode_show_code")
     }
 
     val languageFlow: Flow<AppLanguage> = context.lankaDataStore.data.map {
@@ -68,6 +76,18 @@ class AppPreferences(private val context: Context) {
     val dismissedUpdateVersionFlow: Flow<String> = context.lankaDataStore.data.map { it[Keys.DISMISSED_UPDATE_VERSION] ?: "" }
     val lastAutoBackupMsFlow: Flow<Long> = context.lankaDataStore.data.map { it[Keys.LAST_AUTO_BACKUP_MS] ?: 0L }
     val lastAutoBackupSummaryFlow: Flow<String> = context.lankaDataStore.data.map { it[Keys.LAST_AUTO_BACKUP_SUMMARY] ?: "" }
+
+    val barcodeLabelConfigFlow: Flow<com.lankapos.app.core.BarcodeLabelConfig> = context.lankaDataStore.data.map { p ->
+        com.lankapos.app.core.BarcodeLabelConfig(
+            size = com.lankapos.app.core.BarcodeLabelSize.fromCode(p[Keys.BARCODE_SIZE_CODE] ?: "AUTO"),
+            customWidthMm = (p[Keys.BARCODE_CUSTOM_W_MM]?.toIntOrNull() ?: 30).coerceIn(20, 80),
+            customHeightMm = (p[Keys.BARCODE_CUSTOM_H_MM]?.toIntOrNull() ?: 15).coerceIn(12, 60),
+            showShopName = p[Keys.BARCODE_SHOW_SHOP] ?: true,
+            showPrice = p[Keys.BARCODE_SHOW_PRICE] ?: true,
+            showUnit = p[Keys.BARCODE_SHOW_UNIT] ?: true,
+            showBarcodeText = p[Keys.BARCODE_SHOW_CODE] ?: true
+        )
+    }
 
     val cachedAccessFlow: Flow<CachedShopAccessPrefs> = context.lankaDataStore.data.map { p ->
         CachedShopAccessPrefs(
@@ -92,6 +112,17 @@ class AppPreferences(private val context: Context) {
         context.lankaDataStore.edit {
             it[Keys.LAST_AUTO_BACKUP_MS] = ms
             it[Keys.LAST_AUTO_BACKUP_SUMMARY] = summary
+        }
+    }
+    suspend fun saveBarcodeLabelConfig(cfg: com.lankapos.app.core.BarcodeLabelConfig) {
+        context.lankaDataStore.edit {
+            it[Keys.BARCODE_SIZE_CODE] = cfg.size.code
+            it[Keys.BARCODE_CUSTOM_W_MM] = cfg.safeCustomWidthMm.toString()
+            it[Keys.BARCODE_CUSTOM_H_MM] = cfg.safeCustomHeightMm.toString()
+            it[Keys.BARCODE_SHOW_SHOP] = cfg.showShopName
+            it[Keys.BARCODE_SHOW_PRICE] = cfg.showPrice
+            it[Keys.BARCODE_SHOW_UNIT] = cfg.showUnit
+            it[Keys.BARCODE_SHOW_CODE] = cfg.showBarcodeText
         }
     }
 

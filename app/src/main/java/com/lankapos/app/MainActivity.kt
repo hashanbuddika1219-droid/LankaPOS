@@ -101,6 +101,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
     val cart by vm.cart.collectAsStateWithLifecycle()
     val gridMode by vm.posGridMode.collectAsStateWithLifecycle()
     val printerWorkMode by vm.printerWorkMode.collectAsStateWithLifecycle()
+    val barcodeLabelConfig by vm.barcodeLabelConfig.collectAsStateWithLifecycle()
     val checkingOut by vm.isCheckingOut.collectAsStateWithLifecycle()
     val isLocked by vm.isLocked.collectAsStateWithLifecycle()
     val lockEnabled by vm.lockEnabled.collectAsStateWithLifecycle()
@@ -369,6 +370,8 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             suppliers = suppliers,
                             movements = movements,
                             prefillBarcode = prefillBarcode,
+                            barcodeLabelConfig = barcodeLabelConfig,
+                            onSaveBarcodeLabelConfig = vm::saveBarcodeLabelConfig,
                             onConsumePrefill = { prefillBarcode = null },
                             onSearchChange = vm::setInvSearch,
                             onTabChange = vm::setInvTab,
@@ -489,6 +492,8 @@ private fun ZelvoRoot(vm: MainViewModel) {
                                 selectedCategory = bcCat,
                                 search = bcSearch,
                                 printerWorkMode = printerWorkMode,
+                                savedConfig = barcodeLabelConfig,
+                                onSaveConfig = vm::saveBarcodeLabelConfig,
                                 onTogglePrinterMode = {
                                     val next = vm.togglePrinterWorkMode(curShop)
                                     vm.notify(
@@ -512,6 +517,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
                         MoreRoute.PRINTER -> PrinterSetupScreen(
                             shop = curShop,
                             printerWorkMode = printerWorkMode,
+                            barcodeLabelConfig = barcodeLabelConfig,
                             onSetPrinterWorkMode = vm::setPrinterWorkMode,
                             onBack = { moreRoute = MoreRoute.HUB },
                             onOpenReceiptDesigner = { moreRoute = MoreRoute.RECEIPT_DESIGN },

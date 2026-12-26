@@ -3,8 +3,10 @@ import type { BarcodeLabelPreset, CartItem, ProductDoc, SaleDoc, ShopDoc } from 
 import { formatDateTime, formatMoney, formatPlain, formatQty } from './utils';
 import {
   getStoredPrinterWorkMode,
+  loadSavedBarcodePrintOptions,
   printBarcodeLabelsAutoSize,
   printReceiptAutoSize,
+  resolveWebBarcodeDimensions,
   type BarcodePrintJob,
   type BarcodePrintOptions,
   type PrinterWorkMode,
@@ -767,65 +769,138 @@ async function renderReceiptCanvas(shop: ShopDoc, sale: SaleDoc, items: CartItem
   return canvas;
 }
 
-function renderBarcodeLabelCanvas(shop: ShopDoc, job: BarcodePrintJob, opts: BarcodePrintOptions, wPx: number, hPx: number): HTMLCanvasElement {
+function drawFittedLabelLine(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  centerX: number,
+  y: number,
+  maxW: number,
+  maxFontPx: number,
+  minFontPx: number,
+  weight: string,
+  family: string
+): number {
+  let fs = maxFontPx;
+  ctx.font = `${weight} ${fs}px ${family}`;
+  while (fs > minFontPx && ctx.measureText(text).width > maxW) {
+    fs = Math.max(minFontPx, fs - 0.8);
+    ctx.font = `${weight} ${fs}px ${family}`;
+  }
+  let display = text;
+  if (ctx.measureText(display).width > maxW) {
+    while (display.length > 2 && ctx.measureText(`${display}…`).width > maxW) {
+      display = display.slice(0, -1);
+    }
+    display = `${display}…`;
+  }
+  ctx.fillText(display, centerX, y);
+  return fs * 1.15;
+}
+
+function renderBarcodeLabelCanvas(
+  shop: ShopDoc,
+  job: BarcodePrintJob,
+  opts: BarcodePrintOptions,
+  wPx: number,
+  hPx: number
+): HTMLCanvasElement {
+  const w = Math.min(640, Math.max(160, Math.round(wPx)));
+  const h = Math.min(480, Math.max(96, Math.round(hPx)));
+  const ultraCompact = h <= 136; // 12–17mm stickers (25×15mm, 30×15mm)
+  const compact = h > 136 && h <= 176; // 18–22mm stickers (30×20mm, 40×20mm)
+
+  const padX = w <= 216 ? 6 : w <= 264 ? 8 : w <= 336 ? 10 : 14;
+  const topPad = ultraCompact ? 3 : compact ? 5 : 7;
+  const bottomPad = ultraCompact ? 4 : compact ? 6 : 8;
+  const gap = ultraCompact ? 2 : compact ? 4 : 5;
+  const quietMargin = w <= 264 ? 2 : 4;
+  const innerW = w - padX * 2;
+
+  const scaleW = w / 320;
+  const scaleH = h / 224;
+  const scale = Math.min(scaleW, scaleH);
+
+  const hasShop = Boolean(opts.showShopName && shop.name);
+  const hasCode = Boolean(opts.showCodeText);
+  const priceStr = opts.showPrice
+    ? `${formatMoney(job.product.sellingPriceCents, shop.currency || 'LKR')}${opts.showUnit && job.product.unit ? ` / ${job.product.unit}` : ''}`
+    : '';
+  const hasPrice = Boolean(priceStr);
+
+  let shopFs = !hasShop ? 0 : ultraCompact ? Math.min(12, Math.max(9.5, 10.5 * Math.min(1.15, Math.max(0.88, w / 240)))) : compact ? 13 : Math.min(24, Math.max(13, 17 * scale));
+  let nameFs = ultraCompact ? (hasShop ? 13 : 15) * Math.min(1.18, Math.max(0.88, w / 240)) : compact ? 16.5 : Math.min(28, Math.max(16, 21 * scale));
+  let codeFs = !hasCode ? 0 : ultraCompact ? 10.5 : compact ? 12.5 : Math.min(20, Math.max(12, 15 * scale));
+  let priceFs = !hasPrice ? 0 : ultraCompact ? (hasShop ? 14 : 16) * Math.min(1.18, Math.max(0.88, w / 240)) : compact ? 18 : Math.min(32, Math.max(17, 23 * scale));
+
+  const minBarH = ultraCompact ? 40 : compact ? 52 : Math.round(h * 0.34);
+  const lineH = (f: number) => (f > 0 ? f * 1.15 : 0);
+  const rowsCount = (hasShop ? 1 : 0) + 1 + 1 + (hasCode ? 1 : 0) + (hasPrice ? 1 : 0);
+  const totalGaps = Math.max(0, rowsCount - 1) * gap;
+  const usableH = h - topPad - bottomPad - totalGaps;
+  const estTextH = lineH(shopFs) + lineH(nameFs) + lineH(codeFs) + lineH(priceFs);
+  if (estTextH > usableH - minBarH && estTextH > 0) {
+    const shrink = Math.max(0.68, (usableH - minBarH) / estTextH);
+    shopFs *= shrink;
+    nameFs *= shrink;
+    codeFs *= shrink;
+    priceFs *= shrink;
+  }
+  const finalTextH = lineH(shopFs) + lineH(nameFs) + lineH(codeFs) + lineH(priceFs);
+  const barH = Math.max(ultraCompact ? 38 : 48, Math.min(Math.round(h * 0.56), Math.floor(usableH - finalTextH)));
+  const contentH = finalTextH + barH + totalGaps;
+  const extraY = Math.max(0, h - topPad - bottomPad - contentH);
+
   const canvas = document.createElement('canvas');
-  canvas.width = wPx;
-  canvas.height = hPx;
+  canvas.width = w;
+  canvas.height = h;
   const ctx = canvas.getContext('2d')!;
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, wPx, hPx);
+  ctx.fillRect(0, 0, w, h);
   ctx.fillStyle = '#000000';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
 
-  let y = 6;
-  if (opts.showShopName && shop.name) {
-    ctx.font = '700 16px Inter, sans-serif';
-    ctx.fillText(shop.name.slice(0, 26), wPx / 2, y);
-    y += 20;
-  }
-  ctx.font = '800 18px "Noto Sans Sinhala", Inter, sans-serif';
-  ctx.fillText(job.product.name.slice(0, 24), wPx / 2, y);
-  y += 24;
+  let y = topPad + Math.floor(extraY / 2);
 
-  // Render barcode onto a scratch canvas via JsBarcode
+  if (hasShop) {
+    y += drawFittedLabelLine(ctx, shop.name, w / 2, y, innerW, shopFs, Math.max(8.5, shopFs * 0.78), '700', 'Inter, sans-serif') + gap;
+  }
+  y += drawFittedLabelLine(ctx, job.product.name, w / 2, y, innerW, nameFs, Math.max(10, nameFs * 0.72), '800', '"Noto Sans Sinhala", Inter, sans-serif') + gap;
+
+  // Render crisp barcode onto a scratch canvas via JsBarcode
   const barCanvas = document.createElement('canvas');
   const clean = (job.barcodeValue || '').trim() || '2001234567893';
+  const moduleW = w <= 264 ? 1.5 : w <= 340 ? 1.8 : 2;
   try {
     JsBarcode(barCanvas, clean, {
       format: /^\d{13}$/.test(clean) ? 'EAN13' : 'CODE128',
-      width: 2,
-      height: Math.max(48, hPx - y - 58),
+      width: moduleW,
+      height: barH,
       displayValue: false,
-      margin: 4,
+      margin: quietMargin,
       background: '#ffffff',
       lineColor: '#000000',
     });
   } catch {
     JsBarcode(barCanvas, clean, {
       format: 'CODE128',
-      width: 2,
-      height: Math.max(48, hPx - y - 58),
+      width: moduleW,
+      height: barH,
       displayValue: false,
-      margin: 4,
+      margin: quietMargin,
       background: '#ffffff',
       lineColor: '#000000',
     });
   }
-  const drawW = Math.min(wPx - 16, barCanvas.width);
-  const drawH = Math.min(hPx - y - 48, barCanvas.height);
-  ctx.drawImage(barCanvas, (wPx - drawW) / 2, y, drawW, Math.max(36, drawH));
-  y += Math.max(36, drawH) + 3;
+  const drawW = Math.min(innerW, barCanvas.width);
+  ctx.drawImage(barCanvas, (w - drawW) / 2, y, drawW, barH);
+  y += barH + gap;
 
-  if (opts.showCodeText) {
-    ctx.font = '600 15px monospace';
-    ctx.fillText(clean, wPx / 2, y);
-    y += 18;
+  if (hasCode) {
+    y += drawFittedLabelLine(ctx, clean, w / 2, y, innerW, codeFs, Math.max(8.5, codeFs * 0.78), '600', 'monospace') + gap;
   }
-  if (opts.showPrice) {
-    const priceStr = `${formatMoney(job.product.sellingPriceCents, shop.currency || 'LKR')}${opts.showUnit && job.product.unit ? ` / ${job.product.unit}` : ''}`;
-    ctx.font = '800 20px Inter, sans-serif';
-    ctx.fillText(priceStr, wPx / 2, y);
+  if (hasPrice) {
+    drawFittedLabelLine(ctx, priceStr, w / 2, y, innerW, priceFs, Math.max(10.5, priceFs * 0.74), '800', 'Inter, sans-serif');
   }
   return canvas;
 }
@@ -860,18 +935,40 @@ export async function smartPrintBarcodeLabels(
   opts: BarcodePrintOptions,
   workMode: PrinterWorkMode = getStoredPrinterWorkMode()
 ): Promise<'direct' | 'airprint'> {
-  if (hasActiveDirectHardware()) {
+  const dims = resolveWebBarcodeDimensions(shop, opts, workMode);
+  if (hasActiveDirectHardware() && !dims.isA4) {
     const chunks: Uint8Array[] = [];
-    for (const job of jobs) {
-      if (job.copies <= 0) continue;
-      if (workMode === 'LABEL') {
-        const is50 = opts.preset === '50x30';
-        const wMm = is50 ? 50 : 40;
-        const hMm = 30;
-        const canvas = renderBarcodeLabelCanvas(shop, job, opts, wMm * 8, hMm * 8);
-        chunks.push(canvasToTsplGapLabel(canvas, wMm, hMm, job.copies));
-      } else {
-        const canvas = renderBarcodeLabelCanvas(shop, job, opts, 384, 224);
+    const useTsplGap = dims.isGapLabel || (workMode === 'LABEL' && !dims.isTwoUp && dims.preset !== '58MM');
+    if (useTsplGap) {
+      for (const job of jobs) {
+        if (job.copies <= 0) continue;
+        const canvas = renderBarcodeLabelCanvas(shop, job, opts, dims.dotWidthPx, dims.dotHeightPx);
+        chunks.push(canvasToTsplGapLabel(canvas, dims.widthMm, dims.heightMm, job.copies));
+      }
+    } else if (dims.isTwoUp) {
+      // Flatten queue into 2-up side-by-side pairs on 80mm roll (576 dots)
+      const flat: HTMLCanvasElement[] = [];
+      for (const job of jobs) {
+        if (job.copies <= 0) continue;
+        const single = renderBarcodeLabelCanvas(shop, job, opts, 280, 216);
+        const copies = Math.min(200, Math.max(1, job.copies));
+        for (let i = 0; i < copies; i++) flat.push(single);
+      }
+      for (let i = 0; i < flat.length; i += 2) {
+        const pair = document.createElement('canvas');
+        pair.width = 576;
+        pair.height = 224;
+        const pctx = pair.getContext('2d')!;
+        pctx.fillStyle = '#ffffff';
+        pctx.fillRect(0, 0, pair.width, pair.height);
+        pctx.drawImage(flat[i], 4, 4);
+        if (i + 1 < flat.length) pctx.drawImage(flat[i + 1], 292, 4);
+        chunks.push(canvasToEscPos(pair));
+      }
+    } else {
+      for (const job of jobs) {
+        if (job.copies <= 0) continue;
+        const canvas = renderBarcodeLabelCanvas(shop, job, opts, dims.dotWidthPx, dims.dotHeightPx);
         const raw = canvasToEscPos(canvas);
         for (let i = 0; i < Math.min(200, job.copies); i++) chunks.push(raw);
       }
@@ -938,6 +1035,7 @@ export async function printTestBillSmart(shop: ShopDoc, workMode: PrinterWorkMod
 }
 
 export async function printTestBarcodeSmart(shop: ShopDoc, workMode: PrinterWorkMode): Promise<'direct' | 'airprint'> {
+  const savedOpts = loadSavedBarcodePrintOptions();
   const sampleProd: ProductDoc = {
     id: 'test_bc',
     shopId: shop.id,
@@ -964,7 +1062,7 @@ export async function printTestBarcodeSmart(shop: ShopDoc, workMode: PrinterWork
   return smartPrintBarcodeLabels(
     shop,
     [{ product: sampleProd, barcodeValue: sampleProd.barcode, copies: 1 }],
-    { preset: 'AUTO', showShopName: true, showPrice: true, showUnit: true, showCodeText: true },
+    savedOpts,
     workMode
   );
 }

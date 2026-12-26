@@ -1,9 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { Printer, Sparkles, Plus, Minus, Search, Trash2, CheckSquare, ArrowLeftRight, Camera, X } from 'lucide-react';
+import { Printer, Sparkles, Plus, Minus, Search, Trash2, CheckSquare, ArrowLeftRight, Camera, X, Save, Check } from 'lucide-react';
 import type { BarcodeLabelPreset, ProductDoc, ShopDoc } from '../types';
 import { formatMoney, formatQty, generateEan13 } from '../utils';
 import {
+  BARCODE_SIZE_OPTIONS,
+  clampCustomLabelMm,
+  loadSavedBarcodePrintOptions,
   renderBarcodeSvgDataUrl,
+  resolveWebBarcodeDimensions,
+  saveBarcodePrintOptions,
   type BarcodePrintJob,
   type BarcodePrintOptions,
   type PrinterWorkMode,
@@ -22,15 +27,6 @@ interface Props {
   onNotify: (msg: string) => void;
 }
 
-const SIZE_OPTIONS: { id: BarcodeLabelPreset; label: string }[] = [
-  { id: 'AUTO', label: 'Auto (Smart)' },
-  { id: 'A4_SHEET', label: 'A4 Sticker (3×8)' },
-  { id: '58MM', label: '58mm Roll' },
-  { id: '80MM_2UP', label: '80mm (2-Up)' },
-  { id: '40x30', label: '40×30mm Label' },
-  { id: '50x30', label: '50×30mm Label' },
-];
-
 export const BarcodePrintView: React.FC<Props> = ({
   shop,
   products,
@@ -46,13 +42,36 @@ export const BarcodePrintView: React.FC<Props> = ({
   const [showSearchScan, setShowSearchScan] = useState(false);
   const [queue, setQueue] = useState<Record<string, BarcodePrintJob>>({});
   const [previewId, setPreviewId] = useState<string | null>(null);
-  const [opts, setOpts] = useState<BarcodePrintOptions>({
-    preset: 'AUTO',
-    showShopName: true,
-    showPrice: true,
-    showUnit: true,
-    showCodeText: true,
-  });
+  const [savedOpts, setSavedOpts] = useState<BarcodePrintOptions>(() => loadSavedBarcodePrintOptions());
+  const [opts, setOpts] = useState<BarcodePrintOptions>(() => loadSavedBarcodePrintOptions());
+  const [customWText, setCustomWText] = useState<string>(() => String(loadSavedBarcodePrintOptions().customWidthMm ?? 30));
+  const [customHText, setCustomHText] = useState<string>(() => String(loadSavedBarcodePrintOptions().customHeightMm ?? 15));
+
+  const effectiveDims = useMemo(
+    () => resolveWebBarcodeDimensions(shop, opts, printerWorkMode),
+    [shop, opts, printerWorkMode]
+  );
+
+  const hasUnsaved =
+    opts.preset !== savedOpts.preset ||
+    (opts.customWidthMm ?? 30) !== (savedOpts.customWidthMm ?? 30) ||
+    (opts.customHeightMm ?? 15) !== (savedOpts.customHeightMm ?? 15) ||
+    opts.showShopName !== savedOpts.showShopName ||
+    opts.showPrice !== savedOpts.showPrice ||
+    opts.showUnit !== savedOpts.showUnit ||
+    opts.showCodeText !== savedOpts.showCodeText;
+
+  const handleSaveOpts = (silent = false) => {
+    const normalized = saveBarcodePrintOptions(opts);
+    setOpts(normalized);
+    setSavedOpts(normalized);
+    setCustomWText(String(normalized.customWidthMm ?? 30));
+    setCustomHText(String(normalized.customHeightMm ?? 15));
+    if (!silent) {
+      const dims = resolveWebBarcodeDimensions(shop, normalized, printerWorkMode);
+      onNotify(`Saved Barcode Size: ${dims.displayLabel} ✓`);
+    }
+  };
 
   const activeProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -96,10 +115,17 @@ export const BarcodePrintView: React.FC<Props> = ({
     ? previewProd.barcode.trim() || queue[previewProd.id]?.barcodeValue || '2001234567893'
     : '2001234567893';
 
-  const previewSvg = useMemo(() => renderBarcodeSvgDataUrl(previewCode, 44), [previewCode]);
+  const ultraCompactPreview = effectiveDims.isGapLabel && effectiveDims.heightMm <= 17;
+  const compactPreview = effectiveDims.isGapLabel && effectiveDims.heightMm > 17 && effectiveDims.heightMm <= 22;
+  const previewAspect = Math.max(1.2, Math.min(2.5, effectiveDims.widthMm / Math.max(1, effectiveDims.heightMm)));
+  const previewSvg = useMemo(
+    () => renderBarcodeSvgDataUrl(previewCode, ultraCompactPreview ? 28 : compactPreview ? 36 : 44),
+    [previewCode, ultraCompactPreview, compactPreview]
+  );
 
   const handlePrint = async () => {
     if (jobs.length === 0) return;
+    if (hasUnsaved) handleSaveOpts(true);
     // Save auto-generated barcodes to Firestore first
     for (const j of jobs) {
       if (!j.product.barcode.trim() && j.barcodeValue) {
@@ -109,13 +135,13 @@ export const BarcodePrintView: React.FC<Props> = ({
     const mode = await smartPrintBarcodeLabels(shop, jobs, opts, printerWorkMode);
     onNotify(
       mode === 'direct'
-        ? `Printed ${totalLabels} barcode labels directly to thermal printer ✓`
-        : `Ready to print ${totalLabels} barcode labels!`
+        ? `Printed ${totalLabels} labels (${effectiveDims.displayLabel}) directly to printer ✓`
+        : `Ready to print ${totalLabels} labels (${effectiveDims.displayLabel})!`
     );
   };
 
   const autoResolvedLabel =
-    printerWorkMode === 'LABEL' ? '40×30mm Label' : shop.paperWidthMm === 80 ? '80mm (2-Up)' : '58mm Roll';
+    printerWorkMode === 'LABEL' ? '40×30 mm' : shop.paperWidthMm === 80 ? '80mm (2-Up)' : '58mm Roll';
 
   return (
     <div className="col" style={{ gap: 12 }}>
@@ -123,7 +149,7 @@ export const BarcodePrintView: React.FC<Props> = ({
         <div>
           <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800 }}>Barcode Labels &amp; Print</h1>
           <div style={{ fontSize: 12.5, color: 'var(--text-subtle)' }}>
-            Category batch printing • Auto-size for AirPrint, Thermal &amp; A4 sticker sheets
+            Category batch printing • Auto-customize for 30×15mm, Thermal Stickers, AirPrint &amp; A4
           </div>
         </div>
         {totalLabels > 0 && (
@@ -160,7 +186,7 @@ export const BarcodePrintView: React.FC<Props> = ({
       >
         <span>
           {printerWorkMode === 'LABEL'
-            ? '🏷️ Label Mode (40×30mm Stickers • XP-365B)'
+            ? `🏷️ Label Mode (${effectiveDims.displayLabel} • XP-365B / TSPL)`
             : `🧾 Receipt Mode (${shop.paperWidthMm === 80 ? '80mm 2-Up' : '58mm'} Roll)`}
         </span>
         <span
@@ -179,50 +205,161 @@ export const BarcodePrintView: React.FC<Props> = ({
         </span>
       </button>
 
-      {/* Size & Live Preview Card */}
+      {/* Size Dropdown + Save + Auto-Customized Live Preview Card */}
       <div className="card col" style={{ gap: 10 }}>
-        <div className="row-between">
+        <div className="row-between" style={{ flexWrap: 'wrap', gap: 6 }}>
           <span className="badge badge-emerald">
-            Auto Size: {opts.preset === 'AUTO' ? autoResolvedLabel : SIZE_OPTIONS.find((s) => s.id === opts.preset)?.label}
+            Active Size: {effectiveDims.displayLabel} ({effectiveDims.widthMm}×{effectiveDims.heightMm}mm)
           </span>
-          <span style={{ fontSize: 11.5, color: 'var(--text-subtle)', fontWeight: 700 }}>LIVE STICKER PREVIEW</span>
+          <span style={{ fontSize: 11.5, color: 'var(--text-subtle)', fontWeight: 700 }}>AUTO-FIT LIVE PREVIEW</span>
         </div>
 
-        <div className="chip-bar">
-          {SIZE_OPTIONS.map((sz) => (
-            <button
-              key={sz.id}
-              className={`chip ${opts.preset === sz.id ? 'active' : ''}`}
-              onClick={() => setOpts((o) => ({ ...o, preset: sz.id }))}
+        {/* Arrow Dropdown Size Selector + Persistent Save Button */}
+        <div className="row" style={{ gap: 8, alignItems: 'flex-end' }}>
+          <div style={{ flex: 1 }}>
+            <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--text-subtle)', marginBottom: 4 }}>
+              Sticker / Label Size (▼ තෝරන්න)
+            </label>
+            <select
+              className="select"
+              value={opts.preset}
+              onChange={(e) => setOpts((o) => ({ ...o, preset: e.target.value as BarcodeLabelPreset }))}
+              style={{ width: '100%', fontWeight: 700 }}
             >
-              {sz.label}
-            </button>
-          ))}
+              {BARCODE_SIZE_OPTIONS.map((sz) => (
+                <option key={sz.id} value={sz.id}>
+                  {sz.id === 'AUTO' ? `Auto (${autoResolvedLabel})` : sz.label} — {sz.subtitle}
+                </option>
+              ))}
+            </select>
+          </div>
+          <button
+            type="button"
+            className={`btn ${hasUnsaved ? 'btn-primary' : 'btn-outline'}`}
+            onClick={() => handleSaveOpts(false)}
+            style={{
+              height: 42,
+              whiteSpace: 'nowrap',
+              borderColor: hasUnsaved ? undefined : '#10b981',
+              color: hasUnsaved ? '#fff' : '#059669',
+              background: hasUnsaved ? undefined : '#ecfdf5',
+            }}
+          >
+            {hasUnsaved ? <Save size={15} /> : <Check size={15} />}
+            {hasUnsaved ? 'Save Size' : 'Saved ✓'}
+          </button>
         </div>
+
+        {/* Custom Width × Height (mm) Inputs when CUSTOM is chosen */}
+        {opts.preset === 'CUSTOM' && (
+          <div className="row" style={{ gap: 8 }}>
+            <div style={{ flex: 1 }}>
+              <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: 'var(--text-subtle)', marginBottom: 3 }}>
+                Width (20–80 mm)
+              </label>
+              <input
+                className="input tnum"
+                type="number"
+                min={20}
+                max={80}
+                value={customWText}
+                onChange={(e) => {
+                  setCustomWText(e.target.value);
+                  const n = parseInt(e.target.value, 10);
+                  if (!Number.isNaN(n)) {
+                    const c = clampCustomLabelMm(n, opts.customHeightMm);
+                    setOpts((o) => ({ ...o, customWidthMm: c.widthMm }));
+                  }
+                }}
+              />
+            </div>
+            <div style={{ flex: 1 }}>
+              <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: 'var(--text-subtle)', marginBottom: 3 }}>
+                Height (12–60 mm)
+              </label>
+              <input
+                className="input tnum"
+                type="number"
+                min={12}
+                max={60}
+                value={customHText}
+                onChange={(e) => {
+                  setCustomHText(e.target.value);
+                  const n = parseInt(e.target.value, 10);
+                  if (!Number.isNaN(n)) {
+                    const c = clampCustomLabelMm(opts.customWidthMm, n);
+                    setOpts((o) => ({ ...o, customHeightMm: c.heightMm }));
+                  }
+                }}
+              />
+            </div>
+          </div>
+        )}
 
         {previewProd && (
           <div
             style={{
-              maxWidth: 280,
+              maxWidth: ultraCompactPreview ? 235 : 285,
+              aspectRatio: `${previewAspect}`,
               margin: '4px auto',
               width: '100%',
               background: '#fff',
               border: '1.5px dashed #cbd5e1',
               borderRadius: 12,
-              padding: '10px 12px',
+              padding: ultraCompactPreview ? '6px 10px' : compactPreview ? '8px 10px' : '10px 12px',
               textAlign: 'center',
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'center',
+              alignItems: 'center',
+              gap: ultraCompactPreview ? 1 : 2,
+              overflow: 'hidden',
+              boxSizing: 'border-box',
             }}
           >
             {opts.showShopName && (
-              <div style={{ fontSize: 11, fontWeight: 700, color: '#334155' }}>{shop.name}</div>
+              <div
+                style={{
+                  fontSize: ultraCompactPreview ? 9.5 : compactPreview ? 10.5 : 11,
+                  fontWeight: 700,
+                  color: '#334155',
+                  maxWidth: '100%',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {shop.name}
+              </div>
             )}
-            <div style={{ fontSize: 13.5, fontWeight: 800, margin: '2px 0 4px' }}>{previewProd.name}</div>
-            <img src={previewSvg} alt="Barcode Preview" style={{ maxWidth: '95%', height: 48, objectFit: 'contain' }} />
+            <div
+              style={{
+                fontSize: ultraCompactPreview ? (opts.showShopName ? 11 : 12) : compactPreview ? 12.5 : 13.5,
+                fontWeight: 800,
+                maxWidth: '100%',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {previewProd.name}
+            </div>
+            <img
+              src={previewSvg}
+              alt="Barcode Preview"
+              style={{
+                maxWidth: '95%',
+                height: ultraCompactPreview ? (opts.showShopName && opts.showCodeText && opts.showPrice ? 34 : 42) : compactPreview ? 42 : 48,
+                objectFit: 'contain',
+              }}
+            />
             {opts.showCodeText && (
-              <div style={{ fontSize: 11, fontFamily: 'monospace', color: '#334155' }}>{previewCode}</div>
+              <div style={{ fontSize: ultraCompactPreview ? 9.5 : 11, fontFamily: 'monospace', color: '#334155' }}>
+                {previewCode}
+              </div>
             )}
             {opts.showPrice && (
-              <div style={{ fontSize: 15, fontWeight: 800, marginTop: 2 }}>
+              <div style={{ fontSize: ultraCompactPreview ? 12 : compactPreview ? 13.5 : 15, fontWeight: 800 }}>
                 {formatMoney(previewProd.sellingPriceCents, shop.currency)}
                 {opts.showUnit && previewProd.unit ? ` / ${previewProd.unit}` : ''}
               </div>

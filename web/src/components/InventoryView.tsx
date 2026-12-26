@@ -11,6 +11,7 @@ import {
   toCents,
   unitBreakdownSummary,
 } from '../utils';
+import { loadSavedBarcodePrintOptions } from '../printEngine';
 import { smartPrintBarcodeLabels } from '../webThermalPrinter';
 import {
   downloadExcelFullSampleTemplate,
@@ -644,7 +645,7 @@ export const InventoryView: React.FC<Props> = ({
                   await smartPrintBarcodeLabels(
                     shop,
                     [{ product: quickPrintTarget, barcodeValue: code, copies: quickCopies }],
-                    { preset: 'AUTO', showShopName: true, showPrice: true, showUnit: true, showCodeText: true }
+                    loadSavedBarcodePrintOptions()
                   );
                   setQuickPrintTarget(null);
                 }}

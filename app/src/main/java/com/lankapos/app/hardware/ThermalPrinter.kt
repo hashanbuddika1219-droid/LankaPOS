@@ -363,9 +363,42 @@ object ThermalPrinter {
         return sendBytes(context, shop.printerType, shop.printerName, shop.printerAddress, shop.printerPort, bytes)
     }
 
+    /** Resolves exact physical mm & printer dot dimensions for any preset or CUSTOM W×H mm size. */
+    fun resolveEffectiveLabelDimensions(
+        shop: ShopEntity,
+        config: BarcodeLabelConfig,
+        workModeOverride: PrinterWorkMode = _workMode.value
+    ): com.lankapos.app.core.ResolvedLabelDimensions {
+        val sz = resolveEffectiveLabelSize(shop, config.size, workModeOverride)
+        if (sz == BarcodeLabelSize.CUSTOM) {
+            val wMm = config.safeCustomWidthMm
+            val hMm = config.safeCustomHeightMm
+            return com.lankapos.app.core.ResolvedLabelDimensions(
+                size = sz,
+                widthMm = wMm,
+                heightMm = hMm,
+                dotWidthPx = (wMm * 8).coerceIn(160, 640),
+                dotHeightPx = (hMm * 8).coerceIn(96, 480),
+                isGapLabel = true,
+                isTwoUp = false,
+                displayLabel = "${wMm}×${hMm} mm"
+            )
+        }
+        return com.lankapos.app.core.ResolvedLabelDimensions(
+            size = sz,
+            widthMm = sz.widthMm,
+            heightMm = sz.heightMm,
+            dotWidthPx = sz.dotWidthPx,
+            dotHeightPx = sz.dotHeightPx,
+            isGapLabel = sz.isGapLabel,
+            isTwoUp = sz.isTwoUp,
+            displayLabel = sz.label
+        )
+    }
+
     /**
-     * Prints one or many barcode label jobs with exact copy counts, auto-sized to the connected printer
-     * and active 1-button mode (Label TSPL vs Receipt ESC/POS).
+     * Prints 1..N barcode stickers for one or many products, auto-sizing to the connected printer
+     * or the shop's saved label preset (including 25×15, 30×15, 30×20, ..., 70×40, and Custom W×H mm).
      */
     suspend fun printBarcodeLabels(
         context: Context,
@@ -375,10 +408,9 @@ object ThermalPrinter {
     ): Result<Int> = withContext(Dispatchers.IO) {
         val cleanJobs = jobs.filter { it.copies > 0 }.map { it.copy(copies = it.copies.coerceAtMost(500)) }
         if (cleanJobs.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Select at least 1 label to print."))
-
-        val effectiveSize = resolveEffectiveLabelSize(shop, config.size)
+        val dims = resolveEffectiveLabelDimensions(shop, config)
         val totalLabels = cleanJobs.sumOf { it.copies }
-        val payload = buildBarcodeBatchBytes(shop, cleanJobs, config, effectiveSize)
+        val payload = buildBarcodeBatchBytes(shop, cleanJobs, config, dims.size)
         sendBytes(context, shop.printerType, shop.printerName, shop.printerAddress, shop.printerPort, payload)
             .map { totalLabels }
     }
@@ -387,21 +419,21 @@ object ThermalPrinter {
         context: Context,
         shop: ShopEntity,
         config: BarcodeLabelConfig = BarcodeLabelConfig()
-    ): Result<BarcodeLabelSize> {
-        val effectiveSize = resolveEffectiveLabelSize(shop, config.size)
+    ): Result<com.lankapos.app.core.ResolvedLabelDimensions> {
+        val dims = resolveEffectiveLabelDimensions(shop, config)
         val dummyProduct = com.lankapos.app.data.local.ProductEntity(
             id = "test_barcode",
             shopId = shop.id,
-            name = "ZELVO Test Item (සාම්පල්)",
+            name = "ZELVO Sample (සාම්පල්)",
             barcode = "2001234567893",
             unit = "pcs",
             sellingPriceCents = 45000L
         )
-        val job = BarcodePrintJobItem(dummyProduct, dummyProduct.barcode, copies = if (effectiveSize.isTwoUp) 2 else 1)
-        return printBarcodeLabels(context, shop, listOf(job), config).map { effectiveSize }
+        val job = BarcodePrintJobItem(dummyProduct, dummyProduct.barcode, copies = if (dims.isTwoUp) 2 else 1)
+        return printBarcodeLabels(context, shop, listOf(job), config).map { dims }
     }
 
-    /** Builds raw printer bytes (TSPL2 or ESC/POS 58mm/80mm) for a multi-copy barcode batch, respecting active workMode. */
+    /** Builds raw printer bytes (TSPL2 or ESC/POS 58mm/80mm) for a multi-copy barcode batch, respecting active workMode & exact sticker size. */
     fun buildBarcodeBatchBytes(
         shop: ShopEntity,
         jobs: List<BarcodePrintJobItem>,
@@ -412,6 +444,7 @@ object ThermalPrinter {
         val out = ByteArrayOutputStream()
         val cur = shop.currency
         val effMode = resolveEffectiveWorkMode(shop, workModeOverride)
+        val dims = resolveEffectiveLabelDimensions(shop, config.copy(size = effectiveSize), workModeOverride)
 
         fun formatLabelPrice(job: BarcodePrintJobItem): String {
             if (!config.showPrice) return ""
@@ -419,19 +452,19 @@ object ThermalPrinter {
             return if (config.showUnit && job.product.unit.isNotBlank()) "$base / ${job.product.unit}" else base
         }
 
-        // 1. TSPL Label Mode + Die-Cut Gap Sticker Roll -> native TSPL2 gap-aligned labels
-        if (effMode == PrinterWorkMode.LABEL_TSPL && effectiveSize.isGapLabel) {
+        // 1. TSPL Label Mode + Die-Cut Gap Sticker Roll -> native TSPL2 gap-aligned labels at exact W×H mm!
+        if (effMode == PrinterWorkMode.LABEL_TSPL && dims.isGapLabel) {
             for (job in jobs) {
                 val bmp = BarcodeUtils.generateLabelBitmap(
                     shopName = shop.name,
                     productName = job.product.name,
                     priceText = formatLabelPrice(job),
                     barcodeValue = job.barcodeValue,
-                    widthPx = effectiveSize.dotWidthPx,
-                    heightPx = effectiveSize.dotHeightPx,
+                    widthPx = dims.dotWidthPx,
+                    heightPx = dims.dotHeightPx,
                     config = config
                 )
-                out.write(buildTsplLabelBytes(bmp, effectiveSize.widthMm, effectiveSize.heightMm, job.copies))
+                out.write(buildTsplLabelBytes(bmp, dims.widthMm, dims.heightMm, job.copies))
                 bmp.recycle()
             }
             return out.toByteArray()
@@ -446,13 +479,13 @@ object ThermalPrinter {
         fun emitStripBitmap(strip: Bitmap, isFinal: Boolean = false) {
             if (useTsplContinuous) {
                 val stripWidthMm = if (strip.width >= 576) 80 else 58
-                out.write(bitmapToTsplContinuousReceipt(strip, stripWidthMm, tailMarginMm = if (isFinal) 14 else 0))
+                out.write(bitmapToTsplContinuousReceipt(strip, stripWidthMm, tailMarginMm = if (isFinal) 10 else 0))
             } else {
                 out.write(bitmapToEscPosRasterOnly(strip))
             }
         }
 
-        if (effectiveSize.isTwoUp) {
+        if (dims.isTwoUp) {
             val singleW = 280
             val singleH = 216
             val pendingQueue = ArrayDeque<Pair<BarcodePrintJobItem, Int>>()
@@ -499,8 +532,8 @@ object ThermalPrinter {
             cutStrip.recycle()
             cachedBitmaps.values.forEach { it.recycle() }
         } else {
-            val w = if (effectiveSize.isGapLabel) effectiveSize.dotWidthPx.coerceIn(280, 576) else 384
-            val h = if (effectiveSize.isGapLabel) effectiveSize.dotHeightPx.coerceIn(180, 260) else 224
+            val w = if (dims.isGapLabel) dims.dotWidthPx.coerceIn(160, 576) else 384
+            val h = if (dims.isGapLabel) dims.dotHeightPx.coerceIn(96, 480) else 224
             val cutStrip = makeCutGuideBitmap(w)
 
             val totalCopies = jobs.sumOf { it.copies }
@@ -526,7 +559,7 @@ object ThermalPrinter {
         }
 
         if (!useTsplContinuous) {
-            out.write(byteArrayOf(0x1B, 0x64, 0x04)) // Feed 4 lines cleanly past tear bar
+            out.write(byteArrayOf(0x1B, 0x64, 0x03)) // Feed 3 lines cleanly past tear bar
             out.write(byteArrayOf(0x1D, 0x56, 0x42, 0x00)) // Partial cut (ignored if printer has no cutter)
         }
         return out.toByteArray()

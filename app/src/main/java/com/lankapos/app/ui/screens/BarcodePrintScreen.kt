@@ -39,6 +39,8 @@ import com.lankapos.app.i18n.LocalAppStrings
 import com.lankapos.app.ui.components.EmptyBox
 import com.lankapos.app.ui.components.PosCard
 import com.lankapos.app.ui.components.PosChip
+import com.lankapos.app.ui.components.PosDropdownField
+import com.lankapos.app.ui.components.PosDropdownOption
 import com.lankapos.app.ui.components.StatusBadge
 import com.lankapos.app.ui.components.TopBarHeader
 import com.lankapos.app.ui.theme.*
@@ -48,9 +50,8 @@ import kotlin.math.roundToInt
 /**
  * Category-driven Multi-Item Barcode Label Generator & Print Studio.
  * - Uses the shop's exact existing Categories (All, Grocery, Hardware, etc.) with SQLite pagination (50,000+ ready).
- * - Lets shopkeepers set exact print quantities per item (+ / - / custom count / Match Stock Qty / Add Category).
- * - Auto-detects printer paper/label size (58mm roll, 80mm 2-up twin roll, or TSPL gap label) with live preview.
- * - Prints directly to Thermal/Label printers OR exports multi-page A4 Sticker Sheet PDFs.
+ * - Arrow Dropdown selector with 25×15, 30×15, 30×20, 35×25, 38×25, 40×20, 40×30, 50×25, 50×30, 50×40, 60×40, 70×40, 58mm, 80mm 2-Up & Custom W×H mm.
+ * - Persistent Save button remembers the shop's sticker size & auto-customizes layout, fonts, and barcode height cleanly to every size!
  */
 @Composable
 fun BarcodePrintScreen(
@@ -61,6 +62,8 @@ fun BarcodePrintScreen(
     selectedCategory: String,
     search: String,
     printerWorkMode: PrinterWorkMode = PrinterWorkMode.AUTO,
+    savedConfig: BarcodeLabelConfig = BarcodeLabelConfig(),
+    onSaveConfig: (BarcodeLabelConfig) -> Unit = {},
     onTogglePrinterMode: () -> Unit = {},
     onCategoryChange: (String) -> Unit,
     onSearchChange: (String) -> Unit,
@@ -77,7 +80,9 @@ fun BarcodePrintScreen(
     val cur = shop.currency
     val listState = rememberLazyListState()
 
-    var config by remember { mutableStateOf(BarcodeLabelConfig()) }
+    var config by remember(savedConfig) { mutableStateOf(savedConfig) }
+    var customWText by remember(savedConfig.customWidthMm) { mutableStateOf(savedConfig.safeCustomWidthMm.toString()) }
+    var customHText by remember(savedConfig.customHeightMm) { mutableStateOf(savedConfig.safeCustomHeightMm.toString()) }
     var showPreviewCard by remember { mutableStateOf(true) }
     var isPrinting by remember { mutableStateOf(false) }
 
@@ -86,11 +91,26 @@ fun BarcodePrintScreen(
     var previewProduct by remember { mutableStateOf<ProductEntity?>(null) }
     var customQtyTarget by remember { mutableStateOf<ProductEntity?>(null) }
 
-    val effectiveSize = remember(shop.printerName, shop.printerAddress, shop.printerType, shop.paperWidthMm, config.size, printerWorkMode) {
-        ThermalPrinter.resolveEffectiveLabelSize(shop, config.size, printerWorkMode)
+    val effectiveDims = remember(shop.printerName, shop.printerAddress, shop.printerType, shop.paperWidthMm, config, printerWorkMode) {
+        ThermalPrinter.resolveEffectiveLabelDimensions(shop, config, printerWorkMode)
     }
     val autoSpec = remember(shop.printerName, shop.printerAddress, shop.printerType) {
         ThermalPrinter.detectPrinterSpec(shop.printerName, shop.printerAddress, shop.printerType)
+    }
+    val hasUnsavedConfig = config != savedConfig
+
+    val sizeOptions = remember(effectiveDims.displayLabel) {
+        BarcodeLabelSize.entries.map { sz ->
+            val lbl = if (sz == BarcodeLabelSize.AUTO) "Auto (${ThermalPrinter.resolveEffectiveLabelSize(shop, BarcodeLabelSize.AUTO, printerWorkMode).label})" else sz.label
+            PosDropdownOption(value = sz.code, label = lbl, subtitle = sz.subtitle)
+        }
+    }
+    val selectedSizeLabel = remember(config, effectiveDims.displayLabel) {
+        when (config.size) {
+            BarcodeLabelSize.AUTO -> "Auto (${effectiveDims.displayLabel})"
+            BarcodeLabelSize.CUSTOM -> "Custom (${config.safeCustomWidthMm}×${config.safeCustomHeightMm} mm)"
+            else -> config.size.label
+        }
     }
 
     val shouldLoadMore by remember(products.size, totalMatches) {
@@ -121,16 +141,16 @@ fun BarcodePrintScreen(
     val selectedItemsCount = printQueue.size
     val activePreviewItem = previewProduct ?: printQueue.values.firstOrNull()?.product ?: products.firstOrNull()
 
-    val previewBitmap = remember(activePreviewItem?.id, activePreviewItem?.barcode, activePreviewItem?.sellingPriceCents, config, effectiveSize, shop.name) {
+    val previewW = if (effectiveDims.isTwoUp) 280 else effectiveDims.dotWidthPx
+    val previewH = if (effectiveDims.isTwoUp) 216 else effectiveDims.dotHeightPx
+    val previewBitmap = remember(activePreviewItem?.id, activePreviewItem?.barcode, activePreviewItem?.sellingPriceCents, config, effectiveDims, shop.name) {
         activePreviewItem?.let { p ->
             val code = p.barcode.ifBlank { printQueue[p.id]?.barcodeValue ?: "2001234567893" }
             val priceText = if (!config.showPrice) "" else {
                 val base = Money.format(p.sellingPriceCents, cur)
                 if (config.showUnit && p.unit.isNotBlank()) "$base / ${p.unit}" else base
             }
-            val wPx = if (effectiveSize.isTwoUp) 280 else effectiveSize.dotWidthPx
-            val hPx = if (effectiveSize.isTwoUp) 216 else effectiveSize.dotHeightPx
-            BarcodeUtils.generateLabelBitmap(shop.name, p.name, priceText, code, wPx, hPx, config)
+            BarcodeUtils.generateLabelBitmap(shop.name, p.name, priceText, code, previewW, previewH, config)
         }
     }
 
@@ -172,7 +192,7 @@ fun BarcodePrintScreen(
                                     fontSize = 15.sp
                                 )
                                 Text(
-                                    "Size: ${if (config.size == BarcodeLabelSize.AUTO) "Auto (${effectiveSize.label})" else effectiveSize.label}",
+                                    "Size: $selectedSizeLabel (Auto-Fit)",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = BrandBlue,
                                     fontWeight = FontWeight.SemiBold
@@ -186,6 +206,7 @@ fun BarcodePrintScreen(
                             Button(
                                 enabled = !isPrinting,
                                 onClick = {
+                                    if (hasUnsavedConfig) onSaveConfig(config)
                                     val jobs = printQueue.values.toList()
                                     // Auto-save any newly generated barcodes to their products before printing
                                     jobs.forEach { job ->
@@ -196,7 +217,7 @@ fun BarcodePrintScreen(
                                     scope.launch {
                                         isPrinting = true
                                         ThermalPrinter.printBarcodeLabels(context, shop, jobs, config)
-                                            .onSuccess { n -> onNotify("Printed $n barcode labels (${effectiveSize.label})!") }
+                                            .onSuccess { n -> onNotify("Printed $n barcode labels (${effectiveDims.displayLabel})!") }
                                             .onFailure { onNotify(it.localizedMessage ?: "Connect a thermal printer first or use PDF Sheet") }
                                         isPrinting = false
                                     }
@@ -215,6 +236,7 @@ fun BarcodePrintScreen(
                             OutlinedButton(
                                 enabled = !isPrinting,
                                 onClick = {
+                                    if (hasUnsavedConfig) onSaveConfig(config)
                                     val jobs = printQueue.values.toList()
                                     jobs.forEach { job ->
                                         if (job.product.barcode.isBlank() && job.barcodeValue.isNotBlank()) {
@@ -224,7 +246,7 @@ fun BarcodePrintScreen(
                                     scope.launch {
                                         isPrinting = true
                                         ReceiptAndReportExporter.exportBarcodeLabelsPdf(context, shop, jobs, config)
-                                            .onSuccess { n -> onNotify("A4 Sticker PDF ready ($n labels)!") }
+                                            .onSuccess { n -> onNotify("A4 Sticker PDF ready ($n labels • ${effectiveDims.displayLabel})!") }
                                             .onFailure { onNotify(it.localizedMessage ?: "PDF export failed") }
                                         isPrinting = false
                                     }
@@ -243,7 +265,7 @@ fun BarcodePrintScreen(
         }
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad)) {
-            // Sticky 1-Tap Mode Switch + Search + Existing Category Chips + Auto Size Controls
+            // Sticky 1-Tap Mode Switch + Arrow Dropdown Size Picker + Save + Search + Existing Category Chips
             Surface(color = MaterialTheme.colorScheme.surface) {
                 Column(
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -255,29 +277,67 @@ fun BarcodePrintScreen(
                         onToggleMode = onTogglePrinterMode
                     )
 
-                    // Auto Size status bar
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        StatusBadge(
-                            text = if (config.size == BarcodeLabelSize.AUTO) "Auto Size: ${effectiveSize.label}" else "Manual: ${effectiveSize.label}",
-                            fg = EmeraldPay,
-                            bg = EmeraldBg
+                    // Arrow Dropdown Sticker Size Selector + Dedicated Save Button!
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PosDropdownField(
+                            label = "Label Size (ලේබල් ප්‍රමාණය)",
+                            selectedLabel = selectedSizeLabel,
+                            options = sizeOptions,
+                            onSelect = { opt -> config = config.copy(size = BarcodeLabelSize.fromCode(opt.value)) },
+                            modifier = Modifier.weight(1f)
                         )
-                        Text(
-                            if (shop.printerName.isNotBlank()) shop.printerName.take(20) else autoSpec.summary.take(26),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = InkSubtle,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Button(
+                            onClick = { onSaveConfig(config) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (hasUnsavedConfig) BrandBlue else EmeraldPay,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            modifier = Modifier.height(54.dp)
+                        ) {
+                            Icon(if (hasUnsavedConfig) Icons.Default.Save else Icons.Default.Check, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(if (hasUnsavedConfig) "Save" else "Saved", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                        }
                     }
 
-                    // Size Chips (Auto + Thermal Roll + Gap Labels)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(BarcodeLabelSize.entries) { sz ->
-                            PosChip(
-                                label = if (sz == BarcodeLabelSize.AUTO) "Auto (${effectiveSize.label})" else sz.label,
-                                selected = config.size == sz,
-                                onClick = { config = config.copy(size = sz) }
+                    // Custom Width × Height (mm) inputs when CUSTOM size is selected
+                    if (config.size == BarcodeLabelSize.CUSTOM) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = customWText,
+                                onValueChange = { raw ->
+                                    val clean = raw.filter { it.isDigit() }.take(2)
+                                    customWText = clean
+                                    clean.toIntOrNull()?.let { v ->
+                                        if (v in 20..80) config = config.copy(customWidthMm = v)
+                                    }
+                                },
+                                label = { Text("Width mm (20-80)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = customHText,
+                                onValueChange = { raw ->
+                                    val clean = raw.filter { it.isDigit() }.take(2)
+                                    customHText = clean
+                                    clean.toIntOrNull()?.let { v ->
+                                        if (v in 12..60) config = config.copy(customHeightMm = v)
+                                    }
+                                },
+                                label = { Text("Height mm (12-60)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
@@ -368,32 +428,38 @@ fun BarcodePrintScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                // Collapsible Live Preview + Field Toggles
+                // Collapsible Aspect-Accurate Auto-Customized Live Preview + Field Toggles
                 if (showPreviewCard && previewBitmap != null) {
                     item(key = "live_preview") {
+                        val previewRatio = (previewW.toFloat() / previewH.coerceAtLeast(1).toFloat()).coerceIn(1.2f, 2.5f)
                         PosCard {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        "LIVE LABEL PREVIEW (${effectiveSize.label})",
+                                        "LIVE PREVIEW • ${effectiveDims.displayLabel} (${previewW}×${previewH}px)",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                         color = InkSubtle
                                     )
-                                    if (effectiveSize.isTwoUp) {
-                                        StatusBadge("2-Up Saves 50% Roll", BrandBlue, BrandBlueSoft)
-                                    }
+                                    StatusBadge(
+                                        text = if (effectiveDims.isTwoUp) "2-Up Roll" else "Auto-Fit ✓",
+                                        fg = EmeraldPay,
+                                        bg = EmeraldBg
+                                    )
                                 }
                                 Surface(
                                     color = Color.White,
                                     shape = RoundedCornerShape(10.dp),
                                     border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
-                                    modifier = Modifier.widthIn(max = 260.dp).fillMaxWidth()
+                                    modifier = Modifier
+                                        .widthIn(max = 260.dp)
+                                        .fillMaxWidth()
+                                        .aspectRatio(previewRatio)
                                 ) {
                                     Image(
                                         bitmap = previewBitmap.asImageBitmap(),
                                         contentDescription = "Barcode Label Preview",
                                         contentScale = ContentScale.Fit,
-                                        modifier = Modifier.fillMaxWidth().height(132.dp).padding(6.dp)
+                                        modifier = Modifier.fillMaxSize().padding(4.dp)
                                     )
                                 }
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -587,6 +653,8 @@ fun BarcodePrintScreen(
 fun SingleItemBarcodeDialog(
     shop: ShopEntity,
     product: ProductEntity,
+    savedConfig: BarcodeLabelConfig = BarcodeLabelConfig(),
+    onSaveConfig: (BarcodeLabelConfig) -> Unit = {},
     onSaveBarcode: (String) -> Unit,
     onOpenBatchStudio: () -> Unit,
     onNotify: (String) -> Unit,
@@ -600,11 +668,25 @@ fun SingleItemBarcodeDialog(
     val generatedCode = remember(product.id, product.barcode) { product.barcode.ifBlank { BarcodeUtils.generateEan13() } }
     var copies by remember(product.id) { mutableIntStateOf(1) }
     var copiesText by remember(product.id) { mutableStateOf("1") }
-    var config by remember { mutableStateOf(BarcodeLabelConfig()) }
+    var config by remember(savedConfig) { mutableStateOf(savedConfig) }
+    var customWText by remember(savedConfig.customWidthMm) { mutableStateOf(savedConfig.safeCustomWidthMm.toString()) }
+    var customHText by remember(savedConfig.customHeightMm) { mutableStateOf(savedConfig.safeCustomHeightMm.toString()) }
     var busy by remember { mutableStateOf(false) }
 
-    val effectiveSize = remember(shop.printerName, shop.printerAddress, shop.printerType, shop.paperWidthMm, config.size) {
-        ThermalPrinter.resolveEffectiveLabelSize(shop, config.size)
+    val effectiveDims = remember(shop.printerName, shop.printerAddress, shop.printerType, shop.paperWidthMm, config) {
+        ThermalPrinter.resolveEffectiveLabelDimensions(shop, config)
+    }
+    val hasUnsaved = config != savedConfig
+    val sizeOptions = remember(effectiveDims.displayLabel) {
+        BarcodeLabelSize.entries.map { sz ->
+            val lbl = if (sz == BarcodeLabelSize.AUTO) "Auto (${ThermalPrinter.resolveEffectiveLabelSize(shop, BarcodeLabelSize.AUTO).label})" else sz.label
+            PosDropdownOption(value = sz.code, label = lbl, subtitle = sz.subtitle)
+        }
+    }
+    val selectedSizeLabel = when (config.size) {
+        BarcodeLabelSize.AUTO -> "Auto (${effectiveDims.displayLabel})"
+        BarcodeLabelSize.CUSTOM -> "Custom (${config.safeCustomWidthMm}×${config.safeCustomHeightMm} mm)"
+        else -> config.size.label
     }
     val priceText = remember(product.sellingPriceCents, product.unit, cur, config.showPrice, config.showUnit) {
         if (!config.showPrice) "" else {
@@ -612,10 +694,11 @@ fun SingleItemBarcodeDialog(
             if (config.showUnit && product.unit.isNotBlank()) "$base / ${product.unit}" else base
         }
     }
-    val bmp = remember(generatedCode, product.name, priceText, config, effectiveSize, shop.name) {
-        val wPx = if (effectiveSize.isTwoUp) 280 else effectiveSize.dotWidthPx
-        val hPx = if (effectiveSize.isTwoUp) 216 else effectiveSize.dotHeightPx
-        BarcodeUtils.generateLabelBitmap(shop.name, product.name, priceText, generatedCode, wPx, hPx, config)
+    val previewW = if (effectiveDims.isTwoUp) 280 else effectiveDims.dotWidthPx
+    val previewH = if (effectiveDims.isTwoUp) 216 else effectiveDims.dotHeightPx
+    val previewRatio = (previewW.toFloat() / previewH.coerceAtLeast(1).toFloat()).coerceIn(1.2f, 2.5f)
+    val bmp = remember(generatedCode, product.name, priceText, config, effectiveDims, shop.name) {
+        BarcodeUtils.generateLabelBitmap(shop.name, product.name, priceText, generatedCode, previewW, previewH, config)
     }
 
     fun updateCopies(newVal: Int) {
@@ -631,7 +714,7 @@ fun SingleItemBarcodeDialog(
             Column {
                 Text("Barcode Label", fontWeight = FontWeight.Bold)
                 Text(
-                    "Size: ${if (config.size == BarcodeLabelSize.AUTO) "Auto (${effectiveSize.label})" else effectiveSize.label}",
+                    "Size: $selectedSizeLabel • Auto-Fit",
                     style = MaterialTheme.typography.labelSmall,
                     color = EmeraldPay,
                     fontWeight = FontWeight.SemiBold
@@ -644,23 +727,72 @@ fun SingleItemBarcodeDialog(
                     color = Color.White,
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().aspectRatio(previewRatio)
                 ) {
                     Image(
                         bitmap = bmp.asImageBitmap(),
                         contentDescription = "Barcode",
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxWidth().height(145.dp).padding(6.dp)
+                        modifier = Modifier.fillMaxSize().padding(4.dp)
                     )
                 }
 
-                // Auto & Manual Size Chips
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(BarcodeLabelSize.entries) { sz ->
-                        PosChip(
-                            label = if (sz == BarcodeLabelSize.AUTO) "Auto" else sz.label,
-                            selected = config.size == sz,
-                            onClick = { config = config.copy(size = sz) }
+                // Arrow Dropdown Size Selector + Save Button
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PosDropdownField(
+                        label = "Label Size",
+                        selectedLabel = selectedSizeLabel,
+                        options = sizeOptions,
+                        onSelect = { opt -> config = config.copy(size = BarcodeLabelSize.fromCode(opt.value)) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilledTonalButton(
+                        onClick = { onSaveConfig(config) },
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = if (hasUnsaved) BrandBlue else EmeraldBg,
+                            contentColor = if (hasUnsaved) Color.White else EmeraldPay
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier.height(50.dp)
+                    ) {
+                        Icon(if (hasUnsaved) Icons.Default.Save else Icons.Default.Check, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (hasUnsaved) "Save" else "Saved", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (config.size == BarcodeLabelSize.CUSTOM) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = customWText,
+                            onValueChange = { raw ->
+                                val clean = raw.filter { it.isDigit() }.take(2)
+                                customWText = clean
+                                clean.toIntOrNull()?.let { v -> if (v in 20..80) config = config.copy(customWidthMm = v) }
+                            },
+                            label = { Text("W (mm)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = customHText,
+                            onValueChange = { raw ->
+                                val clean = raw.filter { it.isDigit() }.take(2)
+                                customHText = clean
+                                clean.toIntOrNull()?.let { v -> if (v in 12..60) config = config.copy(customHeightMm = v) }
+                            },
+                            label = { Text("H (mm)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
@@ -724,12 +856,13 @@ fun SingleItemBarcodeDialog(
                     Button(
                         enabled = !busy,
                         onClick = {
+                            if (hasUnsaved) onSaveConfig(config)
                             if (product.barcode.isBlank()) onSaveBarcode(generatedCode)
                             val job = BarcodePrintJobItem(product, generatedCode, copies)
                             scope.launch {
                                 busy = true
                                 ThermalPrinter.printBarcodeLabels(context, shop, listOf(job), config)
-                                    .onSuccess { n -> onNotify("Printed $n labels (${effectiveSize.label})!") }
+                                    .onSuccess { n -> onNotify("Printed $n labels (${effectiveDims.displayLabel})!") }
                                     .onFailure { onNotify(it.localizedMessage ?: "Printer not connected — try PDF Sheet") }
                                 busy = false
                             }
@@ -743,12 +876,13 @@ fun SingleItemBarcodeDialog(
                     OutlinedButton(
                         enabled = !busy,
                         onClick = {
+                            if (hasUnsaved) onSaveConfig(config)
                             if (product.barcode.isBlank()) onSaveBarcode(generatedCode)
                             val job = BarcodePrintJobItem(product, generatedCode, copies)
                             scope.launch {
                                 busy = true
                                 ReceiptAndReportExporter.exportBarcodeLabelsPdf(context, shop, listOf(job), config)
-                                    .onSuccess { n -> onNotify("PDF Sticker Sheet ready ($n labels)!") }
+                                    .onSuccess { n -> onNotify("PDF Sticker Sheet ready ($n labels • ${effectiveDims.displayLabel})!") }
                                     .onFailure { onNotify(it.localizedMessage ?: "PDF export failed") }
                                 busy = false
                             }

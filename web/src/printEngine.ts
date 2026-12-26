@@ -184,18 +184,122 @@ export interface BarcodePrintJob {
 
 export interface BarcodePrintOptions {
   preset: BarcodeLabelPreset;
+  customWidthMm?: number;
+  customHeightMm?: number;
   showShopName: boolean;
   showPrice: boolean;
   showUnit: boolean;
   showCodeText: boolean;
 }
 
-export function printBarcodeLabelsAutoSize(
+export interface BarcodeSizeMeta {
+  id: BarcodeLabelPreset;
+  label: string;
+  subtitle: string;
+  widthMm: number;
+  heightMm: number;
+  isGapLabel: boolean;
+  isTwoUp?: boolean;
+  isA4?: boolean;
+}
+
+export const BARCODE_SIZE_OPTIONS: BarcodeSizeMeta[] = [
+  { id: 'AUTO', label: 'Auto (Smart Printer)', subtitle: 'Auto-detect connected printer', widthMm: 0, heightMm: 0, isGapLabel: false },
+  { id: '25x15', label: '25×15 mm', subtitle: 'Mini Jewelry / Small Packet', widthMm: 25, heightMm: 15, isGapLabel: true },
+  { id: '30x15', label: '30×15 mm', subtitle: 'Compact Grocery / Pharmacy / Hardware', widthMm: 30, heightMm: 15, isGapLabel: true },
+  { id: '30x20', label: '30×20 mm', subtitle: 'Small Price Sticker', widthMm: 30, heightMm: 20, isGapLabel: true },
+  { id: '35x25', label: '35×25 mm', subtitle: 'Compact Retail Tag', widthMm: 35, heightMm: 25, isGapLabel: true },
+  { id: '38x25', label: '38×25 mm', subtitle: 'Standard Retail Sticker', widthMm: 38, heightMm: 25, isGapLabel: true },
+  { id: '40x20', label: '40×20 mm', subtitle: 'Wide Slim Sticker', widthMm: 40, heightMm: 20, isGapLabel: true },
+  { id: '40x30', label: '40×30 mm', subtitle: 'Supermarket Standard (XP-365B)', widthMm: 40, heightMm: 30, isGapLabel: true },
+  { id: '50x25', label: '50×25 mm', subtitle: 'Wide Compact Sticker', widthMm: 50, heightMm: 25, isGapLabel: true },
+  { id: '50x30', label: '50×30 mm', subtitle: 'Wide Retail / Apparel Tag', widthMm: 50, heightMm: 30, isGapLabel: true },
+  { id: '50x40', label: '50×40 mm', subtitle: 'Large Product Info Label', widthMm: 50, heightMm: 40, isGapLabel: true },
+  { id: '60x40', label: '60×40 mm', subtitle: 'Box / Shipping Sticker', widthMm: 60, heightMm: 40, isGapLabel: true },
+  { id: '70x40', label: '70×40 mm', subtitle: 'Wholesale / Carton Label', widthMm: 70, heightMm: 40, isGapLabel: true },
+  { id: '58MM', label: '58mm Roll', subtitle: 'Continuous 58mm Receipt Roll', widthMm: 58, heightMm: 28, isGapLabel: false },
+  { id: '80MM_2UP', label: '80mm (2-Up)', subtitle: 'Twin Side-by-Side 80mm Roll', widthMm: 80, heightMm: 28, isGapLabel: false, isTwoUp: true },
+  { id: 'A4_SHEET', label: 'A4 Sticker Sheet (3×8)', subtitle: 'Standard A4 Laser / Inkjet Sheet', widthMm: 64, heightMm: 31, isGapLabel: false, isA4: true },
+  { id: 'CUSTOM', label: 'Custom Size (mm)', subtitle: 'Enter any Width × Height mm', widthMm: 30, heightMm: 15, isGapLabel: true },
+];
+
+export const DEFAULT_BARCODE_PRINT_OPTIONS: BarcodePrintOptions = {
+  preset: 'AUTO',
+  customWidthMm: 30,
+  customHeightMm: 15,
+  showShopName: true,
+  showPrice: true,
+  showUnit: true,
+  showCodeText: true,
+};
+
+const BARCODE_OPTS_STORAGE_KEY = 'zelvo_barcode_label_opts_v1';
+
+export function clampCustomLabelMm(widthMm?: number, heightMm?: number): { widthMm: number; heightMm: number } {
+  const w = Math.min(80, Math.max(20, Math.round(Number(widthMm) || 30)));
+  const h = Math.min(60, Math.max(12, Math.round(Number(heightMm) || 15)));
+  return { widthMm: w, heightMm: h };
+}
+
+export function loadSavedBarcodePrintOptions(): BarcodePrintOptions {
+  try {
+    const raw = localStorage.getItem(BARCODE_OPTS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_BARCODE_PRINT_OPTIONS };
+    const parsed = JSON.parse(raw) as Partial<BarcodePrintOptions>;
+    const validPreset = BARCODE_SIZE_OPTIONS.some((o) => o.id === parsed.preset)
+      ? (parsed.preset as BarcodeLabelPreset)
+      : 'AUTO';
+    const custom = clampCustomLabelMm(parsed.customWidthMm, parsed.customHeightMm);
+    return {
+      preset: validPreset,
+      customWidthMm: custom.widthMm,
+      customHeightMm: custom.heightMm,
+      showShopName: parsed.showShopName ?? true,
+      showPrice: parsed.showPrice ?? true,
+      showUnit: parsed.showUnit ?? true,
+      showCodeText: parsed.showCodeText ?? true,
+    };
+  } catch {
+    return { ...DEFAULT_BARCODE_PRINT_OPTIONS };
+  }
+}
+
+export function saveBarcodePrintOptions(opts: BarcodePrintOptions): BarcodePrintOptions {
+  const custom = clampCustomLabelMm(opts.customWidthMm, opts.customHeightMm);
+  const normalized: BarcodePrintOptions = {
+    preset: opts.preset,
+    customWidthMm: custom.widthMm,
+    customHeightMm: custom.heightMm,
+    showShopName: Boolean(opts.showShopName),
+    showPrice: Boolean(opts.showPrice),
+    showUnit: Boolean(opts.showUnit),
+    showCodeText: Boolean(opts.showCodeText),
+  };
+  try {
+    localStorage.setItem(BARCODE_OPTS_STORAGE_KEY, JSON.stringify(normalized));
+  } catch {
+    // ignore private-mode storage restrictions
+  }
+  return normalized;
+}
+
+export interface ResolvedWebLabelDimensions {
+  preset: Exclude<BarcodeLabelPreset, 'AUTO'>;
+  widthMm: number;
+  heightMm: number;
+  dotWidthPx: number;
+  dotHeightPx: number;
+  isGapLabel: boolean;
+  isTwoUp: boolean;
+  isA4: boolean;
+  displayLabel: string;
+}
+
+export function resolveWebBarcodeDimensions(
   shop: ShopDoc,
-  jobs: BarcodePrintJob[],
   opts: BarcodePrintOptions,
   workMode: PrinterWorkMode = getStoredPrinterWorkMode()
-) {
+): ResolvedWebLabelDimensions {
   const effective: Exclude<BarcodeLabelPreset, 'AUTO'> =
     opts.preset === 'AUTO'
       ? workMode === 'LABEL'
@@ -205,12 +309,56 @@ export function printBarcodeLabelsAutoSize(
         : '58MM'
       : opts.preset;
 
+  if (effective === 'CUSTOM') {
+    const { widthMm, heightMm } = clampCustomLabelMm(opts.customWidthMm, opts.customHeightMm);
+    return {
+      preset: 'CUSTOM',
+      widthMm,
+      heightMm,
+      dotWidthPx: widthMm * 8,
+      dotHeightPx: heightMm * 8,
+      isGapLabel: true,
+      isTwoUp: false,
+      isA4: false,
+      displayLabel: `${widthMm}×${heightMm} mm (Custom)`,
+    };
+  }
+
+  const meta = BARCODE_SIZE_OPTIONS.find((s) => s.id === effective) || BARCODE_SIZE_OPTIONS[7];
+  const dotWidthPx = effective === '58MM' ? 384 : effective === '80MM_2UP' ? 576 : meta.widthMm * 8;
+  const dotHeightPx = effective === '58MM' || effective === '80MM_2UP' ? 224 : meta.heightMm * 8;
+  return {
+    preset: effective,
+    widthMm: meta.widthMm,
+    heightMm: meta.heightMm,
+    dotWidthPx,
+    dotHeightPx,
+    isGapLabel: meta.isGapLabel,
+    isTwoUp: Boolean(meta.isTwoUp),
+    isA4: Boolean(meta.isA4),
+    displayLabel: meta.label,
+  };
+}
+
+export function printBarcodeLabelsAutoSize(
+  shop: ShopDoc,
+  jobs: BarcodePrintJob[],
+  opts: BarcodePrintOptions,
+  workMode: PrinterWorkMode = getStoredPrinterWorkMode()
+) {
+  const dims = resolveWebBarcodeDimensions(shop, opts, workMode);
+  const effective = dims.preset;
+  const ultraCompact = dims.isGapLabel && dims.heightMm <= 17;
+  const compact = dims.isGapLabel && dims.heightMm > 17 && dims.heightMm <= 22;
+  const large = dims.isGapLabel && dims.heightMm >= 38;
+
+  const svgHeight = ultraCompact ? 20 : compact ? 26 : large ? 48 : effective === '40x30' || effective === '38x25' || effective === '35x25' ? 32 : 38;
   const cur = shop.currency || 'LKR';
   const expanded: string[] = [];
 
   for (const job of jobs) {
     if (job.copies <= 0) continue;
-    const svgSrc = renderBarcodeSvgDataUrl(job.barcodeValue, effective === '40x30' ? 30 : 38);
+    const svgSrc = renderBarcodeSvgDataUrl(job.barcodeValue, svgHeight);
     const priceStr = opts.showPrice
       ? `${formatMoney(job.product.sellingPriceCents, cur)}${opts.showUnit && job.product.unit ? ` / ${job.product.unit}` : ''}`
       : '';
@@ -232,6 +380,23 @@ export function printBarcodeLabelsAutoSize(
   let containerStyle = '';
   let cardStyle = '';
 
+  // Auto-customized typographic & spacing scale for every sticker size (down to 25×15 / 30×15 mm)
+  const shopFs = ultraCompact ? '5.6px' : compact ? '7px' : large ? '10.5px' : '8.5px';
+  const nameFs = ultraCompact ? (opts.showShopName ? '6.6px' : '7.5px') : compact ? '8.5px' : large ? '12.5px' : '10px';
+  const codeFs = ultraCompact ? '5.4px' : compact ? '7px' : large ? '10px' : '8.5px';
+  const priceFs = ultraCompact ? (opts.showShopName ? '7.2px' : '8.2px') : compact ? '9.5px' : large ? '14px' : '11.5px';
+  const barCssH = ultraCompact
+    ? opts.showShopName && opts.showCodeText && opts.showPrice
+      ? '4.6mm'
+      : '5.8mm'
+    : compact
+    ? '6.8mm'
+    : large
+    ? '13mm'
+    : dims.isGapLabel
+    ? `${Math.max(6.5, Math.min(13, dims.heightMm * 0.34)).toFixed(1)}mm`
+    : '34px';
+
   if (effective === 'A4_SHEET') {
     pageCss = `@page { size: A4 portrait; margin: 8mm; }`;
     containerStyle = `display:grid;grid-template-columns:repeat(3, 1fr);gap:4mm;width:194mm;margin:0 auto;`;
@@ -244,25 +409,22 @@ export function printBarcodeLabelsAutoSize(
     pageCss = `@page { size: 58mm auto; margin: 0; }`;
     containerStyle = `display:flex;flex-direction:column;gap:2mm;width:56mm;margin:0 auto;padding:1mm;`;
     cardStyle = `border-bottom:0.8pt dashed #000;padding:2mm 1mm;text-align:center;break-inside:avoid;`;
-  } else if (effective === '40x30') {
-    pageCss = `@page { size: 40mm 30mm; margin: 0; }`;
-    containerStyle = `width:40mm;`;
-    cardStyle = `width:40mm;height:30mm;padding:1.5mm;text-align:center;display:flex;flex-direction:column;justify-content:center;align-items:center;page-break-after:always;`;
   } else {
-    pageCss = `@page { size: 50mm 30mm; margin: 0; }`;
-    containerStyle = `width:50mm;`;
-    cardStyle = `width:50mm;height:30mm;padding:1.5mm;text-align:center;display:flex;flex-direction:column;justify-content:center;align-items:center;page-break-after:always;`;
+    const padMm = ultraCompact ? '0.6mm 0.9mm' : compact ? '1mm 1.2mm' : '1.4mm 1.5mm';
+    pageCss = `@page { size: ${dims.widthMm}mm ${dims.heightMm}mm; margin: 0; }`;
+    containerStyle = `width:${dims.widthMm}mm;`;
+    cardStyle = `width:${dims.widthMm}mm;height:${dims.heightMm}mm;padding:${padMm};text-align:center;display:flex;flex-direction:column;justify-content:center;align-items:center;overflow:hidden;page-break-after:always;gap:${ultraCompact ? '0.25mm' : '0.45mm'};`;
   }
 
   const html = `
     <style>
-      .zelvo-lbl-wrap { font-family:'Inter','Noto Sans Sinhala',sans-serif; color:#000; ${containerStyle} }
+      .zelvo-lbl-wrap { font-family:'Inter','Noto Sans Sinhala',sans-serif; color:#000; line-height:1.12; ${containerStyle} }
       .zelvo-lbl-card { ${cardStyle} box-sizing:border-box; }
-      .zelvo-lbl-shop { font-size:8.5px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
-      .zelvo-lbl-name { font-size:10px; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; margin:1px 0 2px; }
-      .zelvo-lbl-bar { max-width:94%; height:${effective === '40x30' ? 28 : 36}px; object-fit:contain; }
-      .zelvo-lbl-code { font-size:8.5px; font-family:monospace; letter-spacing:0.04em; }
-      .zelvo-lbl-price { font-size:11.5px; font-weight:800; margin-top:1px; }
+      .zelvo-lbl-shop { font-size:${shopFs}; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
+      .zelvo-lbl-name { font-size:${nameFs}; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
+      .zelvo-lbl-bar { max-width:96%; height:${barCssH}; object-fit:contain; display:block; }
+      .zelvo-lbl-code { font-size:${codeFs}; font-family:monospace; letter-spacing:0.03em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
+      .zelvo-lbl-price { font-size:${priceFs}; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
     </style>
     <div class="zelvo-lbl-wrap">${expanded.join('')}</div>
   `;

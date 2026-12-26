@@ -639,21 +639,18 @@ object ReceiptAndReportExporter {
         val cleanJobs = jobs.filter { it.copies > 0 }.map { it.copy(copies = it.copies.coerceAtMost(500)) }
         require(cleanJobs.isNotEmpty()) { "Select at least 1 label to export." }
 
-        val effectiveSize = com.lankapos.app.hardware.ThermalPrinter.resolveEffectiveLabelSize(shop, config.size)
-        val cols = when (effectiveSize) {
-            com.lankapos.app.core.BarcodeLabelSize.LABEL_38x25 -> 4
-            else -> 3
-        }
-        val rows = when (effectiveSize) {
-            com.lankapos.app.core.BarcodeLabelSize.LABEL_38x25 -> 10
-            else -> 8
-        }
+        val dims = com.lankapos.app.hardware.ThermalPrinter.resolveEffectiveLabelDimensions(shop, config)
+        val wMm = dims.widthMm.coerceIn(20, 80)
+        val hMm = dims.heightMm.coerceIn(12, 60)
+        // Auto-fit exact sticker count onto A4 (196mm x 277mm printable area) proportional to chosen size!
+        val cols = (192 / (wMm + 4)).coerceIn(2, 5)
+        val rows = (272 / (hMm + 4)).coerceIn(5, 14)
         val pageW = 595
         val pageH = 842
         val marginX = 22f
         val marginY = 24f
-        val gapX = 8f
-        val gapY = 8f
+        val gapX = 6f
+        val gapY = 6f
         val cellW = (pageW - marginX * 2f - gapX * (cols - 1)) / cols
         val cellH = (pageH - marginY * 2f - gapY * (rows - 1)) / rows
         val perPage = cols * rows
@@ -667,7 +664,7 @@ object ReceiptAndReportExporter {
             pathEffect = android.graphics.DashPathEffect(floatArrayOf(4f, 4f), 0f)
         }
 
-        // Pre-render 1 high-res sticker bitmap per unique job to stay ultra-fast & memory-safe
+        // Pre-render 1 high-res aspect-accurate sticker bitmap per unique job
         val rendered = cleanJobs.map { job ->
             val priceStr = if (!config.showPrice) "" else {
                 val base = Money.format(job.product.sellingPriceCents, cur)
@@ -678,8 +675,8 @@ object ReceiptAndReportExporter {
                 productName = job.product.name,
                 priceText = priceStr,
                 barcodeValue = job.barcodeValue,
-                widthPx = 384,
-                heightPx = 224,
+                widthPx = if (dims.isTwoUp) 280 else dims.dotWidthPx,
+                heightPx = if (dims.isTwoUp) 216 else dims.dotHeightPx,
                 config = config
             )
             bmp to job.copies

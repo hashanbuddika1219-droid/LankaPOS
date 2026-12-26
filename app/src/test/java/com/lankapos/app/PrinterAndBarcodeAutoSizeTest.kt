@@ -128,4 +128,70 @@ class PrinterAndBarcodeAutoSizeTest {
         assertTrue(compact58.logoMaxWidthPx <= (compact58.innerWidthPx * 0.69f).toInt())
         assertTrue(compact58.sectionGapPx < minimal80.sectionGapPx)
     }
+
+    @Test
+    fun resolveEffectiveLabelDimensions_supports30x15AndCustomSizes() {
+        val xp365Shop = ShopEntity(id = "s3", name = "Shop", paperWidthMm = 0, printerType = "BLUETOOTH", printerName = "XP-365B")
+
+        val dims30x15 = ThermalPrinter.resolveEffectiveLabelDimensions(
+            xp365Shop,
+            com.lankapos.app.core.BarcodeLabelConfig(size = BarcodeLabelSize.LABEL_30x15),
+            PrinterWorkMode.AUTO
+        )
+        assertEquals(30, dims30x15.widthMm)
+        assertEquals(15, dims30x15.heightMm)
+        assertEquals(240, dims30x15.dotWidthPx)
+        assertEquals(120, dims30x15.dotHeightPx)
+        assertTrue(dims30x15.isGapLabel)
+        assertFalse(dims30x15.isTwoUp)
+
+        val dimsCustom = ThermalPrinter.resolveEffectiveLabelDimensions(
+            xp365Shop,
+            com.lankapos.app.core.BarcodeLabelConfig(
+                size = BarcodeLabelSize.CUSTOM,
+                customWidthMm = 32,
+                customHeightMm = 18
+            ),
+            PrinterWorkMode.AUTO
+        )
+        assertEquals(32, dimsCustom.widthMm)
+        assertEquals(18, dimsCustom.heightMm)
+        assertEquals(256, dimsCustom.dotWidthPx)
+        assertEquals(144, dimsCustom.dotHeightPx)
+        assertTrue(dimsCustom.isGapLabel)
+    }
+
+    @Test
+    fun autoLabelLayout_fits30x15And25x15WithScannableBarcodeAndZeroOverflow() {
+        // 30x15mm = 240x120 dots (with all fields ON)
+        val layout30x15 = BarcodeUtils.computeAutoLabelLayout(
+            widthPx = 240,
+            heightPx = 120,
+            showShopName = true,
+            showBarcodeText = true,
+            showPrice = true
+        )
+        assertEquals(240, layout30x15.widthPx)
+        assertEquals(120, layout30x15.heightPx)
+        assertTrue("30x15mm barcode must stay scannable (>= 40px): ${layout30x15.barcodeHeightPx}", layout30x15.barcodeHeightPx >= 40)
+        assertEquals(2, layout30x15.barcodeQuietMargin)
+
+        // Turning off Shop Name on 30x15mm automatically grants more vertical room to the barcode
+        val layout30x15NoShop = BarcodeUtils.computeAutoLabelLayout(
+            widthPx = 240,
+            heightPx = 120,
+            showShopName = false,
+            showBarcodeText = true,
+            showPrice = true
+        )
+        assertTrue(layout30x15NoShop.barcodeHeightPx >= layout30x15.barcodeHeightPx)
+
+        // Tiny 25x15mm (200x120 dots) and wide 70x40mm (560x320 dots) both scale proportionally
+        val layout25x15 = BarcodeUtils.computeAutoLabelLayout(200, 120, true, true, true)
+        val layout70x40 = BarcodeUtils.computeAutoLabelLayout(560, 320, true, true, true)
+        assertEquals(200, layout25x15.widthPx)
+        assertTrue(layout25x15.barcodeHeightPx >= 40)
+        assertTrue(layout70x40.barcodeHeightPx > layout30x15.barcodeHeightPx * 2)
+        assertTrue(layout70x40.priceFontPx > layout30x15.priceFontPx)
+    }
 }

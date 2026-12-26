@@ -128,6 +128,7 @@ fun PrinterModeQuickToggleBar(
 fun PrinterSetupScreen(
     shop: ShopEntity,
     printerWorkMode: PrinterWorkMode = PrinterWorkMode.AUTO,
+    barcodeLabelConfig: com.lankapos.app.core.BarcodeLabelConfig = com.lankapos.app.core.BarcodeLabelConfig(),
     onSetPrinterWorkMode: (PrinterWorkMode) -> Unit = { ThermalPrinter.setWorkMode(it) },
     onBack: () -> Unit,
     onOpenReceiptDesigner: () -> Unit,
@@ -469,8 +470,8 @@ fun PrinterSetupScreen(
                         }, modifier = Modifier.weight(1f)) { Text("Test Bill") }
                         OutlinedButton(onClick = {
                             scope.launch {
-                                ThermalPrinter.printTestBarcodeLabel(context, buildShop())
-                                    .onSuccess { sz -> onNotify("Barcode label test sent (${sz.label})") }
+                                ThermalPrinter.printTestBarcodeLabel(context, buildShop(), barcodeLabelConfig)
+                                    .onSuccess { dims -> onNotify("Barcode label test sent (${dims.displayLabel})") }
                                     .onFailure { onNotify(it.localizedMessage ?: "Barcode test failed") }
                             }
                         }, modifier = Modifier.weight(1f)) { Text("Test Barcode") }

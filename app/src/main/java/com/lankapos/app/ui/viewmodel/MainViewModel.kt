@@ -248,6 +248,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val printerWorkMode: StateFlow<PrinterWorkMode> = prefs.printerWorkModeFlow
         .map { PrinterWorkMode.fromCode(it) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, PrinterWorkMode.AUTO)
+    val barcodeLabelConfig: StateFlow<com.lankapos.app.core.BarcodeLabelConfig> = prefs.barcodeLabelConfigFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, com.lankapos.app.core.BarcodeLabelConfig())
     val lockEnabled = prefs.lockEnabledFlow.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val ownerPinHash = prefs.ownerPinHashFlow.stateIn(viewModelScope, SharingStarted.Eagerly, "")
     val ownerPinSalt = prefs.ownerPinSaltFlow.stateIn(viewModelScope, SharingStarted.Eagerly, "")
@@ -835,6 +837,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val next = if (currentEff == PrinterWorkMode.LABEL_TSPL) PrinterWorkMode.RECEIPT_ESCPOS else PrinterWorkMode.LABEL_TSPL
         setPrinterWorkMode(next)
         return next
+    }
+    fun saveBarcodeLabelConfig(cfg: com.lankapos.app.core.BarcodeLabelConfig) {
+        viewModelScope.launch {
+            prefs.saveBarcodeLabelConfig(cfg)
+            val lbl = if (cfg.size == com.lankapos.app.core.BarcodeLabelSize.CUSTOM) {
+                "${cfg.safeCustomWidthMm}×${cfg.safeCustomHeightMm} mm"
+            } else cfg.size.label
+            notify("Saved Barcode Size: $lbl ✓")
+        }
     }
     fun setLockEnabled(enabled: Boolean) { viewModelScope.launch { prefs.setLockEnabled(enabled) } }
     fun lockNow() { _isLocked.value = true }
