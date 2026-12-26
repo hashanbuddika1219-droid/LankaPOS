@@ -1,9 +1,9 @@
 {
   "app": "ZELVO",
-  "version": "1.10.1",
-  "versionCode": 18,
-  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.10.1/ZELVO.apk",
+  "version": "1.10.2",
+  "versionCode": 19,
+  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.10.2/ZELVO.apk",
   "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
-  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.10.1",
-  "notes": "ZELVO v1.10.1 Test Update ✓ — In-App Auto-Update live verification & faster 5-minute background update check. 100% Data Safe!"
+  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.10.2",
+  "notes": "Auto-Balanced Thermal Receipts: Balanced top & bottom margins off the tear edge, symmetric horizontal centering, and auto-trimmed logo scaling."
 }

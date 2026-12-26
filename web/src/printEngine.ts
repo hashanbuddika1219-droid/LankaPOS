@@ -136,16 +136,16 @@ export function printReceiptAutoSize(
   }
 
   const html = `
-    <div style="width:${effectiveMm}mm;margin:0 auto;padding:2.5mm;font-family:'Inter','Noto Sans Sinhala',sans-serif;font-size:${fontSize};line-height:1.32;color:#000;">
+    <div style="width:${effectiveMm}mm;margin:0 auto;padding:${shop.showLogo ? '6mm' : '7.5mm'} 3.5mm 6mm 3.5mm;box-sizing:border-box;font-family:'Inter','Noto Sans Sinhala',sans-serif;font-size:${fontSize};line-height:1.36;color:#000;">
       <div style="text-align:${align};">
-        ${shop.showLogo ? `<img src="${customLogo}" alt="Logo" style="height:${shop.logoSize === 'SMALL' ? 32 : shop.logoSize === 'LARGE' ? 60 : 44}px;object-fit:contain;margin-bottom:4px;" />` : ''}
-        <div style="font-size:1.28em;font-weight:800;">${escapeHtml(shop.name || 'ZELVO')}</div>
+        ${shop.showLogo ? `<img src="${customLogo}" alt="Logo" style="max-height:${shop.logoSize === 'SMALL' ? 34 : shop.logoSize === 'LARGE' ? 62 : 46}px;max-width:68%;width:auto;height:auto;object-fit:contain;margin-bottom:6px;display:${align === 'left' ? 'inline-block' : 'block'};margin-left:${align === 'left' ? '0' : 'auto'};margin-right:${align === 'left' ? '0' : 'auto'};" />` : ''}
+        <div style="font-size:${(shop.name || '').length > 24 ? '1.18em' : '1.28em'};font-weight:800;">${escapeHtml(shop.name || 'ZELVO')}</div>
         ${shop.headerNote ? `<div>${escapeHtml(shop.headerNote)}</div>` : ''}
         ${shop.showAddress && shop.address ? `<div>${escapeHtml(shop.address)}</div>` : ''}
         ${shop.showPhone && shop.phone ? `<div>Tel: ${escapeHtml(shop.phone)}</div>` : ''}
-        ${(shop.showBrn && shop.brn) || (shop.showTin && shop.tin) ? `<div style="font-size:0.86em;">${[shop.showBrn && shop.brn ? `BRN: ${shop.brn}` : '', shop.showTin && shop.tin ? `TIN: ${shop.tin}` : ''].filter(Boolean).map(escapeHtml).join('  ')}</div>` : ''}
+        ${(shop.showBrn && shop.brn) || (shop.showTin && shop.tin) ? `<div style="font-size:0.86em;">${[shop.showBrn && shop.brn ? `BRN: ${shop.brn}` : '', shop.showTin && shop.tin ? `TIN: ${shop.tin}` : ''].filter(Boolean).map(escapeHtml).join('  •  ')}</div>` : ''}
       </div>
-      <div style="border-top:1px dashed #000;margin:6px 0;"></div>
+      <div style="border-top:1px dashed #000;margin:7px 0;"></div>
       <div><strong>Invoice:</strong> ${escapeHtml(sale.invoiceNumber)}</div>
       ${shop.showDateTime ? `<div>Date: ${escapeHtml(formatDateTime(sale.createdAt))}</div>` : ''}
       ${shop.showCashier && sale.cashierName ? `<div>Cashier: ${escapeHtml(sale.cashierName)}</div>` : ''}

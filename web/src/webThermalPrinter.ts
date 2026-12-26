@@ -417,18 +417,19 @@ function canvasToEscPos(canvas: HTMLCanvasElement): Uint8Array {
       body[y * rowBytes + bx] = byteVal;
     }
   }
-  const footer = new Uint8Array([0x1b, 0x64, 0x04, 0x1d, 0x56, 0x42, 0x00]);
+  const footer = new Uint8Array([0x1b, 0x64, 0x03, 0x1d, 0x56, 0x42, 0x00]);
   return concatUint8([header, body, footer]);
 }
 
-function canvasToTsplContinuous(canvas: HTMLCanvasElement, paperWidthMm: number, tailMarginMm = 14): Uint8Array {
+function canvasToTsplContinuous(canvas: HTMLCanvasElement, paperWidthMm: number, tailMarginMm = 10): Uint8Array {
   const ctx = canvas.getContext('2d');
   if (!ctx) return asciiBytes('CLS\r\n');
   const w = canvas.width;
   const totalH = canvas.height;
   const rowBytes = Math.ceil(w / 8);
   const widthMm = paperWidthMm >= 80 || w >= 576 ? 76 : 52;
-  const xOffset = widthMm === 76 && w <= 576 ? Math.max(0, Math.floor((608 - w) / 2)) : 0;
+  // Keep xOffset = 0 so 576-dot (72mm) fills the 76/80mm printhead symmetrically (equal left & right margins!)
+  const xOffset = 0;
   const imgData = ctx.getImageData(0, 0, w, totalH).data;
   const parts: Uint8Array[] = [];
 
@@ -502,73 +503,177 @@ function canvasToTsplGapLabel(canvas: HTMLCanvasElement, widthMm: number, height
   return concatUint8([asciiBytes(hdr), body, asciiBytes(`\r\nPRINT ${safeCopies},1\r\n`)]);
 }
 
-function renderReceiptCanvas(shop: ShopDoc, sale: SaleDoc, items: CartItem[], paperMm: 58 | 80): HTMLCanvasElement {
-  const w = paperMm === 80 ? 576 : 384;
-  const pad = w >= 576 ? 14 : 10;
+function loadImageSafe(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    if (!src) {
+      resolve(null);
+      return;
+    }
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+function prepareBalancedLogoCanvas(img: HTMLImageElement, maxW: number, maxH: number): HTMLCanvasElement | null {
+  const rw = img.naturalWidth || img.width;
+  const rh = img.naturalHeight || img.height;
+  if (rw <= 0 || rh <= 0) return null;
+  const tmp = document.createElement('canvas');
+  tmp.width = rw;
+  tmp.height = rh;
+  const tctx = tmp.getContext('2d');
+  if (!tctx) return null;
+  tctx.drawImage(img, 0, 0);
+  const data = tctx.getImageData(0, 0, rw, rh).data;
+  let minX = rw;
+  let minY = rh;
+  let maxX = -1;
+  let maxY = -1;
+  for (let py = 0; py < rh; py++) {
+    for (let px = 0; px < rw; px++) {
+      const i = (py * rw + px) * 4;
+      if (data[i + 3] > 24) {
+        const lum = (data[i] * 299 + data[i + 1] * 587 + data[i + 2] * 114) / 1000;
+        if (lum < 245) {
+          if (px < minX) minX = px;
+          if (px > maxX) maxX = px;
+          if (py < minY) minY = py;
+          if (py > maxY) maxY = py;
+        }
+      }
+    }
+  }
+  const sx = maxX > minX ? minX : 0;
+  const sy = maxY > minY ? minY : 0;
+  const sw = maxX > minX ? maxX - minX + 1 : rw;
+  const sh = maxY > minY ? maxY - minY + 1 : rh;
+  const scale = Math.min(maxW / sw, maxH / sh);
+  const tw = Math.max(24, Math.min(maxW, Math.round(sw * scale)));
+  const th = Math.max(24, Math.min(maxH, Math.round(sh * scale)));
+  const out = document.createElement('canvas');
+  out.width = tw;
+  out.height = th;
+  const octx = out.getContext('2d')!;
+  octx.fillStyle = '#ffffff';
+  octx.fillRect(0, 0, tw, th);
+  octx.drawImage(tmp, sx, sy, sw, sh, 0, 0, tw, th);
+  return out;
+}
+
+async function renderReceiptCanvas(shop: ShopDoc, sale: SaleDoc, items: CartItem[], paperMm: 58 | 80): Promise<HTMLCanvasElement> {
+  const wide = paperMm === 80;
+  const w = wide ? 576 : 384;
+  const pad = wide ? 18 : 12;
   const innerW = w - pad * 2;
-  const basePx = shop.receiptFontSize === 'COMPACT' ? (w >= 576 ? 19 : 16) : shop.receiptFontSize === 'LARGE' ? (w >= 576 ? 25 : 21) : w >= 576 ? 22 : 18.5;
+  const basePx = shop.receiptFontSize === 'COMPACT' ? (wide ? 19 : 16) : shop.receiptFontSize === 'LARGE' ? (wide ? 25 : 21) : wide ? 22 : 18.5;
   const cur = shop.currency || 'LKR';
 
-  type LineCmd = { kind: 'text'; txt: string; size: number; bold?: boolean; align?: 'left' | 'center' } | { kind: 'row'; left: string; right: string; size: number; bold?: boolean } | { kind: 'rule' };
+  const shopTitle = shop.name || 'ZELVO';
+  const titleBonus =
+    wide && shopTitle.length > 28
+      ? 3.5
+      : wide && shopTitle.length > 20
+      ? 5
+      : !wide && shopTitle.length > 20
+      ? 3
+      : !wide && shopTitle.length > 15
+      ? 4.5
+      : 6.5;
+
+  const reg = [shop.showBrn && shop.brn ? `BRN: ${shop.brn}` : '', shop.showTin && shop.tin ? `TIN: ${shop.tin}` : ''].filter(Boolean).join('  •  ');
+  const headerDetailCount = [
+    Boolean(shop.headerNote),
+    Boolean(shop.showAddress && shop.address),
+    Boolean(shop.showPhone && shop.phone),
+    Boolean(reg),
+  ].filter(Boolean).length;
+
+  let logoCanvas: HTMLCanvasElement | null = null;
+  if (shop.showLogo) {
+    const customLogo = getCustomLogoDataUrl();
+    if (customLogo) {
+      const img = await loadImageSafe(customLogo);
+      if (img) {
+        const capW = Math.floor(innerW * 0.68);
+        const rawW = shop.logoSize === 'SMALL' ? (wide ? 190 : 140) : shop.logoSize === 'LARGE' ? (wide ? 356 : 252) : wide ? 276 : 196;
+        const rawH = shop.logoSize === 'SMALL' ? (wide ? 78 : 60) : shop.logoSize === 'LARGE' ? (wide ? 162 : 120) : wide ? 120 : 92;
+        logoCanvas = prepareBalancedLogoCanvas(img, Math.min(rawW, capW), rawH);
+      }
+    }
+  }
+
+  // Auto-balanced vertical rhythm matching Android ThermalPrinter.computeBalancedReceiptLayout
+  const topMarginPx = logoCanvas ? (wide ? 48 : 40) : headerDetailCount === 0 ? (wide ? 64 : 52) : wide ? 56 : 46;
+  const bottomPadPx = wide ? 28 : 22;
+  const itemGapPx = shop.receiptFontSize === 'COMPACT' ? 4 : shop.receiptFontSize === 'LARGE' ? 9 : 6;
+  const ruleH = shop.receiptFontSize === 'COMPACT' ? 14 : shop.receiptFontSize === 'LARGE' ? 20 : 16;
+
+  type LineCmd =
+    | { kind: 'text'; txt: string; size: number; bold?: boolean; align?: 'left' | 'center'; gap?: number }
+    | { kind: 'row'; left: string; right: string; size: number; bold?: boolean; gap?: number }
+    | { kind: 'rule' };
   const cmds: LineCmd[] = [];
 
   const align: 'left' | 'center' = shop.headerAlign === 'LEFT' ? 'left' : 'center';
-  cmds.push({ kind: 'text', txt: shop.name || 'ZELVO', size: basePx + 6, bold: true, align });
-  if (shop.headerNote) cmds.push({ kind: 'text', txt: shop.headerNote, size: basePx - 2, align });
-  if (shop.showAddress && shop.address) cmds.push({ kind: 'text', txt: shop.address, size: basePx - 2, align });
-  if (shop.showPhone && shop.phone) cmds.push({ kind: 'text', txt: `Tel: ${shop.phone}`, size: basePx - 2, align });
-  const reg = [shop.showBrn && shop.brn ? `BRN: ${shop.brn}` : '', shop.showTin && shop.tin ? `TIN: ${shop.tin}` : ''].filter(Boolean).join('  ');
-  if (reg) cmds.push({ kind: 'text', txt: reg, size: basePx - 3, align });
+  cmds.push({ kind: 'text', txt: shopTitle, size: basePx + titleBonus, bold: true, align, gap: headerDetailCount === 0 ? 8 : 4 });
+  if (shop.headerNote) cmds.push({ kind: 'text', txt: shop.headerNote, size: basePx - 2, align, gap: 4 });
+  if (shop.showAddress && shop.address) cmds.push({ kind: 'text', txt: shop.address, size: basePx - 2, align, gap: 4 });
+  if (shop.showPhone && shop.phone) cmds.push({ kind: 'text', txt: `Tel: ${shop.phone}`, size: basePx - 2, align, gap: 4 });
+  if (reg) cmds.push({ kind: 'text', txt: reg, size: basePx - 3, align, gap: 4 });
 
   cmds.push({ kind: 'rule' });
-  cmds.push({ kind: 'text', txt: `Invoice: ${sale.invoiceNumber}`, size: basePx - 1, bold: true, align: 'left' });
-  if (shop.showDateTime) cmds.push({ kind: 'text', txt: `Date: ${formatDateTime(sale.createdAt)}`, size: basePx - 2, align: 'left' });
-  if (shop.showCashier && sale.cashierName) cmds.push({ kind: 'text', txt: `Cashier: ${sale.cashierName}`, size: basePx - 2, align: 'left' });
-  if (shop.showCustomer && sale.customerName) cmds.push({ kind: 'text', txt: `Customer: ${sale.customerName}`, size: basePx - 2, align: 'left' });
+  cmds.push({ kind: 'text', txt: `Invoice: ${sale.invoiceNumber}`, size: basePx - 1, bold: true, align: 'left', gap: 3 });
+  if (shop.showDateTime) cmds.push({ kind: 'text', txt: `Date: ${formatDateTime(sale.createdAt)}`, size: basePx - 2, align: 'left', gap: 3 });
+  if (shop.showCashier && sale.cashierName) cmds.push({ kind: 'text', txt: `Cashier: ${sale.cashierName}`, size: basePx - 2, align: 'left', gap: 3 });
+  if (shop.showCustomer && sale.customerName) cmds.push({ kind: 'text', txt: `Customer: ${sale.customerName}`, size: basePx - 2, align: 'left', gap: 3 });
   cmds.push({ kind: 'rule' });
 
   if (items.length > 0) {
-    for (const it of items) {
+    items.forEach((it, idx) => {
       const lineTotal = Math.round(it.qty * it.unitPriceCents - it.discountCents);
-      cmds.push({ kind: 'row', left: it.name, right: formatPlain(lineTotal), size: basePx, bold: true });
+      cmds.push({ kind: 'row', left: it.name, right: formatPlain(lineTotal), size: basePx, bold: true, gap: 2 });
       cmds.push({
         kind: 'text',
         txt: `  ${formatQty(it.qty)} ${it.unit} x ${formatPlain(it.unitPriceCents)}`,
         size: basePx - 2.5,
         align: 'left',
+        gap: idx === items.length - 1 ? 4 : itemGapPx,
       });
-    }
+    });
   } else if (sale.notes) {
-    cmds.push({ kind: 'text', txt: sale.notes, size: basePx - 1, align: 'left' });
+    cmds.push({ kind: 'text', txt: sale.notes, size: basePx - 1, align: 'left', gap: 4 });
   }
 
   cmds.push({ kind: 'rule' });
-  cmds.push({ kind: 'row', left: 'Subtotal', right: formatMoney(sale.subtotalCents, cur), size: basePx });
+  cmds.push({ kind: 'row', left: 'Subtotal', right: formatMoney(sale.subtotalCents, cur), size: basePx, gap: 4 });
   const totDisc = sale.itemDiscountCents + sale.billDiscountCents;
-  if (shop.showDiscounts && totDisc > 0) cmds.push({ kind: 'row', left: 'Discount', right: `-${formatMoney(totDisc, cur)}`, size: basePx });
-  if (sale.taxCents > 0) cmds.push({ kind: 'row', left: `Tax (${shop.taxRate}%)`, right: formatMoney(sale.taxCents, cur), size: basePx });
-  cmds.push({ kind: 'row', left: 'TOTAL', right: formatMoney(sale.grandTotalCents, cur), size: basePx + 3, bold: true });
+  if (shop.showDiscounts && totDisc > 0) cmds.push({ kind: 'row', left: 'Discount', right: `-${formatMoney(totDisc, cur)}`, size: basePx, gap: 4 });
+  if (sale.taxCents > 0) cmds.push({ kind: 'row', left: `Tax (${shop.taxRate}%)`, right: formatMoney(sale.taxCents, cur), size: basePx, gap: 4 });
+  cmds.push({ kind: 'row', left: 'TOTAL', right: formatMoney(sale.grandTotalCents, cur), size: basePx + 3.5, bold: true, gap: 5 });
 
   if (shop.showPaymentBreakdown) {
     cmds.push({ kind: 'rule' });
-    cmds.push({ kind: 'row', left: `Paid (${sale.paymentMethod})`, right: formatMoney(sale.paidAmountCents, cur), size: basePx - 1 });
-    if (sale.changeAmountCents > 0) cmds.push({ kind: 'row', left: 'Change', right: formatMoney(sale.changeAmountCents, cur), size: basePx + 1, bold: true });
-    if (sale.creditAmountCents > 0) cmds.push({ kind: 'row', left: 'Balance Due', right: formatMoney(sale.creditAmountCents, cur), size: basePx + 1, bold: true });
+    cmds.push({ kind: 'row', left: `Paid (${sale.paymentMethod})`, right: formatMoney(sale.paidAmountCents, cur), size: basePx - 1, gap: 3 });
+    if (sale.changeAmountCents > 0) cmds.push({ kind: 'row', left: 'Change', right: formatMoney(sale.changeAmountCents, cur), size: basePx + 1, bold: true, gap: 3 });
+    if (sale.creditAmountCents > 0) cmds.push({ kind: 'row', left: 'Balance Due', right: formatMoney(sale.creditAmountCents, cur), size: basePx + 1, bold: true, gap: 3 });
   }
   cmds.push({ kind: 'rule' });
   if (items.length > 0) {
     const totalQty = items.reduce((s, it) => s + it.qty, 0);
-    cmds.push({ kind: 'text', txt: `Items: ${items.length}  •  Qty: ${formatQty(totalQty)}`, size: basePx - 2, align: 'center' });
+    cmds.push({ kind: 'text', txt: `Items: ${items.length}  •  Qty: ${formatQty(totalQty)}`, size: basePx - 2, align: 'center', gap: 5 });
   }
   if (shop.showDiscounts && totDisc > 0) {
-    cmds.push({ kind: 'text', txt: `*** You Saved ${formatMoney(totDisc, cur)} ***`, size: basePx - 1, bold: true, align: 'center' });
+    cmds.push({ kind: 'text', txt: `*** You Saved ${formatMoney(totDisc, cur)} ***`, size: basePx - 1, bold: true, align: 'center', gap: 5 });
   }
   const footerText =
     !shop.receiptFooter || shop.receiptFooter.trim() === 'Thank you! Come again.'
       ? 'ස්තූතියි! නැවත එන්න. • Thank you! Come again.'
       : shop.receiptFooter;
-  cmds.push({ kind: 'text', txt: footerText, size: basePx - 1, align: 'center' });
-  if (shop.showAppBranding) cmds.push({ kind: 'text', txt: 'Powered by ZELVO', size: basePx - 4, align: 'center' });
+  cmds.push({ kind: 'text', txt: footerText, size: basePx - 1, align: 'center', gap: 5 });
+  if (shop.showAppBranding) cmds.push({ kind: 'text', txt: 'Powered by ZELVO', size: basePx - 4, align: 'center', gap: 2 });
 
   // Measure height with wrapping
   const temp = document.createElement('canvas');
@@ -591,47 +696,52 @@ function renderReceiptCanvas(shop: ShopDoc, sale: SaleDoc, items: CartItem[], pa
     return out.length ? out : [''];
   };
 
-  let totalH = 24;
+  let contentH = logoCanvas ? logoCanvas.height + (wide ? 14 : 10) : 0;
   for (const c of cmds) {
-    if (c.kind === 'rule') totalH += 16;
+    if (c.kind === 'rule') contentH += ruleH;
     else if (c.kind === 'row') {
       const f = `${c.bold ? '700' : '500'} ${c.size}px 'Noto Sans Sinhala', 'Inter', sans-serif`;
       mctx.font = f;
-      const rw = mctx.measureText(c.right).width + 10;
+      const rw = mctx.measureText(c.right).width + 12;
       const lines = wrapText(c.left, Math.max(innerW * 0.45, innerW - rw), f);
-      totalH += lines.length * (c.size * 1.32) + 4;
+      contentH += lines.length * (c.size * 1.32) + (c.gap ?? 4);
     } else {
       const f = `${c.bold ? '700' : '500'} ${c.size}px 'Noto Sans Sinhala', 'Inter', sans-serif`;
       const lines = wrapText(c.txt, innerW, f);
-      totalH += lines.length * (c.size * 1.32) + 4;
+      contentH += lines.length * (c.size * 1.32) + (c.gap ?? 4);
     }
   }
 
   const canvas = document.createElement('canvas');
   canvas.width = w;
-  canvas.height = Math.ceil(totalH + 20);
+  canvas.height = Math.ceil(topMarginPx + contentH + bottomPadPx);
   const ctx = canvas.getContext('2d')!;
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = '#000000';
   ctx.textBaseline = 'top';
 
-  let y = 12;
+  let y = topMarginPx;
+  if (logoCanvas) {
+    const lx = align === 'left' ? pad : Math.floor((w - logoCanvas.width) / 2);
+    ctx.drawImage(logoCanvas, lx, y);
+    y += logoCanvas.height + (wide ? 14 : 10);
+  }
   for (const c of cmds) {
     if (c.kind === 'rule') {
       ctx.save();
       ctx.setLineDash([6, 5]);
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(pad, y + 7);
-      ctx.lineTo(w - pad, y + 7);
+      ctx.moveTo(pad, y + ruleH / 2);
+      ctx.lineTo(w - pad, y + ruleH / 2);
       ctx.stroke();
       ctx.restore();
-      y += 16;
+      y += ruleH;
     } else if (c.kind === 'row') {
       const f = `${c.bold ? '700' : '500'} ${c.size}px 'Noto Sans Sinhala', 'Inter', sans-serif`;
       ctx.font = f;
-      const rw = ctx.measureText(c.right).width + 10;
+      const rw = ctx.measureText(c.right).width + 12;
       const lines = wrapText(c.left, Math.max(innerW * 0.45, innerW - rw), f);
       ctx.textAlign = 'right';
       ctx.fillText(c.right, w - pad, y);
@@ -640,7 +750,7 @@ function renderReceiptCanvas(shop: ShopDoc, sale: SaleDoc, items: CartItem[], pa
         ctx.fillText(ln, pad, y);
         y += c.size * 1.32;
       }
-      y += 4;
+      y += c.gap ?? 4;
     } else {
       const f = `${c.bold ? '700' : '500'} ${c.size}px 'Noto Sans Sinhala', 'Inter', sans-serif`;
       ctx.font = f;
@@ -651,7 +761,7 @@ function renderReceiptCanvas(shop: ShopDoc, sale: SaleDoc, items: CartItem[], pa
         ctx.fillText(ln, x, y);
         y += c.size * 1.32;
       }
-      y += 4;
+      y += c.gap ?? 4;
     }
   }
   return canvas;
@@ -735,8 +845,8 @@ export async function smartPrintReceipt(
   const effMm: 58 | 80 = cfg.paperWidthMm === 80 ? 80 : cfg.paperWidthMm === 58 ? 58 : spec.paperWidthMm;
 
   if (hasActiveDirectHardware()) {
-    const canvas = renderReceiptCanvas(shop, sale, items, effMm);
-    const payload = workMode === 'LABEL' ? canvasToTsplContinuous(canvas, effMm) : canvasToEscPos(canvas);
+    const canvas = await renderReceiptCanvas(shop, sale, items, effMm);
+    const payload = workMode === 'LABEL' ? canvasToTsplContinuous(canvas, effMm, 10) : canvasToEscPos(canvas);
     await sendRawBytesDirect(payload);
     return 'direct';
   }

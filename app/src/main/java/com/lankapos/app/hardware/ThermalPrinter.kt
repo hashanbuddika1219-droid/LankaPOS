@@ -557,19 +557,193 @@ object ThermalPrinter {
     }
 
     /**
+     * Auto-balanced layout parameters computed dynamically from paper width, font scale,
+     * logo presence/size, shop name length, and header density so every customization
+     * produces a visually balanced, symmetric thermal receipt.
+     */
+    data class ReceiptLayoutSpec(
+        val widthPx: Int,
+        val sidePadPx: Int,
+        val topMarginPx: Int,
+        val bottomPadPx: Int,
+        val baseFontPx: Float,
+        val titleFontPx: Float,
+        val headerLineGapPx: Int,
+        val sectionGapPx: Int,
+        val itemGapPx: Int,
+        val ruleHeightPx: Int,
+        val logoMaxWidthPx: Int,
+        val logoMaxHeightPx: Int,
+        val logoBottomGapPx: Int
+    ) {
+        val innerWidthPx: Int get() = (widthPx - sidePadPx * 2).coerceAtLeast(120)
+    }
+
+    /**
+     * Pure JVM-testable auto-balance engine for 58mm & 80mm thermal receipts.
+     * - Drops header cleanly down (~6–8mm) below the serrated tear-off edge so top & bottom look balanced.
+     * - Adapts spacing & logo box automatically when logo, address, phone, BRN/TIN, alignment, or font size changes.
+     * - Scales long shop titles gently so they wrap neatly without crowding.
+     */
+    fun computeBalancedReceiptLayout(
+        paperWidthMm: Int,
+        fontSizeMode: String,
+        hasLogo: Boolean,
+        logoSize: String,
+        headerDetailCount: Int,
+        shopNameLength: Int
+    ): ReceiptLayoutSpec {
+        val wide = paperWidthMm >= 80
+        val w = if (wide) 576 else 384
+        val sidePad = if (wide) 18 else 12
+        val innerW = w - sidePad * 2
+
+        val baseFont = when (fontSizeMode.uppercase()) {
+            "COMPACT" -> if (wide) 20f else 17f
+            "LARGE" -> if (wide) 26.5f else 21.5f
+            else -> if (wide) 23f else 19.5f
+        }
+
+        // Auto-fit long shop names so header stays crisp and balanced
+        val titleBonus = when {
+            wide && shopNameLength > 28 -> 3.5f
+            wide && shopNameLength > 20 -> 5f
+            !wide && shopNameLength > 20 -> 3f
+            !wide && shopNameLength > 15 -> 4.5f
+            else -> 6.5f
+        }
+        val titleFont = baseFont + titleBonus
+
+        // Top clearance below tear-off teeth (8 dots = 1 mm at 203 DPI):
+        // Minimal header gets slightly deeper drop (~8mm) so it looks optically balanced against bottom tear margin;
+        // when a logo is present, ~6mm top drop + logo height anchors the top naturally.
+        val topMargin = when {
+            hasLogo -> if (wide) 48 else 40
+            headerDetailCount == 0 -> if (wide) 64 else 52
+            else -> if (wide) 56 else 46
+        }
+
+        val bottomPad = if (wide) 28 else 22
+
+        val headerLineGap = when {
+            fontSizeMode.equals("COMPACT", true) -> 2
+            headerDetailCount >= 3 -> 3
+            else -> 5
+        }
+        val sectionGap = when (fontSizeMode.uppercase()) {
+            "COMPACT" -> 4
+            "LARGE" -> 10
+            else -> 7
+        }
+        val itemGap = when (fontSizeMode.uppercase()) {
+            "COMPACT" -> 4
+            "LARGE" -> 9
+            else -> 6
+        }
+        val ruleHeight = when (fontSizeMode.uppercase()) {
+            "COMPACT" -> 14
+            "LARGE" -> 20
+            else -> 16
+        }
+
+        // Aspect-ratio-safe bounding box for shop logo (never exceeds 68% of printable inner width)
+        val maxLogoWCap = (innerW * 0.68f).toInt()
+        val (rawLogoW, rawLogoH) = when (logoSize.uppercase()) {
+            "SMALL" -> if (wide) 190 to 78 else 140 to 60
+            "LARGE" -> if (wide) 356 to 162 else 252 to 120
+            else -> if (wide) 276 to 120 else 196 to 92
+        }
+        val fontFactor = when (fontSizeMode.uppercase()) {
+            "COMPACT" -> 0.90f
+            "LARGE" -> 1.06f
+            else -> 1.0f
+        }
+        val logoMaxW = (rawLogoW * fontFactor).toInt().coerceIn(80, maxLogoWCap)
+        val logoMaxH = (rawLogoH * fontFactor).toInt().coerceIn(52, if (wide) 172 else 128)
+        val logoBottomGap = if (wide) 14 else 10
+
+        return ReceiptLayoutSpec(
+            widthPx = w,
+            sidePadPx = sidePad,
+            topMarginPx = topMargin,
+            bottomPadPx = bottomPad,
+            baseFontPx = baseFont,
+            titleFontPx = titleFont,
+            headerLineGapPx = headerLineGap,
+            sectionGapPx = sectionGap,
+            itemGapPx = itemGap,
+            ruleHeightPx = ruleHeight,
+            logoMaxWidthPx = logoMaxW,
+            logoMaxHeightPx = logoMaxH,
+            logoBottomGapPx = logoBottomGap
+        )
+    }
+
+    /**
+     * Trims empty transparent/white borders from an uploaded logo, composites cleanly over pure white,
+     * and scales strictly preserving aspect ratio inside (maxW x maxH) so logos never stretch or shift off-center.
+     */
+    private fun prepareBalancedLogoBitmap(raw: Bitmap, maxW: Int, maxH: Int): Bitmap {
+        val rw = raw.width
+        val rh = raw.height
+        if (rw <= 0 || rh <= 0) return raw
+
+        val pixels = IntArray(rw * rh)
+        raw.getPixels(pixels, 0, rw, 0, 0, rw, rh)
+        var minX = rw
+        var minY = rh
+        var maxX = -1
+        var maxY = -1
+        for (py in 0 until rh) {
+            val rowOff = py * rw
+            for (px in 0 until rw) {
+                val c = pixels[rowOff + px]
+                val a = Color.alpha(c)
+                if (a > 24) {
+                    val lum = (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000
+                    if (lum < 245) {
+                        if (px < minX) minX = px
+                        if (px > maxX) maxX = px
+                        if (py < minY) minY = py
+                        if (py > maxY) maxY = py
+                    }
+                }
+            }
+        }
+        val cropRect = if (maxX > minX && maxY > minY) {
+            Rect(minX, minY, maxX + 1, maxY + 1)
+        } else {
+            Rect(0, 0, rw, rh)
+        }
+        val cw = cropRect.width().coerceAtLeast(1)
+        val ch = cropRect.height().coerceAtLeast(1)
+        val scale = minOf(maxW.toFloat() / cw.toFloat(), maxH.toFloat() / ch.toFloat())
+        val targetW = (cw * scale).toInt().coerceIn(24, maxW)
+        val targetH = (ch * scale).toInt().coerceIn(24, maxH)
+
+        val out = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(Color.WHITE)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(raw, cropRect, Rect(0, 0, targetW, targetH), paint)
+        return out
+    }
+
+    /**
      * Converts a receipt or continuous roll Bitmap into TSPL2 continuous-media commands (GAP 0 mm, 0 mm).
      * This lets Xprinter XP-365B and other TSPL label printers print bills cleanly on continuous receipt
      * paper WITHOUT endless blank paper feeding! Automatically slices tall bills into 130mm frames to stay
      * safely within 4MB printer RAM.
      */
-    fun bitmapToTsplContinuousReceipt(bmp: Bitmap, paperWidthMm: Int, tailMarginMm: Int = 14): ByteArray {
+    fun bitmapToTsplContinuousReceipt(bmp: Bitmap, paperWidthMm: Int, tailMarginMm: Int = 10): ByteArray {
         val w = bmp.width
         val totalH = bmp.height
         if (w <= 0 || totalH <= 0) return ByteArray(0)
         val rowBytes = (w + 7) / 8
         val widthMm = if (paperWidthMm >= 80 || w >= 576) 76 else 52
-        // Center 576px (72mm) cleanly on a 76mm (608-dot) printhead like XP-365B
-        val xOffset = if (widthMm == 76 && w <= 576) ((608 - w) / 2).coerceAtLeast(0) else 0
+        // 576 dots (72mm) fills the full printable width of 76/80mm printheads symmetrically —
+        // keep xOffset = 0 so left & right paper margins stay 100% balanced!
+        val xOffset = 0
 
         val out = ByteArrayOutputStream()
         var y = 0
@@ -661,30 +835,61 @@ object ThermalPrinter {
     ): ByteArray {
         val effMm = resolveEffectiveReceiptWidthMm(shop)
         val effMode = resolveEffectiveWorkMode(shop, workModeOverride)
-        val w = if (effMm >= 80) 576 else 384
-        val pad = if (w >= 576) 14 else 10
-        val innerW = w - pad * 2
-        val baseSize = when (shop.receiptFontSize) {
-            "COMPACT" -> if (w >= 576) 20f else 17f
-            "LARGE" -> if (w >= 576) 27f else 22f
-            else -> if (w >= 576) 23f else 19.5f
-        }
+        val rawLogo = if (shop.showLogo && shop.logoPath.isNotBlank()) {
+            MediaStoreHelper.loadBitmapUncached(shop.logoPath)
+        } else null
+        val reg = buildList {
+            if (shop.showBrn && shop.brn.isNotBlank()) add("BRN: ${shop.brn}")
+            if (shop.showTin && shop.tin.isNotBlank()) add("TIN: ${shop.tin}")
+        }.joinToString("  •  ")
+        val headerDetailCount = listOf(
+            shop.headerNote.isNotBlank(),
+            shop.showAddress && shop.address.isNotBlank(),
+            shop.showPhone && shop.phone.isNotBlank(),
+            reg.isNotBlank()
+        ).count { it }
+
+        val shopTitle = shop.name.ifBlank { "ZELVO" }
+        val spec = computeBalancedReceiptLayout(
+            paperWidthMm = effMm,
+            fontSizeMode = shop.receiptFontSize,
+            hasLogo = rawLogo != null,
+            logoSize = shop.logoSize,
+            headerDetailCount = headerDetailCount,
+            shopNameLength = shopTitle.length
+        )
+        val w = spec.widthPx
+        val pad = spec.sidePadPx
+        val innerW = spec.innerWidthPx
+        val baseSize = spec.baseFontPx
         val align = if (shop.headerAlign == "LEFT") Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_CENTER
         val cur = shop.currency
 
         val blocks = mutableListOf<Bitmap>()
-        fun addTextBlock(txt: String, size: Float, bold: Boolean = false, alignment: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL) {
+        fun addSpacer(heightPx: Int) {
+            if (heightPx <= 0) return
+            val b = Bitmap.createBitmap(w, heightPx, Bitmap.Config.ARGB_8888)
+            Canvas(b).drawColor(Color.WHITE)
+            blocks.add(b)
+        }
+        fun addTextBlock(
+            txt: String,
+            size: Float,
+            bold: Boolean = false,
+            alignment: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL,
+            extraBottomPx: Int = 4
+        ) {
             if (txt.isBlank()) return
             val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.BLACK; textSize = size
                 typeface = Typeface.create(Typeface.SANS_SERIF, if (bold) Typeface.BOLD else Typeface.NORMAL)
             }
-            val layout = StaticLayout.Builder.obtain(txt, 0, txt.length, tp, innerW).setAlignment(alignment).setLineSpacing(3f, 1f).build()
-            val b = Bitmap.createBitmap(w, layout.height + 4, Bitmap.Config.ARGB_8888)
+            val layout = StaticLayout.Builder.obtain(txt, 0, txt.length, tp, innerW).setAlignment(alignment).setLineSpacing(3.5f, 1f).build()
+            val b = Bitmap.createBitmap(w, layout.height + 2 + extraBottomPx.coerceAtLeast(0), Bitmap.Config.ARGB_8888)
             val c = Canvas(b); c.drawColor(Color.WHITE); c.translate(pad.toFloat(), 2f); layout.draw(c)
             blocks.add(b)
         }
-        fun addRow(left: String, right: String, size: Float, bold: Boolean = false) {
+        fun addRow(left: String, right: String, size: Float, bold: Boolean = false, extraBottomPx: Int = 4) {
             val lp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.BLACK; textSize = size
                 typeface = Typeface.create(Typeface.SANS_SERIF, if (bold) Typeface.BOLD else Typeface.NORMAL)
@@ -692,112 +897,116 @@ object ThermalPrinter {
             val rp = TextPaint(lp).apply { textAlign = Paint.Align.RIGHT }
             // Dynamically reserve exact width of the right price so long Sinhala/English item names wrap cleanly without ever overlapping!
             val rightW = rp.measureText(right).toInt()
-            val leftMaxW = (innerW - rightW - 10).coerceAtLeast((innerW * 0.42f).toInt())
+            val leftMaxW = (innerW - rightW - 12).coerceAtLeast((innerW * 0.42f).toInt())
             val safeLeft = left.ifBlank { " " }
             val leftLayout = StaticLayout.Builder.obtain(safeLeft, 0, safeLeft.length, lp, leftMaxW)
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setLineSpacing(2f, 1f)
+                .setLineSpacing(2.5f, 1f)
                 .build()
-            val rowH = maxOf(leftLayout.height + 4, (size * 1.42f).toInt())
+            val rowH = maxOf(leftLayout.height + 2, (size * 1.38f).toInt()) + extraBottomPx.coerceAtLeast(0)
             val b = Bitmap.createBitmap(w, rowH, Bitmap.Config.ARGB_8888)
             val c = Canvas(b); c.drawColor(Color.WHITE)
             c.save(); c.translate(pad.toFloat(), 2f); leftLayout.draw(c); c.restore()
             c.drawText(right, (w - pad).toFloat(), size + 2f, rp)
             blocks.add(b)
         }
-        fun addRule() {
-            val b = Bitmap.createBitmap(w, 12, Bitmap.Config.ARGB_8888)
+        fun addRule(solid: Boolean = false) {
+            val rh = spec.ruleHeightPx
+            val b = Bitmap.createBitmap(w, rh, Bitmap.Config.ARGB_8888)
             val c = Canvas(b); c.drawColor(Color.WHITE)
-            val p = Paint().apply { color = Color.BLACK; strokeWidth = 2f; pathEffect = DashPathEffect(floatArrayOf(6f, 5f), 0f) }
-            c.drawLine(pad.toFloat(), 6f, (w - pad).toFloat(), 6f, p)
+            val p = Paint().apply {
+                color = Color.BLACK
+                strokeWidth = if (solid) 2.5f else 2f
+                if (!solid) pathEffect = DashPathEffect(floatArrayOf(6f, 5f), 0f)
+            }
+            val midY = rh / 2f
+            c.drawLine(pad.toFloat(), midY, (w - pad).toFloat(), midY, p)
             blocks.add(b)
         }
 
-        // Logo auto-scaled cleanly to paper width
-        if (shop.showLogo && shop.logoPath.isNotBlank()) {
-            MediaStoreHelper.loadBitmapUncached(shop.logoPath)?.let { raw ->
-                val maxH = when (shop.logoSize) {
-                    "SMALL" -> if (w >= 576) 76 else 60
-                    "LARGE" -> if (w >= 576) 172 else 136
-                    else -> if (w >= 576) 124 else 98
-                }
-                val targetW = ((raw.width.toFloat() / raw.height.coerceAtLeast(1)) * maxH).toInt().coerceIn(48, innerW)
-                val b = Bitmap.createBitmap(w, maxH + 10, Bitmap.Config.ARGB_8888)
-                val c = Canvas(b); c.drawColor(Color.WHITE)
-                val left = if (shop.headerAlign == "LEFT") pad else (w - targetW) / 2
-                c.drawBitmap(raw, null, Rect(left, 4, left + targetW, maxH + 4), null)
-                raw.recycle()
-                blocks.add(b)
-            }
+        // Auto-trimmed, aspect-ratio-safe shop logo centered or left-aligned to match header
+        if (rawLogo != null) {
+            val fitted = prepareBalancedLogoBitmap(rawLogo, spec.logoMaxWidthPx, spec.logoMaxHeightPx)
+            if (fitted !== rawLogo) rawLogo.recycle()
+            val b = Bitmap.createBitmap(w, fitted.height + spec.logoBottomGapPx, Bitmap.Config.ARGB_8888)
+            val c = Canvas(b); c.drawColor(Color.WHITE)
+            val left = if (shop.headerAlign == "LEFT") pad else (w - fitted.width) / 2
+            c.drawBitmap(fitted, left.toFloat(), 0f, null)
+            fitted.recycle()
+            blocks.add(b)
         }
 
-        addTextBlock(shop.name.ifBlank { "ZELVO" }, baseSize + 6f, bold = true, alignment = align)
-        if (shop.headerNote.isNotBlank()) addTextBlock(shop.headerNote, baseSize - 2f, alignment = align)
-        if (shop.showAddress && shop.address.isNotBlank()) addTextBlock(shop.address, baseSize - 2f, alignment = align)
-        if (shop.showPhone && shop.phone.isNotBlank()) addTextBlock("Tel: ${shop.phone}", baseSize - 2f, alignment = align)
-        val reg = buildList {
-            if (shop.showBrn && shop.brn.isNotBlank()) add("BRN: ${shop.brn}")
-            if (shop.showTin && shop.tin.isNotBlank()) add("TIN: ${shop.tin}")
-        }.joinToString("  ")
-        if (reg.isNotBlank()) addTextBlock(reg, baseSize - 3f, alignment = align)
+        // Shop Header Block (auto-balanced spacing when minimal vs full details)
+        addTextBlock(shopTitle, spec.titleFontPx, bold = true, alignment = align, extraBottomPx = if (headerDetailCount == 0) spec.sectionGapPx else spec.headerLineGapPx)
+        if (shop.headerNote.isNotBlank()) addTextBlock(shop.headerNote, baseSize - 2f, alignment = align, extraBottomPx = spec.headerLineGapPx)
+        if (shop.showAddress && shop.address.isNotBlank()) addTextBlock(shop.address, baseSize - 2f, alignment = align, extraBottomPx = spec.headerLineGapPx)
+        if (shop.showPhone && shop.phone.isNotBlank()) addTextBlock("Tel: ${shop.phone}", baseSize - 2f, alignment = align, extraBottomPx = spec.headerLineGapPx)
+        if (reg.isNotBlank()) addTextBlock(reg, baseSize - 3f, alignment = align, extraBottomPx = spec.headerLineGapPx)
 
+        addSpacer(spec.sectionGapPx / 2)
         addRule()
-        addTextBlock("Invoice: ${sale.invoiceNumber}", baseSize - 1f, bold = true)
-        if (shop.showDateTime) addTextBlock("Date: ${Money.formatDateTime(sale.createdAt, shop.timeZone)}", baseSize - 2f)
-        if (shop.showCashier && sale.cashierName.isNotBlank()) addTextBlock("Cashier: ${sale.cashierName}", baseSize - 2f)
-        if (shop.showCustomer && sale.customerName.isNotBlank()) addTextBlock("Customer: ${sale.customerName}", baseSize - 2f)
-        if (sale.exchangeRefInvoiceNumber.isNotBlank()) addTextBlock("Exchange Ref: ${sale.exchangeRefInvoiceNumber}", baseSize - 2f)
+        addSpacer(2)
+        addTextBlock("Invoice: ${sale.invoiceNumber}", baseSize - 1f, bold = true, extraBottomPx = 3)
+        if (shop.showDateTime) addTextBlock("Date: ${Money.formatDateTime(sale.createdAt, shop.timeZone)}", baseSize - 2f, extraBottomPx = 3)
+        if (shop.showCashier && sale.cashierName.isNotBlank()) addTextBlock("Cashier: ${sale.cashierName}", baseSize - 2f, extraBottomPx = 3)
+        if (shop.showCustomer && sale.customerName.isNotBlank()) addTextBlock("Customer: ${sale.customerName}", baseSize - 2f, extraBottomPx = 3)
+        if (sale.exchangeRefInvoiceNumber.isNotBlank()) addTextBlock("Exchange Ref: ${sale.exchangeRefInvoiceNumber}", baseSize - 2f, extraBottomPx = 3)
         addRule()
+        addSpacer(2)
 
-        items.forEach { it ->
-            addRow(it.name, Money.formatPlain(it.totalCents), baseSize, bold = true)
+        items.forEachIndexed { idx, it ->
+            addRow(it.name, Money.formatPlain(it.totalCents), baseSize, bold = true, extraBottomPx = 2)
             val detail = "  ${Money.formatQty(it.qty)} ${it.unit} x ${Money.formatPlain(it.unitPriceCents)}" +
                 if (shop.showDiscounts && it.discountCents > 0L) "  (-${Money.formatPlain(it.discountCents)})" else ""
-            addTextBlock(detail, baseSize - 2.5f)
+            addTextBlock(detail, baseSize - 2.5f, extraBottomPx = if (idx == items.lastIndex) 4 else spec.itemGapPx)
         }
         addRule()
-        addRow("Subtotal", Money.format(sale.subtotalCents, cur), baseSize)
+        addSpacer(2)
+        addRow("Subtotal", Money.format(sale.subtotalCents, cur), baseSize, extraBottomPx = 4)
         val totalDisc = sale.itemDiscountCents + sale.billDiscountCents
-        if (shop.showDiscounts && totalDisc > 0L) addRow("Discount", "-${Money.format(totalDisc, cur)}", baseSize)
-        if (sale.taxCents > 0L) addRow("Tax (${shop.taxRate}%)", Money.format(sale.taxCents, cur), baseSize)
-        addRow("TOTAL", Money.format(sale.grandTotalCents, cur), baseSize + 3f, bold = true)
+        if (shop.showDiscounts && totalDisc > 0L) addRow("Discount", "-${Money.format(totalDisc, cur)}", baseSize, extraBottomPx = 4)
+        if (sale.taxCents > 0L) addRow("Tax (${shop.taxRate}%)", Money.format(sale.taxCents, cur), baseSize, extraBottomPx = 4)
+        addSpacer(4)
+        addRow("TOTAL", Money.format(sale.grandTotalCents, cur), baseSize + 3.5f, bold = true, extraBottomPx = 4)
 
         if (shop.showPaymentBreakdown) {
             addRule()
-            if (sale.cashPaidCents > 0L) addRow("Cash (${sale.paymentMethod})", Money.format(sale.cashPaidCents, cur), baseSize - 1f)
-            if (sale.cardPaidCents > 0L) addRow("Card", Money.format(sale.cardPaidCents, cur), baseSize - 1f)
-            if (sale.bankPaidCents > 0L) addRow("LankaQR / Bank", Money.format(sale.bankPaidCents, cur), baseSize - 1f)
-            if (sale.changeAmountCents > 0L) addRow("Change", Money.format(sale.changeAmountCents, cur), baseSize + 1f, bold = true)
-            if (sale.creditAmountCents > 0L) addRow("Balance Due", Money.format(sale.creditAmountCents, cur), baseSize + 1f, bold = true)
+            if (sale.cashPaidCents > 0L) addRow("Cash (${sale.paymentMethod})", Money.format(sale.cashPaidCents, cur), baseSize - 1f, extraBottomPx = 3)
+            if (sale.cardPaidCents > 0L) addRow("Card", Money.format(sale.cardPaidCents, cur), baseSize - 1f, extraBottomPx = 3)
+            if (sale.bankPaidCents > 0L) addRow("LankaQR / Bank", Money.format(sale.bankPaidCents, cur), baseSize - 1f, extraBottomPx = 3)
+            if (sale.changeAmountCents > 0L) addRow("Change", Money.format(sale.changeAmountCents, cur), baseSize + 1f, bold = true, extraBottomPx = 3)
+            if (sale.creditAmountCents > 0L) addRow("Balance Due", Money.format(sale.creditAmountCents, cur), baseSize + 1f, bold = true, extraBottomPx = 3)
         }
 
         addRule()
+        addSpacer(spec.sectionGapPx / 2)
         val totalQty = items.sumOf { it.qty }
-        addTextBlock("Items: ${items.size}  •  Qty: ${Money.formatQty(totalQty)}", baseSize - 2f, alignment = Layout.Alignment.ALIGN_CENTER)
+        addTextBlock("Items: ${items.size}  •  Qty: ${Money.formatQty(totalQty)}", baseSize - 2f, alignment = Layout.Alignment.ALIGN_CENTER, extraBottomPx = 5)
         if (shop.showDiscounts && totalDisc > 0L) {
-            addTextBlock("*** You Saved ${Money.format(totalDisc, cur)} ***", baseSize - 1f, bold = true, alignment = Layout.Alignment.ALIGN_CENTER)
+            addTextBlock("*** You Saved ${Money.format(totalDisc, cur)} ***", baseSize - 1f, bold = true, alignment = Layout.Alignment.ALIGN_CENTER, extraBottomPx = 5)
         }
         val footerText = when {
             shop.receiptFooter.isBlank() || shop.receiptFooter.trim() == "Thank you! Come again." ->
                 "ස්තූතියි! නැවත එන්න.\nThank you! Come again."
             else -> shop.receiptFooter
         }
-        addTextBlock(footerText, baseSize - 1f, alignment = Layout.Alignment.ALIGN_CENTER)
-        if (shop.showAppBranding) addTextBlock("Powered by ZELVO", baseSize - 4f, alignment = Layout.Alignment.ALIGN_CENTER)
+        addTextBlock(footerText, baseSize - 1f, alignment = Layout.Alignment.ALIGN_CENTER, extraBottomPx = 5)
+        if (shop.showAppBranding) addTextBlock("Powered by ZELVO", baseSize - 4f, alignment = Layout.Alignment.ALIGN_CENTER, extraBottomPx = 2)
 
-        val totalH = blocks.sumOf { it.height } + 24
+        val contentH = blocks.sumOf { it.height }
+        val totalH = spec.topMarginPx + contentH + spec.bottomPadPx
         val merged = Bitmap.createBitmap(w, totalH, Bitmap.Config.ARGB_8888)
         val mc = Canvas(merged); mc.drawColor(Color.WHITE)
-        var y = 6f
+        var y = spec.topMarginPx.toFloat()
         blocks.forEach { blk ->
             mc.drawBitmap(blk, 0f, y, null)
             y += blk.height
             blk.recycle()
         }
         val out = if (effMode == PrinterWorkMode.LABEL_TSPL) {
-            bitmapToTsplContinuousReceipt(merged, effMm)
+            bitmapToTsplContinuousReceipt(merged, effMm, tailMarginMm = 10)
         } else {
-            bitmapToEscPos(merged, feedLines = 4, cutPaper = true)
+            bitmapToEscPos(merged, feedLines = 3, cutPaper = true)
         }
         merged.recycle()
         return out
@@ -828,7 +1037,7 @@ object ThermalPrinter {
         return out.toByteArray()
     }
 
-    private fun bitmapToEscPos(bmp: Bitmap, feedLines: Int = 4, cutPaper: Boolean = true): ByteArray {
+    private fun bitmapToEscPos(bmp: Bitmap, feedLines: Int = 3, cutPaper: Boolean = true): ByteArray {
         val out = ByteArrayOutputStream()
         out.write(byteArrayOf(0x1B, 0x40))
         out.write(bitmapToEscPosRasterOnly(bmp))

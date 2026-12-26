@@ -134,9 +134,9 @@ export const ReceiptCustomizerView: React.FC<Props> = ({
             border: '1px solid #cbd5e1',
             borderTop: '4px solid var(--blue)',
             borderRadius: 14,
-            padding: '16px 14px',
             boxShadow: '0 8px 24px rgba(15,23,42,0.08)',
             fontSize: fontPx,
+            padding: `${draft.showLogo ? 18 : 22}px 18px 18px`,
             lineHeight: 1.4,
           }}
         >
@@ -145,10 +145,20 @@ export const ReceiptCustomizerView: React.FC<Props> = ({
               <img
                 src={logoData || '/zelvo-logo.png'}
                 alt="Logo"
-                style={{ height: logoH, objectFit: 'contain', marginBottom: 4 }}
+                style={{
+                  maxHeight: logoH,
+                  maxWidth: '68%',
+                  width: 'auto',
+                  height: 'auto',
+                  objectFit: 'contain',
+                  marginBottom: 6,
+                  display: draft.headerAlign === 'LEFT' ? 'inline-block' : 'block',
+                  marginLeft: draft.headerAlign === 'LEFT' ? 0 : 'auto',
+                  marginRight: draft.headerAlign === 'LEFT' ? 0 : 'auto',
+                }}
               />
             )}
-            <div style={{ fontSize: fontPx + 4, fontWeight: 900 }}>{draft.name || 'ZELVO'}</div>
+            <div style={{ fontSize: (draft.name || '').length > 24 ? fontPx + 2.5 : fontPx + 4, fontWeight: 900 }}>{draft.name || 'ZELVO'}</div>
             {draft.headerNote && <div>{draft.headerNote}</div>}
             {draft.showAddress && draft.address && <div>{draft.address}</div>}
             {draft.showPhone && draft.phone && <div>Tel: {draft.phone}</div>}
@@ -156,7 +166,7 @@ export const ReceiptCustomizerView: React.FC<Props> = ({
               <div style={{ fontSize: fontPx - 1.5, color: '#475569' }}>
                 {[draft.showBrn && draft.brn ? `BRN: ${draft.brn}` : '', draft.showTin && draft.tin ? `TIN: ${draft.tin}` : '']
                   .filter(Boolean)
-                  .join('  ')}
+                  .join('  •  ')}
               </div>
             )}
           </div>

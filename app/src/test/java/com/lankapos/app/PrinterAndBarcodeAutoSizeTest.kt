@@ -99,4 +99,33 @@ class PrinterAndBarcodeAutoSizeTest {
             assertTrue("Generated EAN-13 check digit must be valid: $code", BarcodeUtils.isValidEan13(code))
         }
     }
+
+    @Test
+    fun balancedReceiptLayout_clearsTearBarAndAdaptsToLogoAndFont() {
+        val minimal80 = ThermalPrinter.computeBalancedReceiptLayout(
+            paperWidthMm = 80, fontSizeMode = "NORMAL", hasLogo = false, logoSize = "MEDIUM",
+            headerDetailCount = 0, shopNameLength = 14
+        )
+        val withLogo80 = ThermalPrinter.computeBalancedReceiptLayout(
+            paperWidthMm = 80, fontSizeMode = "NORMAL", hasLogo = true, logoSize = "LARGE",
+            headerDetailCount = 3, shopNameLength = 34
+        )
+        val compact58 = ThermalPrinter.computeBalancedReceiptLayout(
+            paperWidthMm = 58, fontSizeMode = "COMPACT", hasLogo = true, logoSize = "MEDIUM",
+            headerDetailCount = 2, shopNameLength = 12
+        )
+
+        // Top margin drops bill cleanly below tear teeth (~8mm without logo, ~6mm with logo)
+        assertTrue(minimal80.topMarginPx >= 60)
+        assertTrue(withLogo80.topMarginPx in 44..56)
+        assertTrue(compact58.topMarginPx in 36..48)
+
+        // Long shop names auto-scale down smoothly
+        assertTrue(withLogo80.titleFontPx < minimal80.titleFontPx)
+
+        // Logo bounding box always stays cleanly within 68% of printable inner width
+        assertTrue(withLogo80.logoMaxWidthPx <= (withLogo80.innerWidthPx * 0.69f).toInt())
+        assertTrue(compact58.logoMaxWidthPx <= (compact58.innerWidthPx * 0.69f).toInt())
+        assertTrue(compact58.sectionGapPx < minimal80.sectionGapPx)
+    }
 }

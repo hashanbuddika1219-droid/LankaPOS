@@ -538,7 +538,7 @@ object ReceiptAndReportExporter {
         val pRight = Paint(pText).apply { textAlign = Paint.Align.RIGHT }
         val pBoldR = Paint(pRight).apply { typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
         val pLine = Paint().apply { color = Color.LTGRAY; strokeWidth = 1f }
-        var y = 40f
+        var y = 48f
 
         fun ensureSpace(needed: Float) {
             if (y + needed > pageH - 42f) {
@@ -554,12 +554,15 @@ object ReceiptAndReportExporter {
 
         if (shop.showLogo && shop.logoPath.isNotBlank()) {
             MediaStoreHelper.loadBitmapUncached(shop.logoPath)?.let { bmp ->
-                val lh = when (shop.logoSize) { "SMALL" -> 48; "LARGE" -> 92; else -> 68 }
-                val lw = ((bmp.width.toFloat() / bmp.height.coerceAtLeast(1)) * lh).toInt().coerceIn(48, 220)
+                val maxH = when (shop.logoSize) { "SMALL" -> 48f; "LARGE" -> 92f; else -> 68f }
+                val maxW = when (shop.logoSize) { "SMALL" -> 150f; "LARGE" -> 240f; else -> 195f }
+                val scale = minOf(maxW / bmp.width.coerceAtLeast(1), maxH / bmp.height.coerceAtLeast(1))
+                val lw = (bmp.width * scale).toInt().coerceAtLeast(24)
+                val lh = (bmp.height * scale).toInt().coerceAtLeast(24)
                 val left = if (shop.headerAlign == "LEFT") 40 else (pageW - lw) / 2
                 c.drawBitmap(bmp, null, Rect(left, y.toInt(), left + lw, y.toInt() + lh), null)
                 bmp.recycle()
-                y += lh + 16f
+                y += lh + 20f
             }
         }
         c.drawText(shop.name, xHeader, y, pTitle); y += 18f

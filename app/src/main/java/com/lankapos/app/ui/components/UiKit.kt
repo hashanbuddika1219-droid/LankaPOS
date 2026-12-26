@@ -380,6 +380,23 @@ fun ReceiptPreviewCard(
         else -> shop.receiptFooter
     }
 
+    val shopTitle = shop.name.ifBlank { "My Shop" }
+    val titleBonusSp = when {
+        shopTitle.length > 26 -> 2.5f
+        shopTitle.length > 18 -> 3.5f
+        else -> 4.5f
+    }
+    val hasHeaderDetails = shop.headerNote.isNotBlank() ||
+        (shop.showAddress && shop.address.isNotBlank()) ||
+        (shop.showPhone && shop.phone.isNotBlank()) ||
+        (shop.showBrn && shop.brn.isNotBlank()) ||
+        (shop.showTin && shop.tin.isNotBlank())
+    val topPadDp = when {
+        logoBmp != null -> 18.dp
+        !hasHeaderDetails -> 22.dp
+        else -> 20.dp
+    }
+
     Surface(
         color = Color.White,
         shape = RoundedCornerShape(16.dp),
@@ -398,7 +415,7 @@ fun ReceiptPreviewCard(
                     .background(BrandBlue)
             )
             Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = topPadDp, bottom = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = headerHoriz) {
@@ -408,15 +425,16 @@ fun ReceiptPreviewCard(
                             contentDescription = "Shop Logo",
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
-                                .height(logoHeightDp)
+                                .heightIn(max = logoHeightDp)
+                                .fillMaxWidth(0.68f)
                                 .clip(RoundedCornerShape(4.dp))
-                                .padding(bottom = 4.dp)
+                                .padding(bottom = 6.dp)
                         )
                     }
                     Text(
-                        text = shop.name.ifBlank { "My Shop" },
+                        text = shopTitle,
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = (baseSp + 4.5f).sp,
+                        fontSize = (baseSp + titleBonusSp).sp,
                         color = Color(0xFF0F172A),
                         textAlign = headerAlign
                     )
@@ -438,7 +456,7 @@ fun ReceiptPreviewCard(
                     }
                 }
 
-                HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(vertical = 4.dp))
+                HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(vertical = 6.dp))
 
                 // Two-column metadata header + crisp PAID / CREDIT badge
                 Row(
