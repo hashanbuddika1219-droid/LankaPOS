@@ -1,9 +1,9 @@
 {
   "app": "ZELVO",
-  "version": "1.13.0",
-  "versionCode": 23,
-  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.13.0/ZELVO.apk",
+  "version": "1.13.1",
+  "versionCode": 24,
+  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.13.1/ZELVO.apk",
   "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
-  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.13.0",
-  "notes": "Sales Rep & 4-Digit Referral Partner System: Unique 4-digit Rep Codes, Shop Registration Code Entry, Dedicated Sales Rep Portal & Owner Rep Manager."
+  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.13.1",
+  "notes": "Universal Pro Barcode Scanner: Dual-Engine ML Kit ALL_FORMATS + Auto-Zoom + 1080p Tap-to-Focus + ZXing Multi-Orientation/Inverted/DataBar Fallback + 1-Tap Offline 123 Printed-Code OCR Reader for fake/damaged packaging barcodes."
 }

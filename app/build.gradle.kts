@@ -17,8 +17,8 @@ android {
         applicationId = "com.lankapos.app"
         minSdk = 24
         targetSdk = 37
-        versionCode = 23
-        versionName = "1.13.0"
+        versionCode = 24
+        versionName = "1.13.1"
 
         val gsFile = file("google-services.json")
         val extractedWebClientId = if (gsFile.exists()) {
@@ -116,6 +116,7 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
     implementation(libs.mlkit.barcode.scanning)
+    implementation(libs.mlkit.text.recognition)
     implementation(libs.zxing.core)
 
     implementation(platform(libs.firebase.bom))
