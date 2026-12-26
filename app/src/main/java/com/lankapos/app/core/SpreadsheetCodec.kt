@@ -621,6 +621,300 @@ render();
         return html.toByteArray(Charsets.UTF_8)
     }
 
+    // =========================================================================
+    // TUITION STUDENTS — BULK IMPORT (.xlsx / .csv) & SEPARATE SAMPLE TEMPLATES
+    // =========================================================================
+
+    data class StudentImportRow(
+        val name: String,
+        val studentCode: String = "",
+        val grade: String = "",
+        val classNames: List<String> = emptyList(),
+        val parentName: String = "",
+        val parentPhone: String = "",
+        val phone: String = "",
+        val schoolName: String = "",
+        val feeConcessionPercent: Double = 0.0,
+        val notes: String = ""
+    )
+
+    data class StudentImportParseResult(
+        val rows: List<StudentImportRow>,
+        val skipped: Int,
+        val errors: List<String>
+    )
+
+    fun parseStudentsFromBytes(bytes: ByteArray, fileName: String = ""): StudentImportParseResult {
+        if (bytes.isEmpty()) return StudentImportParseResult(emptyList(), 0, listOf("Selected file is empty."))
+        val rawRows = if (isZipBytes(bytes) || fileName.lowercase().endsWith(".xlsx")) {
+            runCatching { parseXlsxToRows(bytes) }.getOrElse { err ->
+                return StudentImportParseResult(emptyList(), 0, listOf("Could not read Excel (.xlsx): ${err.localizedMessage ?: "Invalid format"}"))
+            }
+        } else {
+            CsvCodec.parseRawCsvToRows(bytes.toString(Charsets.UTF_8))
+        }
+        return parseStudentRecords(rawRows)
+    }
+
+    fun parseStudentRecords(rawRecords: List<List<String>>): StudentImportParseResult {
+        val records = rawRecords.filter { row -> row.any { it.isNotBlank() } }
+        if (records.isEmpty()) return StudentImportParseResult(emptyList(), 0, listOf("File is empty."))
+
+        val headerRowIdx = records.indexOfFirst { row ->
+            val lower = row.map { it.trim().lowercase() }
+            lower.any { cell ->
+                cell == "student name" || cell == "member name" || cell == "name" ||
+                    cell == "full name" || cell.contains("student name") || cell.contains("ළමයා") || cell == "නම"
+            }
+        }.let { if (it >= 0) it else 0 }
+
+        val header = records[headerRowIdx].map { it.trim().lowercase() }
+
+        fun col(vararg aliases: String): Int {
+            for (alias in aliases) {
+                val exact = header.indexOfFirst { it == alias }
+                if (exact >= 0) return exact
+            }
+            for (alias in aliases) {
+                val partial = header.indexOfFirst { it.contains(alias) }
+                if (partial >= 0) return partial
+            }
+            return -1
+        }
+
+        val iName = col("student name", "member name", "full name", "name", "ළමයාගේ නම", "සිසුවාගේ නම", "නම")
+        if (iName < 0) {
+            return StudentImportParseResult(
+                emptyList(),
+                (records.size - 1).coerceAtLeast(0),
+                listOf("Missing 'Student Name' / 'Name' column. Please use the ZELVO Student sample template.")
+            )
+        }
+        val iCode = col("student id", "student code", "member id", "id code", "barcode", "index no", "admission no", "code", "id")
+        val iGrade = col("grade", "batch", "year", "ශ්‍රේණිය")
+        val iClass = col("class name", "classes", "class", "subject", "plan", "enrolled", "පන්තිය")
+        val iParentName = col("parent name", "guardian name", "parent", "guardian", "දෙමාපිය නම")
+        val iParentPhone = col("parent phone", "parent whatsapp", "guardian phone", "whatsapp", "දෙමාපිය දුරකථන")
+        val iPhone = col("student phone", "phone", "mobile", "tel", "contact", "දුරකථන")
+        val iSchool = col("school name", "school", "institute", "පාසල")
+        val iCard = col("fee card", "card type", "concession", "discount", "කාඩ්")
+        val iNotes = col("notes", "note", "remarks", "address", "සටහන්")
+
+        fun parseConcession(raw: String): Double {
+            val v = raw.trim().lowercase()
+            if (v.isEmpty()) return 0.0
+            return when {
+                v.contains("free") || v.contains("නොමිලේ") -> 100.0
+                v.contains("half") || v.contains("භාග") -> 50.0
+                v.contains("full") -> 0.0
+                else -> v.replace("%", "").trim().toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 0.0
+            }
+        }
+
+        val parsed = mutableListOf<StudentImportRow>()
+        var skipped = 0
+        for (idx in (headerRowIdx + 1) until records.size) {
+            val r = records[idx]
+            fun str(c: Int): String = if (c in r.indices) r[c].trim() else ""
+            val name = str(iName)
+            if (name.isBlank()) {
+                skipped++
+                continue
+            }
+            val classList = str(iClass)
+                .split(",", ";", "|")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            val pPhone = str(iParentPhone)
+            val sPhone = str(iPhone)
+            parsed += StudentImportRow(
+                name = name.take(120),
+                studentCode = str(iCode).take(40),
+                grade = str(iGrade).take(50),
+                classNames = classList,
+                parentName = str(iParentName).take(100),
+                parentPhone = pPhone.take(30),
+                phone = sPhone.ifBlank { pPhone }.take(30),
+                schoolName = str(iSchool).take(120),
+                feeConcessionPercent = parseConcession(str(iCard)),
+                notes = str(iNotes).take(250)
+            )
+        }
+        return StudentImportParseResult(parsed, skipped, emptyList())
+    }
+
+    fun buildExcelStudentTemplateXlsx(classNames: List<String> = emptyList()): ByteArray {
+        val c1 = classNames.getOrNull(0)?.takeIf { it.isNotBlank() } ?: "Grade 11 Mathematics"
+        val c2 = classNames.getOrNull(1)?.takeIf { it.isNotBlank() } ?: "Grade 11 Science"
+        val headers = listOf(
+            "Student Name",
+            "Student ID",
+            "Grade",
+            "Class Name",
+            "Parent Name",
+            "Parent Phone",
+            "Student Phone",
+            "School",
+            "Fee Card",
+            "Notes"
+        )
+        val sampleRows = listOf(
+            listOf("Kavindu Perera (කවිඳු පෙරේරා)", "", "Grade 11 (O/L)", c1, "Mr. Sunil Perera", "0771234567", "0771234567", "Royal College", "Full Fee", ""),
+            listOf("Nethmi Fernando (නෙත්මි ප්‍රනාන්දු)", "", "Grade 11 (O/L)", "$c1, $c2", "Mrs. Kumari Fernando", "0712345678", "", "Visakha Vidyalaya", "Half Card (50%)", "Sibling discount"),
+            listOf("Dinithi Silva (දිනිති සිල්වා)", "ST2001", "Grade 11 (O/L)", c1, "Mr. Ruwan Silva", "0763456789", "0763456789", "Ananda Balika", "Free Card (100%)", "Scholarship"),
+            listOf("Tharindu Jayasinghe", "", "2027 A/L", c2, "Mrs. Malani", "0784567890", "", "Nalanda College", "Full Fee", "")
+        )
+        val guideRows = listOf(
+            listOf("Student Name*", "Required (අනිවාර්යයි)", "සිසුවාගේ නම English හෝ සිංහලෙන් ලියන්න."),
+            listOf("Student ID", "Optional", "හිස්ව තැබුවොත් ZELVO මගින් ST1001, ST1002... ඉබේම සාදයි."),
+            listOf("Grade", "Optional", "උදා: Grade 10 (O/L), Grade 11 (O/L), 2027 A/L"),
+            listOf("Class Name", "Recommended", "පන්ති නම (පන්ති කිහිපයක් නම් කොමා ',' දමා ලියන්න). නැති පන්ති ZELVO auto සාදයි!"),
+            listOf("Parent Phone", "Recommended", "දෙමාපිය WhatsApp අංකය (0771234567) — ගාස්තු මතක් කිරීම් සඳහා."),
+            listOf("Fee Card", "Optional", "Full Fee / Half Card (50%) / Free Card (100%) හෝ 0–100 අගයක්.")
+        )
+        return writeMultiSheetXlsx(
+            listOf(
+                XlsxSheet("Students", headers, sampleRows),
+                XlsxSheet("Guide (උපදෙස්)", listOf("Column", "Status", "Instructions (සිංහල උපදෙස්)"), guideRows)
+            )
+        )
+    }
+
+    fun buildPhoneCompactStudentTemplateXlsx(classNames: List<String> = emptyList()): ByteArray {
+        val c1 = classNames.getOrNull(0)?.takeIf { it.isNotBlank() } ?: "Grade 11 Mathematics"
+        val headers = listOf("Student Name", "Grade", "Class Name", "Parent Phone", "Fee Card")
+        val sampleRows = listOf(
+            listOf("Kavindu Perera", "Grade 11 (O/L)", c1, "0771234567", "Full Fee"),
+            listOf("Nethmi Fernando", "Grade 11 (O/L)", c1, "0712345678", "Half Card"),
+            listOf("Dinithi Silva", "Grade 11 (O/L)", c1, "0763456789", "Free Card")
+        )
+        return writeSingleSheetXlsx("Phone Students", headers, sampleRows)
+    }
+
+    fun buildPhoneEasyFillStudentsHtml(instituteName: String, classNames: List<String>): ByteArray {
+        val classesJson = (classNames.filter { it.isNotBlank() }.ifEmpty { listOf("Grade 11 Mathematics", "Grade 11 Science", "O/L English") })
+            .distinct()
+            .joinToString(",") { "\"${escJs(it)}\"" }
+        val gradesJson = BusinessProfileCatalog.TUITION_GRADES.joinToString(",") { "\"${escJs(it)}\"" }
+        val safeShop = escHtml(instituteName.ifBlank { "ZELVO Academy" })
+
+        val html = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>ZELVO — Phone Easy Student Fill</title>
+<style>
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+  body { margin: 0; background: #f1f5f9; color: #0f172a; padding-bottom: 92px; }
+  .top { background: linear-gradient(135deg, #1d4ed8, #2563eb); color: #fff; padding: 16px; position: sticky; top: 0; z-index: 10; box-shadow: 0 2px 10px rgba(0,0,0,0.12); }
+  .top h1 { margin: 0; font-size: 18px; font-weight: 800; }
+  .top p { margin: 4px 0 0; font-size: 12px; opacity: 0.92; }
+  .wrap { padding: 12px; max-width: 640px; margin: 0 auto; }
+  .guide { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 12px; padding: 11px 12px; font-size: 12.5px; color: #1e3a8a; margin-bottom: 12px; line-height: 1.45; }
+  .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 12px; margin-bottom: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
+  .card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .badge { background: #dbeafe; color: #1d4ed8; font-weight: 800; font-size: 12px; padding: 3px 9px; border-radius: 999px; }
+  .del { background: #fee2e2; color: #dc2626; border: none; border-radius: 8px; padding: 5px 10px; font-size: 12px; font-weight: 700; cursor: pointer; }
+  label { display: block; font-size: 11px; font-weight: 700; color: #475569; margin: 6px 0 3px; }
+  input, select { width: 100%; padding: 10px 11px; border: 1.5px solid #cbd5e1; border-radius: 10px; font-size: 14px; background: #fff; color: #0f172a; }
+  input:focus, select:focus { outline: none; border-color: #2563eb; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; border-top: 1px solid #e2e8f0; padding: 10px 12px; display: flex; gap: 8px; z-index: 20; }
+  .btn { flex: 1; padding: 13px 12px; border: none; border-radius: 12px; font-size: 14px; font-weight: 800; cursor: pointer; }
+  .btn-add { background: #eff6ff; color: #1d4ed8; border: 1.5px solid #93c5fd; }
+  .btn-save { background: #059669; color: #fff; flex: 1.4; }
+  .toast { position: fixed; top: 72px; left: 50%; transform: translateX(-50%); background: #0f172a; color: #fff; padding: 9px 16px; border-radius: 999px; font-size: 12.5px; font-weight: 700; display: none; z-index: 30; }
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>🎓 $safeShop — Phone Student Fill</h1>
+  <p>පෝන් එකෙන්ම සිසුන් ටික Fill කරලා එක පාර ZELVO ඇප් එකට Import කරන්න</p>
+</div>
+<div class="toast" id="toast"></div>
+<div class="wrap">
+  <div class="guide">
+    <strong>භාවිතා කරන විදිහ:</strong><br>
+    1. පහළ Default Class/Grade තෝරලා <strong>+ Next Student</strong> ඔබමින් සිසුන් ඇඩ් කරන්න.<br>
+    2. <strong>Save Import File (.csv)</strong> ඔබන්න.<br>
+    3. ZELVO ඇප් එකේ <strong>Students → Excel / Import</strong> වෙත ගොස් ඒ file එක තෝරන්න!
+  </div>
+  <div class="card">
+    <div class="grid2">
+      <div><label>Default Class</label><select id="defClass" onchange="applyDef()"></select></div>
+      <div><label>Default Grade</label><select id="defGrade" onchange="applyDef()"></select></div>
+    </div>
+  </div>
+  <div id="list"></div>
+</div>
+<div class="bar">
+  <button class="btn btn-add" onclick="addRow()">+ Next Student</button>
+  <button class="btn btn-save" onclick="downloadCsv()">Save Import File (<span id="cnt">0</span>)</button>
+</div>
+<script>
+const CLASSES = [$classesJson];
+const GRADES = [$gradesJson];
+const CARDS = ['Full Fee','Half Card (50%)','Free Card (100%)'];
+const defClassEl = document.getElementById('defClass');
+const defGradeEl = document.getElementById('defGrade');
+CLASSES.forEach(c => { const o = document.createElement('option'); o.value = c; o.textContent = c; defClassEl.appendChild(o); });
+GRADES.forEach(g => { const o = document.createElement('option'); o.value = g; o.textContent = g; if (g.includes('11')) o.selected = true; defGradeEl.appendChild(o); });
+
+let students = [
+  { name:'', code:'', grade: defGradeEl.value, cls: defClassEl.value, parentName:'', parentPhone:'', school:'', card:'Full Fee' }
+];
+function esc(v){ return String(v||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;'); }
+function csvEsc(v){ return '"' + String(v||'').replace(/"/g,'""') + '"'; }
+function showToast(m){ const t=document.getElementById('toast'); t.textContent=m; t.style.display='block'; setTimeout(()=>t.style.display='none',2800); }
+function applyDef(){ if(students.length===1 && !students[0].name){ students[0].cls=defClassEl.value; students[0].grade=defGradeEl.value; render(); } }
+function addRow(){
+  students.push({ name:'', code:'', grade: defGradeEl.value, cls: defClassEl.value, parentName:'', parentPhone:'', school:'', card:'Full Fee' });
+  render();
+  setTimeout(()=>window.scrollTo({top:document.body.scrollHeight,behavior:'smooth'}),60);
+}
+function delRow(i){ if(students.length===1){ students[0].name=''; render(); return; } students.splice(i,1); render(); }
+function upd(i,k,v){ students[i][k]=v; updateCount(); }
+function updateCount(){ document.getElementById('cnt').textContent = students.filter(s=>(s.name||'').trim().length>0).length; }
+function render(){
+  const root=document.getElementById('list');
+  root.innerHTML='';
+  students.forEach((s,i)=>{
+    const cOpts=Array.from(new Set([s.cls,...CLASSES])).map(c=>'<option value="'+esc(c)+'"'+(s.cls===c?' selected':'')+'>'+esc(c)+'</option>').join('');
+    const gOpts=Array.from(new Set([s.grade,...GRADES])).map(g=>'<option value="'+esc(g)+'"'+(s.grade===g?' selected':'')+'>'+esc(g)+'</option>').join('');
+    const kOpts=CARDS.map(k=>'<option value="'+esc(k)+'"'+(s.card===k?' selected':'')+'>'+esc(k)+'</option>').join('');
+    const d=document.createElement('div'); d.className='card';
+    d.innerHTML='<div class="card-head"><span class="badge">Student #'+(i+1)+'</span><button class="del" onclick="delRow('+i+')">Remove</button></div>'+
+      '<label>Student Name *</label><input placeholder="e.g. Kavindu Perera" value="'+esc(s.name)+'" oninput="upd('+i+',\'name\',this.value)">'+
+      '<div class="grid2"><div><label>Parent WhatsApp / Phone</label><input type="tel" placeholder="0771234567" value="'+esc(s.parentPhone)+'" oninput="upd('+i+',\'parentPhone\',this.value)"></div>'+
+      '<div><label>Student ID (Auto if blank)</label><input placeholder="ST1001" value="'+esc(s.code)+'" oninput="upd('+i+',\'code\',this.value)"></div></div>'+
+      '<div class="grid2"><div><label>Class</label><select onchange="upd('+i+',\'cls\',this.value)">'+cOpts+'</select></div>'+
+      '<div><label>Grade</label><select onchange="upd('+i+',\'grade\',this.value)">'+gOpts+'</select></div></div>'+
+      '<div class="grid2"><div><label>School</label><input placeholder="School name" value="'+esc(s.school)+'" oninput="upd('+i+',\'school\',this.value)"></div>'+
+      '<div><label>Fee Card</label><select onchange="upd('+i+',\'card\',this.value)">'+kOpts+'</select></div></div>';
+    root.appendChild(d);
+  });
+  updateCount();
+}
+function downloadCsv(){
+  const valid=students.filter(s=>(s.name||'').trim().length>0);
+  if(!valid.length){ showToast('Please enter at least 1 student name!'); return; }
+  const hdr=['Student Name','Student ID','Grade','Class Name','Parent Name','Parent Phone','Student Phone','School','Fee Card','Notes'];
+  const lines=[hdr.map(csvEsc).join(',')];
+  valid.forEach(s=>lines.push([s.name.trim(),s.code.trim(),s.grade,s.cls,s.parentName,s.parentPhone.trim(),s.parentPhone.trim(),s.school.trim(),s.card,''].map(csvEsc).join(',')));
+  const blob=new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
+  const fn='ZELVO-Phone-Students-'+valid.length+'.csv';
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=fn; document.body.appendChild(a); a.click();
+  setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1500);
+  showToast('Saved '+valid.length+' students! Import '+fn+' in ZELVO ✓');
+}
+render();
+</script>
+</body>
+</html>"""
+        return html.toByteArray(Charsets.UTF_8)
+    }
+
     private fun firstChildText(parent: Element, tag: String): String {
         val nodes = parent.getElementsByTagName(tag)
         return if (nodes.length > 0) nodes.item(0).textContent.orEmpty() else ""

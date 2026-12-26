@@ -437,6 +437,9 @@ interface TuitionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertStudent(student: TuitionStudentEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertStudentsBatch(students: List<TuitionStudentEntity>)
+
     @Query("UPDATE tuition_students SET active = 0, updatedAt = :now WHERE id = :id")
     suspend fun archiveStudent(id: String, now: Long)
 

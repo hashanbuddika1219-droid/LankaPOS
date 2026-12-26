@@ -171,6 +171,81 @@ object ReceiptAndReportExporter {
         )
     }
 
+    fun exportStudentsExcelXlsx(
+        context: Context,
+        students: List<TuitionStudentEntity>,
+        classes: List<TuitionClassEntity>
+    ): Result<Boolean> {
+        val classMap = classes.associateBy { it.id }
+        val headers = listOf("Student Name", "Student ID", "Grade", "Class Name", "Parent Name", "Parent Phone", "Student Phone", "School", "Fee Card", "Notes")
+        val rows = students.map { st ->
+            val clsNames = com.lankapos.app.core.TuitionHelpers.parseEnrolledClassIds(st.enrolledClassIds)
+                .mapNotNull { classMap[it]?.name }
+                .joinToString(", ")
+            listOf(
+                st.name,
+                st.studentCode,
+                st.grade,
+                clsNames,
+                st.parentName,
+                st.parentPhone,
+                st.phone,
+                st.schoolName,
+                com.lankapos.app.core.TuitionHelpers.concessionLabel(st.feeConcessionPercent),
+                st.notes
+            )
+        }
+        val bytes = com.lankapos.app.core.SpreadsheetCodec.writeSingleSheetXlsx(
+            sheetName = "Students",
+            headers = headers,
+            rows = rows
+        )
+        return saveAndShareBytes(
+            context = context,
+            fileName = "ZELVO-Students-${students.size}.xlsx",
+            bytes = bytes,
+            mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            chooserTitle = "Save / Share Students Excel (.xlsx)"
+        )
+    }
+
+    fun downloadExcelStudentTemplate(context: Context, classNames: List<String>): Result<Boolean> {
+        val bytes = com.lankapos.app.core.SpreadsheetCodec.buildExcelStudentTemplateXlsx(classNames)
+        return saveAndShareBytes(
+            context = context,
+            fileName = "ZELVO-Excel-Student-Template.xlsx",
+            bytes = bytes,
+            mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            chooserTitle = "Save / Open Excel Student Template"
+        )
+    }
+
+    fun downloadPhoneCompactStudentTemplate(context: Context, classNames: List<String>): Result<Boolean> {
+        val bytes = com.lankapos.app.core.SpreadsheetCodec.buildPhoneCompactStudentTemplateXlsx(classNames)
+        return saveAndShareBytes(
+            context = context,
+            fileName = "ZELVO-Phone-Student-Sheet.xlsx",
+            bytes = bytes,
+            mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            chooserTitle = "Save / Open Phone Student Sheet"
+        )
+    }
+
+    fun downloadPhoneEasyFillStudentsForm(
+        context: Context,
+        shopName: String,
+        classNames: List<String>
+    ): Result<Boolean> {
+        val bytes = com.lankapos.app.core.SpreadsheetCodec.buildPhoneEasyFillStudentsHtml(shopName, classNames)
+        return saveAndShareBytes(
+            context = context,
+            fileName = "ZELVO-Phone-Student-Fill.html",
+            bytes = bytes,
+            mime = "text/html",
+            chooserTitle = "Open in Chrome / Save Phone Student Fill Form"
+        )
+    }
+
     fun shareCategoryReportWhatsApp(
         context: Context,
         shop: ShopEntity,

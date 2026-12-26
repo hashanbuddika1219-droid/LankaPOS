@@ -1,9 +1,9 @@
 {
   "app": "ZELVO",
-  "version": "1.12.0",
-  "versionCode": 21,
-  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.12.0/ZELVO.apk",
+  "version": "1.12.1",
+  "versionCode": 22,
+  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.12.1/ZELVO.apk",
   "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
-  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.12.0",
-  "notes": "38+ World Business Type Arrow Dropdown, Auto-Customize Workspace & Dedicated Tuition Class Mode (Students, QR Attendance, Monthly Fees & ID Cards)."
+  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.12.1",
+  "notes": "Tuition Rapid Full-Screen Student Add, Excel & Phone Bulk Import Templates, Auto Class Creation & Bulk ID Sticker Printing."
 }

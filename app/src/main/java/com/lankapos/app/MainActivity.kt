@@ -504,6 +504,8 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             feePayments = tuitionFeePayments,
                             barcodeLabelConfig = barcodeLabelConfig,
                             onSaveStudent = vm::saveTuitionStudent,
+                            onSaveStudentsBatch = vm::saveTuitionStudentsBatch,
+                            onImportStudentsSpreadsheet = vm::importTuitionStudentsSpreadsheet,
                             onDeleteStudent = vm::archiveTuitionStudent,
                             onOpenScannerForId = { cb -> scanTarget = cb; showScanner = true },
                             onOpenStudentFees = { cid ->

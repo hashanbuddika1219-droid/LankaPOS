@@ -32,7 +32,7 @@ data class CsvParseResult(
 object CsvCodec {
     private const val UTF8_BOM = "\uFEFF"
 
-    fun parseProducts(rawCsv: String): CsvParseResult {
+    fun parseRawCsvToRows(rawCsv: String): List<List<String>> {
         val cleaned = rawCsv.removePrefix(UTF8_BOM)
         val firstLine = cleaned.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
         val delim = when {
@@ -40,7 +40,11 @@ object CsvCodec {
             firstLine.count { it == ';' } > firstLine.count { it == ',' } -> ';'
             else -> ','
         }
-        val records = parseRfc4180(cleaned, delim)
+        return parseRfc4180(cleaned, delim)
+    }
+
+    fun parseProducts(rawCsv: String): CsvParseResult {
+        val records = parseRawCsvToRows(rawCsv)
         return parseProductRecords(records)
     }
 

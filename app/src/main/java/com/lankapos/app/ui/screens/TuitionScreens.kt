@@ -4,12 +4,18 @@ import android.content.Intent
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import java.util.UUID
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1408,6 +1415,8 @@ fun TuitionStudentsScreen(
     feePayments: List<TuitionFeePaymentEntity>,
     barcodeLabelConfig: BarcodeLabelConfig,
     onSaveStudent: (TuitionStudentEntity) -> Unit,
+    onSaveStudentsBatch: (List<TuitionStudentEntity>) -> Unit = { list -> list.forEach(onSaveStudent) },
+    onImportStudentsSpreadsheet: (ByteArray, String, String) -> Unit = { _, _, _ -> },
     onDeleteStudent: (String) -> Unit,
     onOpenScannerForId: ((String) -> Unit) -> Unit,
     onOpenStudentFees: (String) -> Unit,
@@ -1419,10 +1428,34 @@ fun TuitionStudentsScreen(
     val monthKey = remember { TuitionHelpers.currentMonthKey() }
     var search by remember { mutableStateOf("") }
     var classFilterId by remember { mutableStateOf("") }
+    var showRapidAdd by remember { mutableStateOf(false) }
+    var showBulkImportDialog by remember { mutableStateOf(false) }
     var showEditor by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<TuitionStudentEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<TuitionStudentEntity?>(null) }
     var idCardTarget by remember { mutableStateOf<TuitionStudentEntity?>(null) }
+    var printingBulkIds by remember { mutableStateOf(false) }
+
+    val studentImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                val fileName = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                } ?: uri.lastPathSegment.orEmpty()
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+                bytes to fileName
+            }.onSuccess { (bytes, fname) ->
+                if (bytes.isEmpty()) {
+                    onNotify("Selected file is empty")
+                } else {
+                    showBulkImportDialog = false
+                    onImportStudentsSpreadsheet(bytes, fname, classFilterId)
+                }
+            }.onFailure {
+                onNotify("Could not read file: ${it.localizedMessage ?: "Permission denied"}")
+            }
+        }
+    }
 
     val classMap = remember(classes) { classes.associateBy { it.id } }
     val paidPairs = remember(feePayments, monthKey) {
@@ -1441,13 +1474,72 @@ fun TuitionStudentsScreen(
         }
     }
 
+    // Full-Screen Rapid Student Entry Mode (stays open until user explicitly exits!)
+    if (showRapidAdd) {
+        RapidStudentEntryScreen(
+            shopId = shop.id,
+            terms = terms,
+            classes = classes,
+            initialClassId = classFilterId,
+            onScanId = onOpenScannerForId,
+            onSaveBatch = onSaveStudentsBatch,
+            onNotify = onNotify,
+            onClose = { showRapidAdd = false }
+        )
+        return
+    }
+
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(Modifier.fillMaxSize()) {
             Surface(color = MaterialTheme.colorScheme.surface) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("${terms.partyPlural} (සිසුන්)", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold))
-                        StatusBadge("${students.size} Total", BrandBlue, BrandBlueSoft)
+                        Column(Modifier.weight(1f)) {
+                            Text("${terms.partyPlural} (සිසුන්)", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold))
+                            Text("${students.size} registered • Rapid Add & Excel/Phone Import", style = MaterialTheme.typography.labelSmall, color = InkSubtle)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (filtered.isNotEmpty()) {
+                                IconButton(
+                                    enabled = !printingBulkIds,
+                                    onClick = {
+                                        printingBulkIds = true
+                                        scope.launch {
+                                            val jobs = filtered.map { st ->
+                                                val p = ProductEntity(id = st.id, shopId = shop.id, name = st.name, barcode = st.studentCode, unit = st.grade)
+                                                BarcodePrintJobItem(p, st.studentCode, 1)
+                                            }
+                                            ThermalPrinter.printBarcodeLabels(
+                                                context,
+                                                shop,
+                                                jobs,
+                                                barcodeLabelConfig.copy(showShopName = true, showPrice = false, showBarcodeText = true)
+                                            ).onSuccess {
+                                                onNotify("Printed ${jobs.size} ${terms.partySingular} ID stickers ✓")
+                                            }.onFailure {
+                                                onNotify(it.localizedMessage ?: "Connect sticker printer in Printer Setup")
+                                            }
+                                            printingBulkIds = false
+                                        }
+                                    }
+                                ) {
+                                    Icon(Icons.Default.QrCode2, "Print All ID Stickers", tint = EmeraldPay)
+                                }
+                            }
+                            FilledTonalButton(
+                                onClick = { showBulkImportDialog = true },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = BrandBlueSoft,
+                                    contentColor = BrandBlueDark
+                                )
+                            ) {
+                                Icon(Icons.Default.TableChart, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Excel / Import", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                            }
+                        }
                     }
                     OutlinedTextField(
                         value = search,
@@ -1474,7 +1566,26 @@ fun TuitionStudentsScreen(
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
 
             if (filtered.isEmpty()) {
-                EmptyBox(Icons.Default.People, "No ${terms.partyPlural} yet", "Tap '+ Add ${terms.partySingular}' to enroll students & auto-generate scannable ID codes.")
+                Column(
+                    Modifier.fillMaxSize().padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    EmptyBox(Icons.Default.People, "No ${terms.partyPlural} yet", "Tap '+ Add ${terms.partyPlural}' for rapid continuous entry, or 'Excel / Import' to upload your class list at once!")
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { showRapidAdd = true }) {
+                            Icon(Icons.Default.PersonAdd, null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Rapid Add")
+                        }
+                        OutlinedButton(onClick = { showBulkImportDialog = true }) {
+                            Icon(Icons.Default.UploadFile, null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Excel / Phone Import")
+                        }
+                    }
+                }
             } else {
                 LazyColumn(
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 92.dp),
@@ -1559,12 +1670,152 @@ fun TuitionStudentsScreen(
         }
 
         ExtendedFloatingActionButton(
-            onClick = { editing = null; showEditor = true },
+            onClick = { showRapidAdd = true },
             icon = { Icon(Icons.Default.PersonAdd, null) },
-            text = { Text("Add ${terms.partySingular}", fontWeight = FontWeight.Bold) },
+            text = { Text("Add ${terms.partyPlural}", fontWeight = FontWeight.Bold) },
             containerColor = BrandBlue,
             contentColor = Color.White,
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+        )
+    }
+
+    // Bulk Import & Separate PC Excel / Phone Sample Templates Modal (Matches Inventory Screen!)
+    if (showBulkImportDialog) {
+        val classNamesList = remember(classes) { classes.map { it.name } }
+        AlertDialog(
+            onDismissRequest = { showBulkImportDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.TableChart, null, tint = BrandBlue)
+                    Column {
+                        Text("Bulk Student Import & Templates", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                        Text("Excel හා Phone මගින් සිසුන් ඔක්කොම එක පාර Import කරන්න", fontSize = 11.5.sp, color = InkSubtle)
+                    }
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // 1. IMPORT FILLED FILE
+                    Surface(
+                        color = BrandBlueSoft,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, BrandBlue.copy(alpha = 0.35f))
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("1. Import Filled File (Excel / Phone)", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp, color = BrandBlueDark)
+                            Text(
+                                "Fill කළ .xlsx (Excel / Sheets) හෝ Phone Form එකෙන් save කළ .csv file එක මෙතනින් තෝරන්න. නැති පන්ති පවා ඉබේම සෑදේ!",
+                                fontSize = 12.sp,
+                                color = InkMuted
+                            )
+                            Button(
+                                onClick = { studentImportLauncher.launch(arrayOf("*/*")) },
+                                shape = RoundedCornerShape(11.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.UploadFile, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Choose File & Import (.xlsx / .csv)", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    // 2. EXCEL SAMPLE (PC / EXCEL / SHEETS)
+                    PosCard {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("2. Excel Sample File (PC / Excel)", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp)
+                            Text(
+                                "Computer / Excel / Google Sheets වලින් සිසුන් ටික Type කරන්න පහසු Sample .xlsx file එක (උදාහරණ + සිංහල Guide සහිතයි).",
+                                fontSize = 12.sp,
+                                color = InkSubtle
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    ReceiptAndReportExporter.downloadExcelStudentTemplate(context, classNamesList)
+                                        .onSuccess { saved ->
+                                            onNotify(if (saved) "Saved ZELVO-Excel-Student-Template.xlsx in Downloads/ZELVO ✓" else "Excel Student Sample ready ✓")
+                                        }
+                                        .onFailure { onNotify("Could not generate Excel template") }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.Download, null, modifier = Modifier.size(16.dp), tint = BrandBlue)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Download Excel Sample (.xlsx)", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    // 3. PHONE SAMPLE FILL FILES
+                    PosCard {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("3. Phone Sample Fill (පෝන් එකෙන් Fill කරන්න)", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp)
+                            Text(
+                                "Excel නැතුව පෝන් එකේ Chrome වලින්ම සිසුන් Type කරලා Import File එක හදාගන්න (හෝ Mobile Sheet එක ගන්න).",
+                                fontSize = 12.sp,
+                                color = InkSubtle
+                            )
+                            Button(
+                                onClick = {
+                                    ReceiptAndReportExporter.downloadPhoneEasyFillStudentsForm(context, shop.name, classNamesList)
+                                        .onSuccess { saved ->
+                                            onNotify(if (saved) "Saved ZELVO-Phone-Student-Fill.html in Downloads/ZELVO! Open in Chrome ✓" else "Phone Fill Form ready — open in Chrome ✓")
+                                        }
+                                        .onFailure { onNotify("Could not generate Phone form") }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPay, contentColor = Color.White),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.Smartphone, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Download Phone Easy-Fill Form", fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    ReceiptAndReportExporter.downloadPhoneCompactStudentTemplate(context, classNamesList)
+                                        .onSuccess { saved ->
+                                            onNotify(if (saved) "Saved ZELVO-Phone-Student-Sheet.xlsx in Downloads/ZELVO ✓" else "Phone Sheet ready ✓")
+                                        }
+                                        .onFailure { onNotify("Could not generate Phone sheet") }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.TableView, null, modifier = Modifier.size(16.dp), tint = BrandBlue)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Download Mobile Sheet (.xlsx)", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    // 4. EXPORT CURRENT STUDENTS LIST
+                    if (students.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = {
+                                ReceiptAndReportExporter.exportStudentsExcelXlsx(context, students, classes)
+                                    .onSuccess { saved ->
+                                        onNotify(if (saved) "Exported ${students.size} students to Downloads/ZELVO ✓" else "Export ready ✓")
+                                    }
+                                    .onFailure { onNotify("Export failed") }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Share, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Export Current ${students.size} ${terms.partyPlural} (.xlsx)", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showBulkImportDialog = false }) { Text("Close") } }
         )
     }
 
@@ -1772,6 +2023,394 @@ fun TuitionStudentsScreen(
                 ) { Text("Remove") }
             },
             dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancel") } }
+        )
+    }
+}
+
+private data class StudentDraftRow(
+    val id: String = "stu_${UUID.randomUUID().toString().take(10)}",
+    val name: String = "",
+    val studentCode: String = "",
+    val grade: String = "Grade 11 (O/L)",
+    val parentPhone: String = "",
+    val parentName: String = "",
+    val phone: String = "",
+    val schoolName: String = "",
+    val enrolledClassIds: Set<String> = emptySet(),
+    val concessionPct: Double = 0.0,
+    val notes: String = "",
+    val showMore: Boolean = false,
+    val isSaved: Boolean = false
+)
+
+/**
+ * Full-Screen Rapid Continuous Student Registration — stays open until the user explicitly exits!
+ * Select a default Class & Grade once at the top, then rapidly add student after student down the page
+ * with '+' or Scan ID, auto-saving as you go.
+ */
+@Composable
+private fun RapidStudentEntryScreen(
+    shopId: String,
+    terms: BusinessTerminology,
+    classes: List<TuitionClassEntity>,
+    initialClassId: String,
+    onScanId: ((String) -> Unit) -> Unit,
+    onSaveBatch: (List<TuitionStudentEntity>) -> Unit,
+    onNotify: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+
+    val defaultCls = classes.firstOrNull { it.id == initialClassId } ?: classes.firstOrNull()
+    var defaultClassId by remember { mutableStateOf(defaultCls?.id.orEmpty()) }
+    var defaultGrade by remember { mutableStateOf(defaultCls?.grade?.takeIf { it.isNotBlank() && it != "All Grades" } ?: "Grade 11 (O/L)") }
+
+    var rows by remember {
+        mutableStateOf(
+            listOf(
+                StudentDraftRow(
+                    grade = defaultGrade,
+                    enrolledClassIds = if (defaultClassId.isNotBlank()) setOf(defaultClassId) else emptySet()
+                )
+            )
+        )
+    }
+    var totalSavedSession by remember { mutableIntStateOf(0) }
+    var askExitConfirm by remember { mutableStateOf(false) }
+
+    val classOptions = remember(classes) {
+        listOf(PosDropdownOption("", "No Default Class")) + classes.map { PosDropdownOption(it.id, it.name, it.grade) }
+    }
+    val gradeOptions = remember { BusinessProfileCatalog.TUITION_GRADES.map { PosDropdownOption(it, it) } }
+    val concessionOptions = remember {
+        listOf(
+            PosDropdownOption("0", "Full Fee (0%)", "Standard monthly fee"),
+            PosDropdownOption("50", "Half Card (50%)", "50% off monthly fee"),
+            PosDropdownOption("100", "Free Card (100%)", "No monthly fee")
+        )
+    }
+
+    fun toEntity(r: StudentDraftRow): TuitionStudentEntity = TuitionStudentEntity(
+        id = r.id,
+        shopId = shopId,
+        studentCode = r.studentCode.trim(),
+        name = r.name.trim(),
+        grade = r.grade.trim(),
+        phone = r.phone.trim().ifBlank { r.parentPhone.trim() },
+        parentName = r.parentName.trim(),
+        parentPhone = r.parentPhone.trim(),
+        schoolName = r.schoolName.trim(),
+        enrolledClassIds = TuitionHelpers.formatEnrolledClassIds(r.enrolledClassIds),
+        feeConcessionPercent = r.concessionPct,
+        notes = r.notes.trim()
+    )
+
+    fun saveUnsavedRows(appendBlankAfter: Boolean = false): Int {
+        val toSave = rows.filter { !it.isSaved && it.name.isNotBlank() }
+        if (toSave.isNotEmpty()) {
+            onSaveBatch(toSave.map { toEntity(it) })
+            totalSavedSession += toSave.size
+            rows = rows.map { if (!it.isSaved && it.name.isNotBlank()) it.copy(isSaved = true) else it }
+        }
+        if (appendBlankAfter) {
+            val nextClassIds = if (defaultClassId.isNotBlank()) setOf(defaultClassId) else rows.lastOrNull()?.enrolledClassIds.orEmpty()
+            val nextGrade = defaultGrade.ifBlank { rows.lastOrNull()?.grade ?: "Grade 11 (O/L)" }
+            rows = rows + StudentDraftRow(grade = nextGrade, enrolledClassIds = nextClassIds)
+            scope.launch { listState.animateScrollToItem(rows.lastIndex) }
+        }
+        return toSave.size
+    }
+
+    fun handleScanNextId() {
+        onScanId { raw ->
+            val clean = raw.trim()
+            if (clean.isEmpty()) return@onScanId
+            val last = rows.lastOrNull()
+            if (last != null && !last.isSaved && last.studentCode.isBlank() && last.name.isBlank()) {
+                rows = rows.dropLast(1) + last.copy(studentCode = clean)
+            } else {
+                saveUnsavedRows(appendBlankAfter = false)
+                val nextClassIds = if (defaultClassId.isNotBlank()) setOf(defaultClassId) else emptySet()
+                rows = rows + StudentDraftRow(studentCode = clean, grade = defaultGrade, enrolledClassIds = nextClassIds)
+                scope.launch { listState.animateScrollToItem(rows.lastIndex) }
+            }
+        }
+    }
+
+    val unsavedValidCount = rows.count { !it.isSaved && it.name.isNotBlank() }
+
+    fun requestClose() {
+        if (unsavedValidCount > 0) askExitConfirm = true else onClose()
+    }
+
+    BackHandler { requestClose() }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp) {
+                Column {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { requestClose() }) { Icon(Icons.Default.ArrowBack, "Back") }
+                            Column {
+                                Text("Rapid Add ${terms.partyPlural}", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                                Text(
+                                    "Saved this session: $totalSavedSession • පහළට එක දිගට ඇඩ් කරන්න",
+                                    fontSize = 11.sp,
+                                    color = EmeraldPay,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        TextButton(onClick = { requestClose() }) {
+                            Text("Done", fontWeight = FontWeight.ExtraBold, color = BrandBlue)
+                        }
+                    }
+                    // Sticky Default Class + Grade Pickers (auto-applied to every new row!)
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (classes.isNotEmpty()) {
+                            PosDropdownField(
+                                label = "Default ${terms.itemSingular} (▼)",
+                                selectedLabel = classes.firstOrNull { it.id == defaultClassId }?.name ?: "None",
+                                options = classOptions,
+                                onSelect = { opt ->
+                                    defaultClassId = opt.value
+                                    val c = classes.firstOrNull { it.id == opt.value }
+                                    if (c != null && c.grade.isNotBlank() && c.grade != "All Grades") {
+                                        defaultGrade = c.grade
+                                    }
+                                    // Update current blank unsaved last row too
+                                    val last = rows.lastOrNull()
+                                    if (last != null && !last.isSaved && last.name.isBlank()) {
+                                        rows = rows.dropLast(1) + last.copy(
+                                            grade = defaultGrade,
+                                            enrolledClassIds = if (defaultClassId.isNotBlank()) setOf(defaultClassId) else emptySet()
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.weight(1.1f)
+                            )
+                        }
+                        PosDropdownField(
+                            label = "Default Grade (▼)",
+                            selectedLabel = defaultGrade,
+                            options = gradeOptions,
+                            allowCustom = true,
+                            onSelect = { opt ->
+                                defaultGrade = opt.label
+                                val last = rows.lastOrNull()
+                                if (last != null && !last.isSaved && last.name.isBlank()) {
+                                    rows = rows.dropLast(1) + last.copy(grade = defaultGrade)
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
+                }
+            }
+        },
+        bottomBar = {
+            Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp) {
+                Column {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = { handleScanNextId() },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Icon(Icons.Default.QrCodeScanner, null, tint = BrandBlue, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Scan ID", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                        }
+                        FilledTonalButton(
+                            onClick = { saveUnsavedRows(appendBlankAfter = true) },
+                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = BrandBlueSoft, contentColor = BrandBlueDark),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) {
+                            Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("+ Next", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp)
+                        }
+                        Button(
+                            enabled = unsavedValidCount > 0,
+                            onClick = {
+                                val count = saveUnsavedRows(appendBlankAfter = false)
+                                if (count > 0) onNotify("Saved $count ${terms.partyPlural.lowercase()} ✓")
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPay, contentColor = Color.White),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1.1f).height(48.dp)
+                        ) {
+                            Icon(Icons.Default.Check, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Save ($unsavedValidCount)", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp)
+                        }
+                    }
+                }
+            }
+        }
+    ) { pad ->
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxSize().padding(pad)
+        ) {
+            itemsIndexed(rows, key = { _, r -> r.id }) { index, row ->
+                fun updateRow(transform: (StudentDraftRow) -> StudentDraftRow) {
+                    rows = rows.map { if (it.id == row.id) transform(it).copy(isSaved = false) else it }
+                }
+
+                PosCard(borderColor = if (row.isSaved) EmeraldPay.copy(alpha = 0.5f) else BrandBlue.copy(alpha = 0.25f)) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                StatusBadge("#${index + 1}", BrandBlueDark, BrandBlueSoft)
+                                if (row.isSaved) StatusBadge("Saved ✓", EmeraldPay, EmeraldBg)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(
+                                    onClick = { rows = rows.map { if (it.id == row.id) it.copy(showMore = !it.showMore) else it } },
+                                    contentPadding = PaddingValues(horizontal = 8.dp)
+                                ) {
+                                    Text(if (row.showMore) "Less ▲" else "More ▼", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                                if (rows.size > 1) {
+                                    IconButton(
+                                        onClick = { rows = rows.filterNot { it.id == row.id } },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(Icons.Default.Close, "Remove Row", tint = RoseDanger, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        // Essential fast fields (Name + Parent Phone + optional ID)
+                        OutlinedTextField(
+                            value = row.name,
+                            onValueChange = { v -> updateRow { it.copy(name = v) } },
+                            label = { Text("${terms.partySingular} Name* (සිසුවාගේ නම)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedTextField(
+                                value = row.parentPhone,
+                                onValueChange = { v -> updateRow { it.copy(parentPhone = v) } },
+                                label = { Text("Parent Phone / WA") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                singleLine = true,
+                                modifier = Modifier.weight(1.1f)
+                            )
+                            OutlinedTextField(
+                                value = row.studentCode,
+                                onValueChange = { v -> updateRow { it.copy(studentCode = v) } },
+                                label = { Text("ID (Auto)") },
+                                singleLine = true,
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { onScanId { scanned -> updateRow { it.copy(studentCode = scanned.trim()) } } },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(Icons.Default.QrCodeScanner, "Scan", tint = BrandBlue, modifier = Modifier.size(17.dp))
+                                    }
+                                },
+                                modifier = Modifier.weight(0.95f)
+                            )
+                        }
+
+                        if (row.showMore) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                PosDropdownField(
+                                    label = "Grade (▼)",
+                                    selectedLabel = row.grade,
+                                    options = gradeOptions,
+                                    allowCustom = true,
+                                    onSelect = { opt -> updateRow { it.copy(grade = opt.label) } },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                PosDropdownField(
+                                    label = "Fee Card (▼)",
+                                    selectedLabel = TuitionHelpers.concessionLabel(row.concessionPct),
+                                    options = concessionOptions,
+                                    onSelect = { opt -> updateRow { it.copy(concessionPct = opt.value.toDoubleOrNull() ?: 0.0) } },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedTextField(
+                                    value = row.schoolName,
+                                    onValueChange = { v -> updateRow { it.copy(schoolName = v) } },
+                                    label = { Text("School") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = row.parentName,
+                                    onValueChange = { v -> updateRow { it.copy(parentName = v) } },
+                                    label = { Text("Parent Name") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (classes.isNotEmpty()) {
+                                Text("Enrolled ${terms.itemPlural}:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = InkSubtle)
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    classes.forEach { c ->
+                                        val enr = c.id in row.enrolledClassIds
+                                        PosChip(
+                                            label = "${if (enr) "✓ " else ""}${c.name}",
+                                            selected = enr,
+                                            onClick = {
+                                                updateRow {
+                                                    val next = if (enr) it.enrolledClassIds - c.id else it.enrolledClassIds + c.id
+                                                    it.copy(enrolledClassIds = next)
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (askExitConfirm) {
+        AlertDialog(
+            onDismissRequest = { askExitConfirm = false },
+            title = { Text("Save $unsavedValidCount unsaved ${terms.partyPlural.lowercase()}?") },
+            text = { Text("Do you want to save the remaining students before leaving?") },
+            confirmButton = {
+                Button(onClick = {
+                    saveUnsavedRows(appendBlankAfter = false)
+                    askExitConfirm = false
+                    onClose()
+                }) { Text("Save & Close") }
+            },
+            dismissButton = {
+                TextButton(onClick = { askExitConfirm = false; onClose() }) { Text("Discard") }
+            }
         )
     }
 }

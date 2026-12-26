@@ -79,4 +79,33 @@ class BusinessProfileAndTuitionTest {
         assertEquals("Free Card (100%)", TuitionHelpers.concessionLabel(100.0))
         assertEquals("Half Card (50%)", TuitionHelpers.concessionLabel(50.0))
     }
+
+    @Test
+    fun studentSpreadsheetCodec_roundTripsXlsxTemplatesAndParsesCsvConcessions() {
+        // 1. PC Excel template (.xlsx) round-trip
+        val xlsxBytes = com.lankapos.app.core.SpreadsheetCodec.buildExcelStudentTemplateXlsx(listOf("Grade 11 Maths", "Grade 11 Science"))
+        assertTrue(com.lankapos.app.core.SpreadsheetCodec.isZipBytes(xlsxBytes))
+        val parsedXlsx = com.lankapos.app.core.SpreadsheetCodec.parseStudentsFromBytes(xlsxBytes, "students.xlsx")
+        assertTrue("Unexpected errors: ${parsedXlsx.errors}", parsedXlsx.errors.isEmpty())
+        assertEquals(4, parsedXlsx.rows.size)
+        assertEquals(0.0, parsedXlsx.rows[0].feeConcessionPercent, 0.01)
+        assertEquals(listOf("Grade 11 Maths", "Grade 11 Science"), parsedXlsx.rows[1].classNames)
+        assertEquals(50.0, parsedXlsx.rows[1].feeConcessionPercent, 0.01)
+        assertEquals("ST2001", parsedXlsx.rows[2].studentCode)
+        assertEquals(100.0, parsedXlsx.rows[2].feeConcessionPercent, 0.01)
+
+        // 2. Phone compact sheet (.xlsx) round-trip
+        val phoneSheet = com.lankapos.app.core.SpreadsheetCodec.buildPhoneCompactStudentTemplateXlsx(listOf("O/L English"))
+        val parsedPhone = com.lankapos.app.core.SpreadsheetCodec.parseStudentsFromBytes(phoneSheet, "phone.xlsx")
+        assertEquals(3, parsedPhone.rows.size)
+        assertEquals(50.0, parsedPhone.rows[1].feeConcessionPercent, 0.01)
+        assertEquals(100.0, parsedPhone.rows[2].feeConcessionPercent, 0.01)
+
+        // 3. Phone Easy-Fill HTML form includes institute name & class list
+        val htmlBytes = com.lankapos.app.core.SpreadsheetCodec.buildPhoneEasyFillStudentsHtml("Lanka Academy", listOf("Grade 11 Maths"))
+        val html = htmlBytes.toString(Charsets.UTF_8)
+        assertTrue(html.contains("Lanka Academy"))
+        assertTrue(html.contains("Grade 11 Maths"))
+        assertTrue(html.contains("ZELVO-Phone-Students-"))
+    }
 }

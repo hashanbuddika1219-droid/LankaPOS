@@ -1716,6 +1716,154 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun saveTuitionStudentsBatch(students: List<TuitionStudentEntity>) {
+        val valid = students.filter { it.name.isNotBlank() }
+        if (valid.isEmpty()) return
+        val sid = activeShopId.value
+        val now = System.currentTimeMillis()
+        viewModelScope.launch {
+            var nextNum = 1001 + db.tuitionDao().countAllStudents(sid)
+            val usedCodes = tuitionStudents.value.map { it.studentCode.uppercase() }.toMutableSet()
+            val prepared = valid.map { st ->
+                val rawCode = st.studentCode.trim()
+                val finalCode = if (rawCode.isNotBlank()) {
+                    usedCodes.add(rawCode.uppercase())
+                    rawCode
+                } else {
+                    var candidate = "ST$nextNum"
+                    while (candidate.uppercase() in usedCodes) {
+                        nextNum++
+                        candidate = "ST$nextNum"
+                    }
+                    nextNum++
+                    usedCodes.add(candidate.uppercase())
+                    candidate
+                }
+                st.copy(
+                    id = st.id.ifBlank { "stu_${UUID.randomUUID().toString().take(10)}" },
+                    shopId = sid,
+                    studentCode = finalCode,
+                    name = st.name.trim(),
+                    grade = st.grade.trim(),
+                    phone = st.phone.trim(),
+                    parentName = st.parentName.trim(),
+                    parentPhone = st.parentPhone.trim(),
+                    schoolName = st.schoolName.trim(),
+                    feeConcessionPercent = st.feeConcessionPercent.coerceIn(0.0, 100.0),
+                    notes = st.notes.trim(),
+                    active = true,
+                    createdAt = if (st.createdAt > 0L) st.createdAt else now,
+                    updatedAt = now,
+                    syncStatus = SyncStatus.PENDING
+                )
+            }
+            db.tuitionDao().upsertStudentsBatch(prepared)
+            notify(
+                if (prepared.size == 1) "Saved ${prepared.first().name} (${prepared.first().studentCode}) ✓"
+                else "Saved ${prepared.size} students ✓"
+            )
+        }
+    }
+
+    fun importTuitionStudentsSpreadsheet(bytes: ByteArray, fileName: String, fallbackClassId: String = "") {
+        val sid = activeShopId.value
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                com.lankapos.app.core.SpreadsheetCodec.parseStudentsFromBytes(bytes, fileName)
+            }
+            if (result.errors.isNotEmpty() && result.rows.isEmpty()) {
+                notify(result.errors.first())
+                return@launch
+            }
+            if (result.rows.isEmpty()) {
+                notify("No student rows found in file")
+                return@launch
+            }
+
+            val now = System.currentTimeMillis()
+            val classByLowerName = tuitionClasses.value.associateBy { it.name.trim().lowercase() }.toMutableMap()
+            var createdClasses = 0
+
+            suspend fun resolveClassId(className: String, gradeHint: String): String {
+                val key = className.trim().lowercase()
+                classByLowerName[key]?.let { return it.id }
+                val newId = "cls_${UUID.randomUUID().toString().take(10)}"
+                val created = TuitionClassEntity(
+                    id = newId,
+                    shopId = sid,
+                    name = className.trim(),
+                    subject = className.trim(),
+                    grade = gradeHint.ifBlank { "All Grades" },
+                    monthlyFeeCents = 0L,
+                    active = true,
+                    updatedAt = now,
+                    syncStatus = SyncStatus.PENDING
+                )
+                db.tuitionDao().upsertClass(created)
+                classByLowerName[key] = created
+                createdClasses++
+                return newId
+            }
+
+            var nextNum = 1001 + db.tuitionDao().countAllStudents(sid)
+            val existingByCode = tuitionStudents.value.associateBy { it.studentCode.trim().uppercase() }.toMutableMap()
+            val entities = mutableListOf<TuitionStudentEntity>()
+
+            for (row in result.rows) {
+                val classIds = mutableListOf<String>()
+                row.classNames.forEach { cname ->
+                    classIds += resolveClassId(cname, row.grade)
+                }
+                if (classIds.isEmpty() && fallbackClassId.isNotBlank()) {
+                    classIds += fallbackClassId
+                } else if (classIds.isEmpty() && tuitionClasses.value.size == 1) {
+                    classIds += tuitionClasses.value.first().id
+                }
+
+                val existing = row.studentCode.trim().takeIf { it.isNotBlank() }?.let { existingByCode[it.uppercase()] }
+                val finalCode = when {
+                    row.studentCode.isNotBlank() -> row.studentCode.trim()
+                    existing != null -> existing.studentCode
+                    else -> {
+                        var candidate = "ST$nextNum"
+                        while (candidate.uppercase() in existingByCode) {
+                            nextNum++
+                            candidate = "ST$nextNum"
+                        }
+                        nextNum++
+                        candidate
+                    }
+                }
+                val mergedClasses = TuitionHelpers.formatEnrolledClassIds(
+                    TuitionHelpers.parseEnrolledClassIds(existing?.enrolledClassIds.orEmpty()) + classIds
+                )
+                val ent = TuitionStudentEntity(
+                    id = existing?.id ?: "stu_${UUID.randomUUID().toString().take(10)}",
+                    shopId = sid,
+                    studentCode = finalCode,
+                    name = row.name,
+                    grade = row.grade.ifBlank { existing?.grade.orEmpty() },
+                    phone = row.phone.ifBlank { existing?.phone.orEmpty() },
+                    parentName = row.parentName.ifBlank { existing?.parentName.orEmpty() },
+                    parentPhone = row.parentPhone.ifBlank { existing?.parentPhone.orEmpty() },
+                    schoolName = row.schoolName.ifBlank { existing?.schoolName.orEmpty() },
+                    enrolledClassIds = mergedClasses,
+                    feeConcessionPercent = row.feeConcessionPercent,
+                    notes = row.notes.ifBlank { existing?.notes.orEmpty() },
+                    active = true,
+                    createdAt = existing?.createdAt ?: now,
+                    updatedAt = now,
+                    syncStatus = SyncStatus.PENDING
+                )
+                existingByCode[finalCode.uppercase()] = ent
+                entities += ent
+            }
+            db.tuitionDao().upsertStudentsBatch(entities)
+            val clsNote = if (createdClasses > 0) " (+$createdClasses new classes)" else ""
+            notify("Imported ${entities.size} students$clsNote ✓")
+        }
+    }
+
     fun archiveTuitionStudent(studentId: String) {
         viewModelScope.launch {
             db.tuitionDao().archiveStudent(studentId, System.currentTimeMillis())
