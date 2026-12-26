@@ -497,7 +497,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ) return
 
         val now = System.currentTimeMillis()
-        if (!manual && !forceCheck && now - lastUpdateCheckMs < 15L * 60_000L) return
+        if (!manual && !forceCheck && now - lastUpdateCheckMs < 5L * 60_000L) return
         lastUpdateCheckMs = now
 
         val prevState = current
