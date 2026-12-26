@@ -270,11 +270,15 @@ export function App() {
       }
     };
     checkVersion();
+    const timer = window.setInterval(checkVersion, 5 * 60 * 1000);
     const onVis = () => {
       if (document.visibilityState === 'visible') checkVersion();
     };
     document.addEventListener('visibilitychange', onVis);
-    return () => document.removeEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
+    };
   }, []);
 
   // Auth listener
@@ -747,12 +751,16 @@ export function App() {
           <div className="update-banner" style={{ marginBottom: 12 }}>
             <span>
               <RefreshCw size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-              New ZELVO <strong>v{updateAvailable}</strong> update ready!
+              New ZELVO <strong>v{updateAvailable}</strong> ready — 100% Data Safe (දත්ත කිසිවක් නැති නොවේ)
             </span>
             <button
               className="btn btn-sm"
               style={{ background: '#fff', color: '#065f46' }}
               onClick={async () => {
+                if ('serviceWorker' in navigator) {
+                  const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
+                  await Promise.all(regs.map((r) => r.update().catch(() => {})));
+                }
                 if ('caches' in window) {
                   const keys = await caches.keys();
                   await Promise.all(keys.map((k) => caches.delete(k)));

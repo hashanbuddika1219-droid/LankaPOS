@@ -30,11 +30,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.painterResource
 import com.lankapos.app.R
+import com.lankapos.app.core.AppUpdateInfo
 import com.lankapos.app.core.Money
 import com.lankapos.app.data.cloud.CloudSyncState
 import com.lankapos.app.data.local.CashDrawerSessionEntity
 import com.lankapos.app.data.local.ShopEntity
 import com.lankapos.app.i18n.LocalAppStrings
+import com.lankapos.app.ui.components.DashboardUpdateBanner
 import com.lankapos.app.ui.components.PosCard
 import com.lankapos.app.ui.components.StatusBadge
 import com.lankapos.app.ui.components.rememberCachedBitmap
@@ -52,6 +54,7 @@ fun DashboardScreen(
     isSuperAdmin: Boolean,
     globalBanner: String,
     adminNotice: String,
+    availableUpdate: AppUpdateInfo?,
     syncState: CloudSyncState,
     pendingSyncCount: Int,
     lastSyncMs: Long,
@@ -68,6 +71,7 @@ fun DashboardScreen(
     onOpenSignIn: () -> Unit,
     onOpenSync: () -> Unit,
     onOpenAdminPanel: () -> Unit,
+    onOpenUpdate: () -> Unit,
     onSyncNow: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -195,6 +199,13 @@ fun DashboardScreen(
                         Icon(Icons.Default.Lock, "Lock", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                     }
                 }
+            }
+        }
+
+        // In-App Auto-Update Banner (shown when a newer verified ZELVO release is ready)
+        if (availableUpdate != null) {
+            item {
+                DashboardUpdateBanner(info = availableUpdate, onOpenUpdate = onOpenUpdate)
             }
         }
 

@@ -271,16 +271,25 @@ fun OwnerAdminPanelScreen(
     }
 
     var sectionTab by remember { mutableIntStateOf(0) } // 0=Shops, 1=Global Controls
-    var filterTab by remember { mutableIntStateOf(0) } // 0=All, 1=Online, 2=Active, 3=Pending, 4=Suspended, 5=Expired
+    var filterTab by remember { mutableIntStateOf(0) } // 0=All, 1=Online, 2=Active, 3=Pending, 4=Suspended, 5=Expired, 6=Outdated
     var search by remember { mutableStateOf("") }
     var manageTarget by remember { mutableStateOf<RegisteredShopInfo?>(null) }
     var deactivateTarget by remember { mutableStateOf<RegisteredShopInfo?>(null) }
+
+    val latestVer = com.lankapos.app.BuildConfig.VERSION_NAME
+    fun isShopOutdated(sh: RegisteredShopInfo): Boolean {
+        val v = sh.appVersion.trim()
+        if (v.isBlank()) return true
+        return com.lankapos.app.core.AppUpdateUtils.compareVersions(v, latestVer) < 0
+    }
 
     val onlineCount = remember(shops, nowMs) { shops.count { it.isCurrentlyOnline(nowMs) } }
     val activeCount = remember(shops, nowMs) { shops.count { it.status == "ACTIVE" && !it.isExpired(nowMs) } }
     val pendingCount = remember(shops) { shops.count { it.status == "PENDING" } }
     val suspendedCount = remember(shops) { shops.count { it.status == "SUSPENDED" } }
     val expiredCount = remember(shops, nowMs) { shops.count { it.isExpired(nowMs) } }
+    val outdatedCount = remember(shops) { shops.count { isShopOutdated(it) } }
+    val upToDateCount = (shops.size - outdatedCount).coerceAtLeast(0)
     val totalProducts = remember(shops) { shops.sumOf { it.productCount } }
     val totalTodaySales = remember(shops) { shops.sumOf { it.todaySalesCents } }
 
@@ -293,6 +302,7 @@ fun OwnerAdminPanelScreen(
                 3 -> sh.status == "PENDING"
                 4 -> sh.status == "SUSPENDED"
                 5 -> sh.isExpired(nowMs)
+                6 -> isShopOutdated(sh)
                 else -> true
             }
             val qOk = q.isEmpty() ||
@@ -300,7 +310,8 @@ fun OwnerAdminPanelScreen(
                 sh.email.contains(q, true) ||
                 sh.phone.contains(q, true) ||
                 sh.displayName.contains(q, true) ||
-                sh.deviceModel.contains(q, true)
+                sh.deviceModel.contains(q, true) ||
+                sh.appVersion.contains(q, true)
             fOk && qOk
         }
     }
@@ -327,7 +338,7 @@ fun OwnerAdminPanelScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 PosChip("Shops (${shops.size})", sectionTab == 0, { sectionTab = 0 }, modifier = Modifier.weight(1f))
-                PosChip("Global Controls", sectionTab == 1, { sectionTab = 1 }, modifier = Modifier.weight(1f))
+                PosChip("Updates & Controls", sectionTab == 1, { sectionTab = 1 }, modifier = Modifier.weight(1f))
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
@@ -377,8 +388,8 @@ fun OwnerAdminPanelScreen(
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     AdminHeroStat("Registered", "${shops.size}")
                                     AdminHeroStat("Online Now", "$onlineCount", Color(0xFF4ADE80))
-                                    AdminHeroStat("Active", "$activeCount")
-                                    AdminHeroStat("Blocked", "${suspendedCount + pendingCount}", Color(0xFFFCA5A5))
+                                    AdminHeroStat("v$latestVer+", "$upToDateCount", Color(0xFF93C5FD))
+                                    AdminHeroStat("Outdated", "$outdatedCount", if (outdatedCount > 0) Color(0xFFFDE68A) else Color.White)
                                 }
                                 HorizontalDivider(color = Color.White.copy(alpha = 0.15f))
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -412,7 +423,7 @@ fun OwnerAdminPanelScreen(
                         OutlinedTextField(
                             value = search,
                             onValueChange = { search = it },
-                            placeholder = { Text("Search shop name, email, phone, device...") },
+                            placeholder = { Text("Search shop name, email, phone, version...") },
                             leadingIcon = { Icon(Icons.Default.Search, null, tint = BrandBlue) },
                             trailingIcon = if (search.isNotEmpty()) {
                                 { IconButton(onClick = { search = "" }) { Icon(Icons.Default.Close, "Clear") } }
@@ -428,7 +439,8 @@ fun OwnerAdminPanelScreen(
                                 "Active ($activeCount)",
                                 "Pending ($pendingCount)",
                                 "Suspended ($suspendedCount)",
-                                "Expired ($expiredCount)"
+                                "Expired ($expiredCount)",
+                                "Outdated ($outdatedCount)"
                             )
                             chips.forEachIndexed { idx, label ->
                                 item { PosChip(label, filterTab == idx, { filterTab = idx }) }
@@ -455,6 +467,7 @@ fun OwnerAdminPanelScreen(
                     items(filteredShops, key = { it.uid }) { sh ->
                         val online = sh.isCurrentlyOnline(nowMs)
                         val expired = sh.isExpired(nowMs)
+                        val outdated = isShopOutdated(sh)
                         val isSelf = sh.uid == currentUser?.uid
                         val (stLabel, stFg, stBg) = when {
                             sh.status == "SUSPENDED" -> Triple("SUSPENDED", RoseDanger, RoseBg)
@@ -471,7 +484,7 @@ fun OwnerAdminPanelScreen(
                             }
                         ) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                // Row 1: Online dot + Shop Name + Status Badge
+                                // Row 1: Online dot + Shop Name + Version & Status Badges
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Box(
                                         Modifier
@@ -485,7 +498,8 @@ fun OwnerAdminPanelScreen(
                                                 fontWeight = FontWeight.ExtraBold,
                                                 fontSize = 15.5.sp,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
                                             )
                                             if (isSelf) {
                                                 StatusBadge("OWNER", BrandBlue, BrandBlueSoft)
@@ -494,7 +508,6 @@ fun OwnerAdminPanelScreen(
                                         Text(
                                             buildString {
                                                 append(if (online) "Online now" else "Last seen ${formatRelativeTime(sh.lastSeenAt, nowMs)}")
-                                                if (sh.appVersion.isNotBlank()) append(" • v${sh.appVersion}")
                                                 if (sh.deviceModel.isNotBlank()) append(" • ${sh.deviceModel}")
                                             },
                                             style = MaterialTheme.typography.labelSmall,
@@ -503,7 +516,16 @@ fun OwnerAdminPanelScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    StatusBadge(stLabel, stFg, stBg)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        if (sh.appVersion.isNotBlank()) {
+                                            StatusBadge(
+                                                text = if (outdated) "v${sh.appVersion} Old" else "v${sh.appVersion} ✓",
+                                                fg = if (outdated) AmberWarn else EmeraldPay,
+                                                bg = if (outdated) AmberBg else EmeraldBg
+                                            )
+                                        }
+                                        StatusBadge(stLabel, stFg, stBg)
+                                    }
                                 }
 
                                 // Row 2: Owner Email & Phone
@@ -614,7 +636,7 @@ fun OwnerAdminPanelScreen(
                 }
             }
         } else {
-            // TAB 1: Global App-Wide Owner Controls
+            // TAB 1: Fleet Auto-Update & Global App-Wide Owner Controls
             var requireApproval by remember(globalConfig) { mutableStateOf(globalConfig.requireApprovalForNewShops) }
             var maintMode by remember(globalConfig) { mutableStateOf(globalConfig.maintenanceMode) }
             var maintMsg by remember(globalConfig) { mutableStateOf(globalConfig.maintenanceMessage) }
@@ -630,6 +652,66 @@ fun OwnerAdminPanelScreen(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Dedicated Fleet Auto-Update Control Card (100+ Shops!)
+                PosCard(borderColor = BrandBlue.copy(alpha = 0.45f)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Fleet Auto-Update Control", fontWeight = FontWeight.ExtraBold, fontSize = 15.5.sp, color = BrandBlueDark)
+                            StatusBadge("$upToDateCount/${shops.size} Updated", EmeraldPay, EmeraldBg)
+                        }
+                        Text(
+                            "අලුත් ZELVO release එකක් දාපු ගමන් කඩ 100+ ඔක්කොටම ඉබේම In-App Update popup එක එනවා (Data 100% safe!). පහත Force Update version එක දැම්මොත් පරණ version තියෙන කඩවලට update කිරීම අනිවාර්ය වේ.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = InkMuted
+                        )
+                        OutlinedTextField(
+                            value = minVersion,
+                            onValueChange = { minVersion = it },
+                            label = { Text("Minimum Required Version (Force Update)") },
+                            placeholder = { Text("Empty = Optional • e.g. $latestVer") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PosChip("Off (Optional)", minVersion.isBlank(), { minVersion = "" })
+                            PosChip("Force v$latestVer+", minVersion.trim() == latestVer, { minVersion = latestVer })
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                        Text("Permanent New-Shop Download Link (Always Latest APK):", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Surface(color = BrandBlueSoft, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                com.lankapos.app.core.AppUpdateManager.PERMANENT_DOWNLOAD_URL,
+                                fontSize = 11.5.sp,
+                                color = BrandBlueDark,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(
+                                            Intent.EXTRA_TEXT,
+                                            "ZELVO POS Android App (Latest Official APK):\n${com.lankapos.app.core.AppUpdateManager.PERMANENT_DOWNLOAD_URL}\n\nZELVO Web / iPhone App:\nhttps://zelvo-pos-opsmiuckhq-as.a.run.app"
+                                        )
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share ZELVO Download Link").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Share, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Share Permanent Download Link (WhatsApp)", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                        }
+                    }
+                }
+
                 PosCard {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("New Shop Registration Control", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
@@ -702,15 +784,6 @@ fun OwnerAdminPanelScreen(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
-                        OutlinedTextField(
-                            value = minVersion,
-                            onValueChange = { minVersion = it },
-                            label = { Text("Recommended Min App Version (optional)") },
-                            placeholder = { Text("1.4.0") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
                     }
                 }
 
@@ -724,7 +797,7 @@ fun OwnerAdminPanelScreen(
                                 globalBanner = banner,
                                 ownerSupportPhone = supportPhone,
                                 ownerSupportEmail = supportEmail,
-                                minAppVersion = minVersion
+                                minAppVersion = minVersion.trim()
                             )
                         )
                     },

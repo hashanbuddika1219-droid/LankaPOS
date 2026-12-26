@@ -25,11 +25,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.lankapos.app.hardware.BarcodeScannerDialog
 import com.lankapos.app.i18n.LocalAppStrings
 import com.lankapos.app.i18n.stringsFor
+import com.lankapos.app.ui.components.AppUpdateDialog
 import com.lankapos.app.ui.screens.*
 import com.lankapos.app.ui.theme.BrandBlue
 import com.lankapos.app.ui.theme.BrandBlueTint
 import com.lankapos.app.ui.theme.InkSubtle
 import com.lankapos.app.ui.theme.LankaPosTheme
+import com.lankapos.app.ui.viewmodel.AppUpdateUiState
 import com.lankapos.app.ui.viewmodel.MainViewModel
 
 class MainActivity : ComponentActivity() {
@@ -63,6 +65,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
         val obs = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> vm.onAppForeground()
+                Lifecycle.Event.ON_RESUME -> vm.onAppResume()
                 Lifecycle.Event.ON_STOP -> vm.onAppBackground()
                 else -> Unit
             }
@@ -114,6 +117,9 @@ private fun ZelvoRoot(vm: MainViewModel) {
     val lastSyncMs by vm.lastSyncMs.collectAsStateWithLifecycle()
     val unknownBarcode by vm.unknownBarcode.collectAsStateWithLifecycle()
     val lastScanFeedback by vm.lastScanFeedback.collectAsStateWithLifecycle()
+    val appUpdateState by vm.appUpdateState.collectAsStateWithLifecycle()
+    val lastAutoBackupMs by vm.lastAutoBackupMs.collectAsStateWithLifecycle()
+    val lastAutoBackupSummary by vm.lastAutoBackupSummary.collectAsStateWithLifecycle()
 
     val snackbar = remember { SnackbarHostState() }
     var tab by remember { mutableIntStateOf(0) } // 0=Dashboard, 1=POS, 2=Inventory, 3=Customers, 4=More
@@ -266,6 +272,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
                         isSuperAdmin = isSuperAdmin,
                         globalBanner = globalConfig.globalBanner,
                         adminNotice = shopAccess.adminNotice,
+                        availableUpdate = (appUpdateState as? AppUpdateUiState.Available)?.info,
                         syncState = syncState, pendingSyncCount = pendingSync, lastSyncMs = lastSyncMs,
                         onStartBilling = { tab = 1 },
                         onOpenScanner = { posScanMode = true; tab = 1 },
@@ -280,6 +287,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
                         onOpenSignIn = vm::openLoginGate,
                         onOpenSync = { navigateMore(MoreRoute.CLOUD) },
                         onOpenAdminPanel = { navigateMore(MoreRoute.ADMIN_PANEL) },
+                        onOpenUpdate = vm::openUpdateDialog,
                         onSyncNow = { vm.syncCloudNow(silent = false) },
                         onSignOut = { vm.signOut(context, openWelcomeAfter = true) }
                     )
@@ -530,10 +538,25 @@ private fun ZelvoRoot(vm: MainViewModel) {
                         MoreRoute.SETTINGS -> {
                             val appDb = (context.applicationContext as LankaPosApp).database
                             AppSettingsScreen(
-                                curShop, appDb, language, darkMode, lockEnabled, ownerPinHash.isNotBlank(),
-                                vm::setLanguage, vm::setDarkMode, vm::setLockEnabled, vm::setOwnerPin,
-                                vm::updateShop, vm::importJsonBackup,
-                                { moreRoute = MoreRoute.RECEIPT_DESIGN }, { moreRoute = MoreRoute.HUB }, vm::notify
+                                shop = curShop,
+                                db = appDb,
+                                language = language,
+                                darkMode = darkMode,
+                                lockEnabled = lockEnabled,
+                                hasOwnerPin = ownerPinHash.isNotBlank(),
+                                isCheckingUpdates = appUpdateState is AppUpdateUiState.Checking,
+                                lastAutoBackupMs = lastAutoBackupMs,
+                                lastAutoBackupSummary = lastAutoBackupSummary,
+                                onLanguage = vm::setLanguage,
+                                onDarkMode = vm::setDarkMode,
+                                onLockEnabled = vm::setLockEnabled,
+                                onSetOwnerPin = vm::setOwnerPin,
+                                onSaveShop = vm::updateShop,
+                                onRestoreJsonBackup = vm::importJsonBackup,
+                                onCheckForUpdates = { vm.checkForAppUpdate(manual = true) },
+                                onOpenReceiptDesigner = { moreRoute = MoreRoute.RECEIPT_DESIGN },
+                                onBack = { moreRoute = MoreRoute.HUB },
+                                onNotify = vm::notify
                             )
                         }
                         MoreRoute.STATUS -> SystemStatusScreen(curShop, vm.isFirebaseConfigured, currentUser?.email.orEmpty(), lastSyncMs, pendingSync, productStats.totalCount, sales.size, customers.size) { moreRoute = MoreRoute.HUB }
@@ -565,5 +588,13 @@ private fun ZelvoRoot(vm: MainViewModel) {
                 dismissButton = { TextButton(onClick = vm::clearUnknownBarcode) { Text("Cancel") } }
             )
         }
+
+        AppUpdateDialog(
+            state = appUpdateState,
+            onStartUpdate = vm::startSafeAppUpdate,
+            onInstallVerifiedApk = vm::installVerifiedApk,
+            onDismissOptional = vm::dismissOptionalUpdate,
+            onDismissError = vm::dismissUpdateError
+        )
     }
 }

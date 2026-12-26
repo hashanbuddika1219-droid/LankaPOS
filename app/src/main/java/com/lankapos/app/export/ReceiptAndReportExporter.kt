@@ -735,14 +735,17 @@ object ReceiptAndReportExporter {
         return exportPdfReport(context, "${shop.name} — Customer Statement", customer.name, rows)
     }
 
-    suspend fun exportJsonBackup(context: Context, db: LankaPosDatabase, shopId: String): Result<Unit> = runCatching {
+    private suspend fun buildBackupJson(db: LankaPosDatabase, shopId: String): Pair<JSONObject, String> {
+        db.checkpointSafely()
         val shop = db.shopDao().getShop(shopId)
         val products = db.productDao().getAllNow(shopId)
         val allCustomers = db.partyDao().observeCustomers(shopId).firstOrNull() ?: emptyList()
         val allSuppliers = db.partyDao().observeSuppliers(shopId).firstOrNull() ?: emptyList()
+        val salesCount = runCatching { db.saleDao().getSalesCountNow(shopId) }.getOrDefault(0)
         val root = JSONObject().apply {
-            put("app", "ZELVO"); put("version", 4); put("exportedAt", System.currentTimeMillis())
+            put("app", "ZELVO"); put("version", 5); put("exportedAt", System.currentTimeMillis())
             put("shopName", shop?.name ?: "")
+            put("salesCount", salesCount)
             if (shop != null) {
                 put("shop", JSONObject().apply {
                     put("name", shop.name); put("businessType", shop.businessType)
@@ -760,6 +763,9 @@ object ReceiptAndReportExporter {
                         put("purchasePriceCents", p.purchasePriceCents); put("sellingPriceCents", p.sellingPriceCents)
                         put("wholesalePriceCents", p.wholesalePriceCents); put("wholesaleMinQty", p.wholesaleMinQty)
                         put("stockQty", p.stockQty); put("minStock", p.minStock); put("supplierName", p.supplierName)
+                        put("isFavorite", p.isFavorite); put("soldCount", p.soldCount)
+                        put("batchNumber", p.batchNumber)
+                        if (p.expiryDateMillis != null) put("expiryDateMillis", p.expiryDateMillis)
                     })
                 }
             })
@@ -783,6 +789,43 @@ object ReceiptAndReportExporter {
                 }
             })
         }
+        val summary = "${products.size} items • ${allCustomers.size} customers • $salesCount bills"
+        return root to summary
+    }
+
+    /**
+     * Automatically checkpoints SQLite WAL and saves a rotating local pre-update safety snapshot
+     * under `filesDir/backups/` BEFORE Android replaces the APK. Keeps the 5 newest snapshots.
+     */
+    suspend fun createPreUpdateSafetyBackup(
+        context: Context,
+        db: LankaPosDatabase,
+        shopId: String,
+        fromVersion: String,
+        toVersion: String
+    ): Result<Pair<File, String>> = runCatching {
+        val (root, summary) = buildBackupJson(db, shopId)
+        val dir = File(context.filesDir, "backups").apply { mkdirs() }
+        val safeFrom = fromVersion.replace(Regex("[^0-9A-Za-z._-]"), "_")
+        val safeTo = toVersion.replace(Regex("[^0-9A-Za-z._-]"), "_")
+        val file = File(dir, "auto_pre_update_v${safeFrom}_to_v${safeTo}_${System.currentTimeMillis()}.json")
+        file.writeText(root.toString(), Charsets.UTF_8)
+
+        // Keep only the 5 newest pre-update snapshots so device storage stays lean
+        val snapshots = dir.listFiles { f -> f.isFile && f.name.startsWith("auto_pre_update_") && f.name.endsWith(".json") }
+            ?.sortedByDescending { it.lastModified() }
+            ?: emptyList()
+        snapshots.drop(5).forEach { runCatching { it.delete() } }
+        file to summary
+    }
+
+    fun getLatestPreUpdateBackup(context: Context): File? =
+        File(context.filesDir, "backups")
+            .listFiles { f -> f.isFile && f.name.startsWith("auto_pre_update_") && f.name.endsWith(".json") }
+            ?.maxByOrNull { it.lastModified() }
+
+    suspend fun exportJsonBackup(context: Context, db: LankaPosDatabase, shopId: String): Result<Unit> = runCatching {
+        val (root, _) = buildBackupJson(db, shopId)
         val file = File(cacheDir(context), "zelvo_backup_${System.currentTimeMillis()}.json")
         file.writeText(root.toString(2), Charsets.UTF_8)
         shareFile(context, file, "application/json", "Save ZELVO Backup").getOrThrow()
@@ -839,6 +882,10 @@ object ReceiptAndReportExporter {
                         wholesaleMinQty = o.optDouble("wholesaleMinQty", 0.0).coerceAtLeast(0.0),
                         stockQty = o.optDouble("stockQty", 0.0),
                         minStock = o.optDouble("minStock", 5.0).coerceAtLeast(0.0),
+                        soldCount = o.optDouble("soldCount", 0.0).coerceAtLeast(0.0),
+                        isFavorite = o.optBoolean("isFavorite", false),
+                        batchNumber = o.optString("batchNumber"),
+                        expiryDateMillis = if (o.has("expiryDateMillis") && !o.isNull("expiryDateMillis")) o.optLong("expiryDateMillis") else null,
                         supplierName = o.optString("supplierName"),
                         updatedAt = now,
                         syncStatus = SyncStatus.PENDING

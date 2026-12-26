@@ -496,12 +496,16 @@ fun AppSettingsScreen(
     darkMode: Boolean,
     lockEnabled: Boolean,
     hasOwnerPin: Boolean,
+    isCheckingUpdates: Boolean,
+    lastAutoBackupMs: Long,
+    lastAutoBackupSummary: String,
     onLanguage: (AppLanguage) -> Unit,
     onDarkMode: (Boolean) -> Unit,
     onLockEnabled: (Boolean) -> Unit,
     onSetOwnerPin: (String) -> Boolean,
     onSaveShop: (ShopEntity) -> Unit,
     onRestoreJsonBackup: (String) -> Unit,
+    onCheckForUpdates: () -> Unit,
     onOpenReceiptDesigner: () -> Unit,
     onBack: () -> Unit,
     onNotify: (String) -> Unit
@@ -612,6 +616,60 @@ fun AppSettingsScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(value = pinInput, onValueChange = { pinInput = it.filter { c -> c.isDigit() }.take(8) }, label = { Text("4–8 Digit Owner PIN") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), singleLine = true, modifier = Modifier.weight(1f))
                             Button(onClick = { if (onSetOwnerPin(pinInput)) pinInput = "" }) { Text("Set PIN") }
+                        }
+                    }
+                }
+            }
+            item {
+                PosCard(borderColor = BrandBlue.copy(alpha = 0.35f)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("ZELVO App Updates & Data Safety", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                                Text(
+                                    "Installed: ZELVO v${com.lankapos.app.BuildConfig.VERSION_NAME} (Code ${com.lankapos.app.BuildConfig.VERSION_CODE})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = BrandBlue,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            StatusBadge("100% Data Safe", EmeraldPay, EmeraldBg)
+                        }
+                        Text(
+                            "අලුත් Update එකක් ආවම App එක ඇතුළෙන්ම Auto Backup + Cloud Sync වී, පරණ දත්ත කිසිවක් නැති නොවී update වේ.",
+                            fontSize = 12.sp,
+                            color = InkMuted
+                        )
+                        if (lastAutoBackupMs > 0L) {
+                            Surface(color = EmeraldBg, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        "Last Auto Safety Snapshot: ${com.lankapos.app.core.Money.formatDateTime(lastAutoBackupMs)}",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = EmeraldPay
+                                    )
+                                    if (lastAutoBackupSummary.isNotBlank()) {
+                                        Text(lastAutoBackupSummary, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                        Button(
+                            onClick = onCheckForUpdates,
+                            enabled = !isCheckingUpdates,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().height(46.dp)
+                        ) {
+                            if (isCheckingUpdates) {
+                                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Checking for Updates...", fontWeight = FontWeight.Bold)
+                            } else {
+                                Icon(Icons.Default.SystemUpdate, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Check for ZELVO Updates", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }

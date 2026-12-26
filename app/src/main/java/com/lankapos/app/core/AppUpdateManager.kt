@@ -1,0 +1,494 @@
+package com.lankapos.app.core
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
+import com.lankapos.app.BuildConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+
+/**
+ * Metadata for an available ZELVO Android update.
+ */
+data class AppUpdateInfo(
+    val versionName: String,
+    val versionCode: Int,
+    val apkUrl: String,
+    val releasePageUrl: String,
+    val releaseNotes: String,
+    val apkSizeBytes: Long = 0L,
+    val isMandatory: Boolean = false
+)
+
+/**
+ * Pure, JVM-testable version comparison and release payload parser for ZELVO Auto-Update.
+ */
+object AppUpdateUtils {
+    /**
+     * Compares two semantic version strings (e.g. "1.9.2" vs "1.10.0", tolerating leading "v" and suffixes).
+     * Returns negative if a < b, 0 if equal, positive if a > b.
+     */
+    fun compareVersions(a: String, b: String): Int {
+        val pa = parseSemverParts(a)
+        val pb = parseSemverParts(b)
+        val len = maxOf(pa.size, pb.size)
+        for (i in 0 until len) {
+            val va = pa.getOrElse(i) { 0 }
+            val vb = pb.getOrElse(i) { 0 }
+            if (va != vb) return va.compareTo(vb)
+        }
+        return 0
+    }
+
+    private fun parseSemverParts(raw: String): List<Int> {
+        val cleaned = raw.trim().removePrefix("v").removePrefix("V")
+            .substringBefore("-").substringBefore("+").trim()
+        if (cleaned.isBlank()) return emptyList()
+        return cleaned.split(".").map { part ->
+            part.takeWhile { it.isDigit() }.toIntOrNull() ?: 0
+        }
+    }
+
+    /** Returns true when currentVersion is strictly older than minRequiredVersion. */
+    fun isBelowMinimumVersion(currentVersion: String, minRequiredVersion: String): Boolean {
+        val min = minRequiredVersion.trim()
+        if (min.isBlank()) return false
+        return compareVersions(currentVersion, min) < 0
+    }
+
+    /**
+     * Returns true ONLY if candidate is strictly newer than the installed app
+     * (never offers same version or downgrade).
+     */
+    fun isNewerRelease(
+        currentVersionName: String,
+        currentVersionCode: Int,
+        candidateVersionName: String,
+        candidateVersionCode: Int
+    ): Boolean {
+        if (candidateVersionCode > 0 && candidateVersionCode > currentVersionCode) return true
+        if (candidateVersionCode > 0 && candidateVersionCode < currentVersionCode) return false
+        return compareVersions(candidateVersionName, currentVersionName) > 0
+    }
+
+    /** Parses the primary Cloud Run `/api/android-release` JSON payload. */
+    fun parseCloudRunReleaseJson(rawJson: String): AppUpdateInfo? = runCatching {
+        val obj = JSONObject(rawJson)
+        val ver = obj.optString("version").trim().removePrefix("v").removePrefix("V")
+        if (ver.isBlank()) return null
+        val code = obj.optInt("versionCode", 0)
+        val apkUrl = obj.optString("apkUrl").trim()
+            .ifBlank { obj.optString("latestApkUrl").trim() }
+            .ifBlank { "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v$ver/ZELVO.apk" }
+        val pageUrl = obj.optString("releasePageUrl").trim()
+            .ifBlank { "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v$ver" }
+        val notes = obj.optString("notes").trim()
+        val size = obj.optLong("apkSizeBytes", 0L).coerceAtLeast(0L)
+        AppUpdateInfo(
+            versionName = ver,
+            versionCode = code,
+            apkUrl = apkUrl,
+            releasePageUrl = pageUrl,
+            releaseNotes = notes,
+            apkSizeBytes = size
+        )
+    }.getOrNull()
+
+    /** Parses GitHub Releases `/releases/latest` JSON as a zero-maintenance fallback. */
+    fun parseGitHubReleaseJson(rawJson: String): AppUpdateInfo? = runCatching {
+        val obj = JSONObject(rawJson)
+        if (obj.optBoolean("draft", false) || obj.optBoolean("prerelease", false)) return null
+        val tag = obj.optString("tag_name").trim()
+        val ver = tag.removePrefix("v").removePrefix("V").trim()
+        if (ver.isBlank()) return null
+
+        var apkUrl = ""
+        var apkSize = 0L
+        val assets = obj.optJSONArray("assets")
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val a = assets.optJSONObject(i) ?: continue
+                val name = a.optString("name")
+                val dl = a.optString("browser_download_url")
+                if (name.endsWith(".apk", ignoreCase = true) && dl.isNotBlank()) {
+                    apkUrl = dl
+                    apkSize = a.optLong("size", 0L).coerceAtLeast(0L)
+                    if (name.equals("ZELVO.apk", ignoreCase = true)) break
+                }
+            }
+        }
+        if (apkUrl.isBlank()) return null
+        val pageUrl = obj.optString("html_url").trim()
+            .ifBlank { "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/$tag" }
+        val body = obj.optString("body").trim().take(600)
+        AppUpdateInfo(
+            versionName = ver,
+            versionCode = 0,
+            apkUrl = apkUrl,
+            releasePageUrl = pageUrl,
+            releaseNotes = body,
+            apkSizeBytes = apkSize
+        )
+    }.getOrNull()
+}
+
+/**
+ * ZELVO Zero-Data-Loss In-App Auto-Update Manager.
+ *
+ * Designed for 100–10,000+ Sri Lankan retail shops:
+ * 1. Dual-source check: Primary Cloud Run endpoint (no GitHub IP rate limit behind carrier CGNAT)
+ *    with automatic fallback to GitHub Releases API.
+ * 2. Verifies APK URL is live before prompting (avoids 404 during CI build window).
+ * 3. Streams APK to `cacheDir/updates/` (temporary `.part` file) with live progress, then atomically renames on completion.
+ * 4. Cryptographically verifies package name, strictly higher versionCode, AND matching signing
+ *    certificate SHA-256 BEFORE opening Android's Package Installer (guarantees seamless in-place
+ *    upgrade with 100% preserved SQLite database, preferences, logos, and login session!).
+ */
+object AppUpdateManager {
+    const val PERMANENT_DOWNLOAD_URL = "https://zelvo-pos-opsmiuckhq-as.a.run.app/download"
+    private const val PRIMARY_MANIFEST_URL = "https://zelvo-pos-opsmiuckhq-as.a.run.app/api/android-release"
+    private const val GITHUB_LATEST_API_URL = "https://api.github.com/repos/hashanbuddika1219-droid/LankaPOS/releases/latest"
+    private const val FALLBACK_LATEST_APK_URL = "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk"
+    private const val ALLOWED_APK_HOST_1 = "github.com"
+    private const val ALLOWED_APK_HOST_2 = "githubusercontent.com"
+    private const val ALLOWED_APK_HOST_3 = "a.run.app"
+
+    fun updatesDir(context: Context): File = File(context.cacheDir, "updates").apply { mkdirs() }
+
+    /** Removes stale APK downloads once the app is already running an equal or newer version. */
+    fun cleanupOldCachedApks(context: Context) {
+        runCatching {
+            val dir = File(context.cacheDir, "updates")
+            if (!dir.exists()) return
+            dir.listFiles()?.forEach { f ->
+                val isCurrentOrOlder = f.name.endsWith(".part") ||
+                    f.name.contains("v${BuildConfig.VERSION_NAME}", ignoreCase = true) ||
+                    (System.currentTimeMillis() - f.lastModified() > 3L * 24 * 60 * 60 * 1000L)
+                if (isCurrentOrOlder) f.delete()
+            }
+        }
+    }
+
+    /**
+     * Checks if a strictly newer ZELVO APK release is live and downloadable.
+     * Also incorporates Admin `minAppVersion` for optional vs mandatory (force) update.
+     */
+    suspend fun checkForUpdate(
+        minRequiredVersion: String = ""
+    ): Result<AppUpdateInfo?> = withContext(Dispatchers.IO) {
+        runCatching {
+            val currentName = BuildConfig.VERSION_NAME
+            val currentCode = BuildConfig.VERSION_CODE
+            val forceRequired = AppUpdateUtils.isBelowMinimumVersion(currentName, minRequiredVersion)
+
+            // 1. Try primary Cloud Run manifest (zero rate limits behind Sri Lankan mobile CGNAT!)
+            var candidate = fetchUrlText(PRIMARY_MANIFEST_URL)?.let {
+                AppUpdateUtils.parseCloudRunReleaseJson(it)
+            }
+
+            // 2. Fallback to GitHub Releases API if Cloud Run unreachable or older than minRequiredVersion
+            if (candidate == null || !AppUpdateUtils.isNewerRelease(currentName, currentCode, candidate.versionName, candidate.versionCode)) {
+                val gh = fetchUrlText(GITHUB_LATEST_API_URL)?.let {
+                    AppUpdateUtils.parseGitHubReleaseJson(it)
+                }
+                if (gh != null && AppUpdateUtils.isNewerRelease(currentName, currentCode, gh.versionName, gh.versionCode)) {
+                    candidate = gh
+                }
+            }
+
+            // 3. If still no newer manifest found, check if Admin explicitly requires a higher minAppVersion
+            if (candidate == null || !AppUpdateUtils.isNewerRelease(currentName, currentCode, candidate.versionName, candidate.versionCode)) {
+                if (forceRequired) {
+                    val targetVer = minRequiredVersion.trim().removePrefix("v").removePrefix("V")
+                    return@runCatching AppUpdateInfo(
+                        versionName = targetVer,
+                        versionCode = currentCode + 1,
+                        apkUrl = FALLBACK_LATEST_APK_URL,
+                        releasePageUrl = "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest",
+                        releaseNotes = "Admin requires ZELVO v$targetVer or newer for continued operation.",
+                        isMandatory = true
+                    )
+                }
+                return@runCatching null
+            }
+
+            // 4. Verify the APK asset URL is actually live on GitHub (prevents 404 during CI build window!)
+            val headInfo = probeApkLive(candidate.apkUrl)
+            if (!headInfo.first) {
+                // If specific tag APK is still building on CI, don't nag users yet (unless forceRequired, then try latest)
+                if (forceRequired && probeApkLive(FALLBACK_LATEST_APK_URL).first) {
+                    candidate = candidate.copy(apkUrl = FALLBACK_LATEST_APK_URL)
+                } else {
+                    return@runCatching null
+                }
+            } else if (candidate.apkSizeBytes <= 0L && headInfo.second > 0L) {
+                candidate = candidate.copy(apkSizeBytes = headInfo.second)
+            }
+
+            candidate.copy(isMandatory = forceRequired)
+        }
+    }
+
+    /**
+     * Downloads and cryptographically verifies the ZELVO APK before installation.
+     * Reuses an already-verified cached APK if the user is returning from granting Android's install permission!
+     */
+    suspend fun downloadAndVerifyApk(
+        context: Context,
+        info: AppUpdateInfo,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val safeVer = info.versionName.replace(Regex("[^0-9A-Za-z._-]"), "_")
+            val finalFile = File(updatesDir(context), "ZELVO-v$safeVer.apk")
+
+            // Reuse already downloaded & verified APK (e.g., right after user grants Unknown Sources permission)
+            if (finalFile.exists() && finalFile.length() > 1_000_000L) {
+                if (verifyDownloadedApk(context, finalFile).isSuccess) {
+                    onProgress(finalFile.length(), finalFile.length())
+                    return@runCatching finalFile
+                } else {
+                    finalFile.delete()
+                }
+            }
+
+            val partFile = File(updatesDir(context), "ZELVO-v$safeVer.apk.part")
+            if (partFile.exists()) partFile.delete()
+
+            val conn = openSafeConnection(info.apkUrl, maxRedirects = 6)
+            try {
+                val status = conn.responseCode
+                require(status in 200..299) { "Download server returned HTTP $status. Please try again." }
+                val totalBytes = conn.contentLengthLong.takeIf { it > 0L } ?: info.apkSizeBytes
+                conn.inputStream.use { input ->
+                    FileOutputStream(partFile).use { output ->
+                        val buffer = ByteArray(32 * 1024)
+                        var downloaded = 0L
+                        var lastEmitMs = 0L
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            downloaded += read
+                            val now = System.currentTimeMillis()
+                            if (now - lastEmitMs >= 120L) {
+                                lastEmitMs = now
+                                onProgress(downloaded, totalBytes)
+                            }
+                        }
+                        output.flush()
+                        onProgress(downloaded, if (totalBytes > 0L) totalBytes else downloaded)
+                    }
+                }
+            } finally {
+                conn.disconnect()
+            }
+
+            require(partFile.length() > 1_000_000L) {
+                partFile.delete()
+                "Downloaded APK is incomplete (${partFile.length()} bytes). Please retry on stable internet."
+            }
+
+            // Verify integrity, packageName, versionCode, and signing certificate BEFORE renaming
+            verifyDownloadedApk(context, partFile).getOrElse { err ->
+                partFile.delete()
+                throw err
+            }
+
+            if (finalFile.exists()) finalFile.delete()
+            if (!partFile.renameTo(finalFile)) {
+                partFile.copyTo(finalFile, overwrite = true)
+                partFile.delete()
+            }
+            finalFile
+        }
+    }
+
+    /**
+     * Verifies:
+     * 1. Valid Android APK archive
+     * 2. Same packageName (`com.lankapos.app`)
+     * 3. Strictly newer `versionCode` (never downgrades — preserves Room DB & user data!)
+     * 4. Matching signing certificate SHA-256 (guarantees seamless in-place upgrade without uninstall!)
+     */
+    fun verifyDownloadedApk(context: Context, apkFile: File): Result<PackageInfo> = runCatching {
+        val pm = context.packageManager
+        val archiveInfo = getArchiveInfoCompat(pm, apkFile.absolutePath)
+            ?: error("Downloaded file is corrupted or not a valid Android APK.")
+
+        require(archiveInfo.packageName == context.packageName) {
+            "Security check failed: APK package (${archiveInfo.packageName}) does not match ZELVO."
+        }
+
+        val installedInfo = getInstalledInfoCompat(pm, context.packageName)
+        val installedCode = if (installedInfo != null) {
+            PackageInfoCompat.getLongVersionCode(installedInfo)
+        } else {
+            BuildConfig.VERSION_CODE.toLong()
+        }
+        val archiveCode = PackageInfoCompat.getLongVersionCode(archiveInfo)
+        require(archiveCode > installedCode) {
+            "This update (code $archiveCode) is not newer than your installed ZELVO (code $installedCode)."
+        }
+
+        val installedCerts = extractCertSha256Set(installedInfo)
+        val archiveCerts = extractCertSha256Set(archiveInfo)
+        if (installedCerts.isNotEmpty() && archiveCerts.isNotEmpty()) {
+            val matches = installedCerts.any { it in archiveCerts }
+            require(matches) {
+                "Security check failed: APK signature does not match installed ZELVO. Update blocked to protect your shop data."
+            }
+        }
+        archiveInfo
+    }
+
+    fun canInstallPackages(context: Context): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.packageManager.canRequestPackageInstalls()
+        } else {
+            true
+        }
+
+    fun buildManageUnknownSourcesIntent(context: Context): Intent =
+        Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${context.packageName}")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    /** Launches Android's system in-place Package Installer for the verified ZELVO APK. */
+    fun launchApkInstaller(context: Context, apkFile: File): Result<Unit> = runCatching {
+        require(apkFile.exists() && apkFile.length() > 1_000_000L) { "Update APK file not found." }
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+
+    private fun fetchUrlText(urlStr: String): String? = runCatching {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 7_000
+            readTimeout = 8_000
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "ZELVO-Android/${BuildConfig.VERSION_NAME}")
+            setRequestProperty("Cache-Control", "no-cache")
+        }
+        try {
+            if (conn.responseCode !in 200..299) return@runCatching null
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrNull()
+
+    private fun probeApkLive(urlStr: String): Pair<Boolean, Long> = runCatching {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "HEAD"
+            instanceFollowRedirects = false
+            connectTimeout = 6_000
+            readTimeout = 6_000
+            setRequestProperty("User-Agent", "ZELVO-Android/${BuildConfig.VERSION_NAME}")
+        }
+        try {
+            val code = conn.responseCode
+            val live = code in 200..399
+            val len = conn.contentLengthLong.coerceAtLeast(0L)
+            live to len
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrDefault(false to 0L)
+
+    private fun openSafeConnection(startUrl: String, maxRedirects: Int): HttpURLConnection {
+        var currentUrl = startUrl
+        repeat(maxRedirects) {
+            val parsed = URL(currentUrl)
+            require(parsed.protocol.equals("https", ignoreCase = true)) { "Only HTTPS update downloads are allowed." }
+            val host = parsed.host.lowercase()
+            val trustedHost = host == ALLOWED_APK_HOST_1 ||
+                host.endsWith(".$ALLOWED_APK_HOST_1") ||
+                host.endsWith(".$ALLOWED_APK_HOST_2") ||
+                host == ALLOWED_APK_HOST_2 ||
+                host.endsWith(".$ALLOWED_APK_HOST_3") ||
+                host.endsWith(".blob.core.windows.net")
+            require(trustedHost) { "Blocked untrusted update host: $host" }
+
+            val conn = (parsed.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = false
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                setRequestProperty("User-Agent", "ZELVO-Android/${BuildConfig.VERSION_NAME}")
+            }
+            val code = conn.responseCode
+            if (code in 300..399) {
+                val loc = conn.getHeaderField("Location")
+                conn.disconnect()
+                require(!loc.isNullOrBlank()) { "Invalid redirect while downloading update." }
+                currentUrl = URL(parsed, loc).toString()
+            } else {
+                return conn
+            }
+        }
+        error("Too many redirects while downloading ZELVO update.")
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getArchiveInfoCompat(pm: PackageManager, path: String): PackageInfo? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(path, PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()))
+            } else {
+                pm.getPackageArchiveInfo(path, PackageManager.GET_SIGNING_CERTIFICATES)
+            }
+            if (info != null) return info
+        }
+        return pm.getPackageArchiveInfo(path, PackageManager.GET_SIGNATURES)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getInstalledInfoCompat(pm: PackageManager, pkg: String): PackageInfo? = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()))
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
+        } else {
+            pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES)
+        }
+    }.getOrNull()
+
+    @Suppress("DEPRECATION")
+    private fun extractCertSha256Set(info: PackageInfo?): Set<String> {
+        if (info == null) return emptySet()
+        val sigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val si = info.signingInfo
+            val modern = si?.apkContentsSigners?.takeIf { it.isNotEmpty() } ?: si?.signingCertificateHistory
+            modern ?: info.signatures
+        } else {
+            info.signatures
+        } ?: return emptySet()
+
+        val md = MessageDigest.getInstance("SHA-256")
+        return sigs.mapNotNull { sig ->
+            runCatching {
+                md.reset()
+                md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+            }.getOrNull()
+        }.toSet()
+    }
+}

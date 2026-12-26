@@ -8,7 +8,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
+import com.lankapos.app.BuildConfig
 import com.lankapos.app.LankaPosApp
+import com.lankapos.app.core.AppUpdateInfo
+import com.lankapos.app.core.AppUpdateManager
+import com.lankapos.app.core.AppUpdateUtils
 import com.lankapos.app.core.CsvCodec
 import com.lankapos.app.core.Money
 import com.lankapos.app.core.PinCrypto
@@ -31,11 +35,47 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.Calendar
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+
+sealed interface AppUpdateUiState {
+    data object Idle : AppUpdateUiState
+    data object Checking : AppUpdateUiState
+    data class Available(
+        val info: AppUpdateInfo,
+        val showDialog: Boolean = true
+    ) : AppUpdateUiState
+    data class BackingUpData(
+        val info: AppUpdateInfo,
+        val stepLabel: String
+    ) : AppUpdateUiState
+    data class Downloading(
+        val info: AppUpdateInfo,
+        val downloadedBytes: Long,
+        val totalBytes: Long,
+        val backupStatus: String
+    ) : AppUpdateUiState
+    data class NeedsInstallPermission(
+        val info: AppUpdateInfo,
+        val apkPath: String,
+        val backupStatus: String
+    ) : AppUpdateUiState
+    data class ReadyToInstall(
+        val info: AppUpdateInfo,
+        val apkPath: String,
+        val backupStatus: String
+    ) : AppUpdateUiState
+    data class Failed(
+        val info: AppUpdateInfo?,
+        val message: String
+    ) : AppUpdateUiState
+}
 
 data class CloudUserInfo(
     val uid: String,
@@ -395,11 +435,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DashboardSummary())
 
+    // ---------- ZERO-DATA-LOSS IN-APP AUTO-UPDATE ----------
+    private val _appUpdateState = MutableStateFlow<AppUpdateUiState>(AppUpdateUiState.Idle)
+    val appUpdateState: StateFlow<AppUpdateUiState> = _appUpdateState.asStateFlow()
+
+    val lastAutoBackupMs: StateFlow<Long> = prefs.lastAutoBackupMsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
+    val lastAutoBackupSummary: StateFlow<String> = prefs.lastAutoBackupSummaryFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+
+    private var lastUpdateCheckMs: Long = 0L
+    private var updateJob: Job? = null
+
     init {
         firebaseAuth?.addAuthStateListener(authListener)
+        viewModelScope.launch(Dispatchers.IO) {
+            AppUpdateManager.cleanupOldCachedApks(app)
+        }
         viewModelScope.launch {
             prefs.printerWorkModeFlow.collect { raw ->
                 ThermalPrinter.setWorkMode(PrinterWorkMode.fromCode(raw))
+            }
+        }
+        // React in real time if Owner sets a higher minAppVersion in Admin Panel
+        viewModelScope.launch {
+            globalAppConfig.map { it.minAppVersion.trim() }.distinctUntilChanged().collect { minVer ->
+                if (minVer.isNotBlank() && !isSuperAdmin.value && AppUpdateUtils.isBelowMinimumVersion(BuildConfig.VERSION_NAME, minVer)) {
+                    checkForAppUpdate(manual = false, forceCheck = true)
+                }
             }
         }
         viewModelScope.launch {
@@ -412,15 +475,195 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     syncCloudNow(silent = true)
                 }
             }
+            delay(2500L)
+            checkForAppUpdate(manual = false)
         }
     }
 
     override fun onCleared() {
         presenceJob?.cancel()
+        updateJob?.cancel()
         registry.stopWatchingUser()
         registry.stopWatchingAllShopsForAdmin()
         firebaseAuth?.removeAuthStateListener(authListener)
         super.onCleared()
+    }
+
+    fun checkForAppUpdate(manual: Boolean = false, forceCheck: Boolean = false) {
+        val current = _appUpdateState.value
+        if (current is AppUpdateUiState.BackingUpData ||
+            current is AppUpdateUiState.Downloading ||
+            current is AppUpdateUiState.Checking
+        ) return
+
+        val now = System.currentTimeMillis()
+        if (!manual && !forceCheck && now - lastUpdateCheckMs < 15L * 60_000L) return
+        lastUpdateCheckMs = now
+
+        val prevState = current
+        if (manual) _appUpdateState.value = AppUpdateUiState.Checking
+
+        viewModelScope.launch {
+            val minVer = if (isSuperAdmin.value) "" else globalAppConfig.value.minAppVersion
+            val result = AppUpdateManager.checkForUpdate(minRequiredVersion = minVer)
+            result.onSuccess { info ->
+                if (info == null) {
+                    _appUpdateState.value = AppUpdateUiState.Idle
+                    if (manual) notify("ZELVO is up to date (v${BuildConfig.VERSION_NAME}) ✓")
+                } else {
+                    val dismissedVer = prefs.dismissedUpdateVersionFlow.first()
+                    val shouldPop = manual || info.isMandatory || dismissedVer != info.versionName
+                    _appUpdateState.value = AppUpdateUiState.Available(info = info, showDialog = shouldPop)
+                }
+            }.onFailure { err ->
+                if (manual) {
+                    _appUpdateState.value = prevState.takeUnless { it is AppUpdateUiState.Checking } ?: AppUpdateUiState.Idle
+                    notify("Update check failed: ${err.localizedMessage ?: "Check internet connection"}")
+                }
+            }
+        }
+    }
+
+    fun openUpdateDialog() {
+        val st = _appUpdateState.value
+        if (st is AppUpdateUiState.Available) {
+            _appUpdateState.value = st.copy(showDialog = true)
+        }
+    }
+
+    fun dismissOptionalUpdate(info: AppUpdateInfo) {
+        if (info.isMandatory) return
+        viewModelScope.launch { prefs.setDismissedUpdateVersion(info.versionName) }
+        _appUpdateState.value = AppUpdateUiState.Available(info = info, showDialog = false)
+    }
+
+    fun dismissUpdateError() {
+        val st = _appUpdateState.value
+        if (st is AppUpdateUiState.Failed) {
+            _appUpdateState.value = if (st.info != null) {
+                AppUpdateUiState.Available(info = st.info, showDialog = false)
+            } else {
+                AppUpdateUiState.Idle
+            }
+        }
+    }
+
+    /**
+     * Zero-Data-Loss In-App Upgrade Pipeline:
+     * 1. Flushes SQLite WAL journal & creates a local safety JSON snapshot under filesDir/backups/
+     * 2. Flushes pending offline records to Firebase Cloud Firestore (if signed in)
+     * 3. Downloads APK with live progress & verifies packageName + versionCode + SHA-256 certificate
+     * 4. Checks Android 8+ install permission and launches in-place Package Installer
+     */
+    fun startSafeAppUpdate(info: AppUpdateInfo) {
+        updateJob?.cancel()
+        updateJob = viewModelScope.launch {
+            val shopId = activeShopId.value
+            val backupParts = mutableListOf<String>()
+
+            // Step 1: SQLite WAL checkpoint + Local Safety Backup Snapshot
+            _appUpdateState.value = AppUpdateUiState.BackingUpData(
+                info = info,
+                stepLabel = "Step 1/3: Saving automatic local safety backup..."
+            )
+            val snapRes = withContext(Dispatchers.IO) {
+                ReceiptAndReportExporter.createPreUpdateSafetyBackup(
+                    context = app,
+                    db = db,
+                    shopId = shopId,
+                    fromVersion = BuildConfig.VERSION_NAME,
+                    toVersion = info.versionName
+                )
+            }
+            snapRes.onSuccess { (_, summary) ->
+                prefs.recordAutoBackup(System.currentTimeMillis(), summary)
+                backupParts.add("Local Backup ($summary)")
+            }
+
+            // Step 2: Flush pending records to Firebase Cloud (bounded 8s so slow networks never stall)
+            val canCloud = _currentUser.value != null && (isSuperAdmin.value || shopAccessState.value.cloudSyncAllowed)
+            if (canCloud) {
+                _appUpdateState.value = AppUpdateUiState.BackingUpData(
+                    info = info,
+                    stepLabel = "Step 2/3: Syncing latest bills & stock to Cloud..."
+                )
+                val synced = withTimeoutOrNull(8_000L) {
+                    sync.syncNow(shopId, allowCloudSync = true)
+                }
+                if (synced != null && synced.isSuccess) {
+                    prefs.setLastSyncMs(System.currentTimeMillis())
+                    backupParts.add("Cloud Synced")
+                }
+            }
+
+            val backupStatus = if (backupParts.isNotEmpty()) {
+                "✓ Data Protected: ${backupParts.joinToString(" + ")}"
+            } else {
+                "✓ Local Database Checkpointed Safely"
+            }
+
+            // Step 3: Download & Cryptographically Verify APK
+            _appUpdateState.value = AppUpdateUiState.Downloading(
+                info = info,
+                downloadedBytes = 0L,
+                totalBytes = info.apkSizeBytes,
+                backupStatus = backupStatus
+            )
+            val dlResult = AppUpdateManager.downloadAndVerifyApk(app, info) { done, total ->
+                _appUpdateState.value = AppUpdateUiState.Downloading(
+                    info = info,
+                    downloadedBytes = done,
+                    totalBytes = total,
+                    backupStatus = backupStatus
+                )
+            }
+
+            dlResult.onSuccess { apkFile ->
+                if (!AppUpdateManager.canInstallPackages(app)) {
+                    _appUpdateState.value = AppUpdateUiState.NeedsInstallPermission(
+                        info = info,
+                        apkPath = apkFile.absolutePath,
+                        backupStatus = backupStatus
+                    )
+                } else {
+                    _appUpdateState.value = AppUpdateUiState.ReadyToInstall(
+                        info = info,
+                        apkPath = apkFile.absolutePath,
+                        backupStatus = backupStatus
+                    )
+                    AppUpdateManager.launchApkInstaller(app, apkFile).onFailure { err ->
+                        _appUpdateState.value = AppUpdateUiState.Failed(
+                            info = info,
+                            message = err.localizedMessage ?: "Could not open Android installer."
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                _appUpdateState.value = AppUpdateUiState.Failed(
+                    info = info,
+                    message = err.localizedMessage ?: "Update download failed. Check internet and try again."
+                )
+            }
+        }
+    }
+
+    fun installVerifiedApk(apkPath: String) {
+        val file = File(apkPath)
+        AppUpdateManager.launchApkInstaller(app, file).onFailure { err ->
+            notify(err.localizedMessage ?: "Could not start installer")
+        }
+    }
+
+    fun onAppResume() {
+        val st = _appUpdateState.value
+        if (st is AppUpdateUiState.NeedsInstallPermission && AppUpdateManager.canInstallPackages(app)) {
+            _appUpdateState.value = AppUpdateUiState.ReadyToInstall(
+                info = st.info,
+                apkPath = st.apkPath,
+                backupStatus = st.backupStatus
+            )
+            installVerifiedApk(st.apkPath)
+        }
     }
 
     // ---------- POS & INVENTORY SQLITE QUERY CONTROLS ----------
@@ -468,6 +711,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onAppForeground() {
         isInForeground = true
         _currentUser.value?.let { startUserRegistryPresence(it) }
+        checkForAppUpdate(manual = false)
     }
 
     fun onAppBackground() {

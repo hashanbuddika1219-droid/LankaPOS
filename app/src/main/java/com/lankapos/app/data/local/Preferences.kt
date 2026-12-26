@@ -48,6 +48,9 @@ class AppPreferences(private val context: Context) {
         val CACHED_ADMIN_NOTICE = stringPreferencesKey("cached_admin_notice")
         val LAST_SIGN_IN_MS = longPreferencesKey("last_sign_in_ms")
         val PRINTER_WORK_MODE = stringPreferencesKey("printer_work_mode")
+        val DISMISSED_UPDATE_VERSION = stringPreferencesKey("dismissed_update_version")
+        val LAST_AUTO_BACKUP_MS = longPreferencesKey("last_auto_backup_ms")
+        val LAST_AUTO_BACKUP_SUMMARY = stringPreferencesKey("last_auto_backup_summary")
     }
 
     val languageFlow: Flow<AppLanguage> = context.lankaDataStore.data.map {
@@ -62,6 +65,9 @@ class AppPreferences(private val context: Context) {
     val lastSyncMsFlow: Flow<Long> = context.lankaDataStore.data.map { it[Keys.LAST_SYNC_MS] ?: 0L }
     val authSkippedOfflineFlow: Flow<Boolean> = context.lankaDataStore.data.map { it[Keys.AUTH_SKIPPED_OFFLINE] ?: false }
     val printerWorkModeFlow: Flow<String> = context.lankaDataStore.data.map { it[Keys.PRINTER_WORK_MODE] ?: "AUTO" }
+    val dismissedUpdateVersionFlow: Flow<String> = context.lankaDataStore.data.map { it[Keys.DISMISSED_UPDATE_VERSION] ?: "" }
+    val lastAutoBackupMsFlow: Flow<Long> = context.lankaDataStore.data.map { it[Keys.LAST_AUTO_BACKUP_MS] ?: 0L }
+    val lastAutoBackupSummaryFlow: Flow<String> = context.lankaDataStore.data.map { it[Keys.LAST_AUTO_BACKUP_SUMMARY] ?: "" }
 
     val cachedAccessFlow: Flow<CachedShopAccessPrefs> = context.lankaDataStore.data.map { p ->
         CachedShopAccessPrefs(
@@ -81,6 +87,13 @@ class AppPreferences(private val context: Context) {
     suspend fun setPosGridMode(grid: Boolean) { context.lankaDataStore.edit { it[Keys.POS_GRID_MODE] = grid } }
     suspend fun setLockEnabled(enabled: Boolean) { context.lankaDataStore.edit { it[Keys.LOCK_ENABLED] = enabled } }
     suspend fun setPrinterWorkMode(modeCode: String) { context.lankaDataStore.edit { it[Keys.PRINTER_WORK_MODE] = modeCode } }
+    suspend fun setDismissedUpdateVersion(ver: String) { context.lankaDataStore.edit { it[Keys.DISMISSED_UPDATE_VERSION] = ver } }
+    suspend fun recordAutoBackup(ms: Long, summary: String) {
+        context.lankaDataStore.edit {
+            it[Keys.LAST_AUTO_BACKUP_MS] = ms
+            it[Keys.LAST_AUTO_BACKUP_SUMMARY] = summary
+        }
+    }
 
     suspend fun setOwnerPin(hash: String, salt: String) {
         context.lankaDataStore.edit {

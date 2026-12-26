@@ -1,0 +1,9 @@
+{
+  "app": "ZELVO",
+  "version": "1.10.0",
+  "versionCode": 17,
+  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.10.0/ZELVO.apk",
+  "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
+  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.10.0",
+  "notes": "100% Data-Safe In-App Auto-Update: Auto local safety backup + cloud sync before upgrade, verified APK signature check, and Admin Fleet Update Control."
+}
