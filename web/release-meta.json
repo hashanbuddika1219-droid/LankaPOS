@@ -1,9 +1,9 @@
 {
   "app": "ZELVO",
-  "version": "1.12.1",
-  "versionCode": 22,
-  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.12.1/ZELVO.apk",
+  "version": "1.13.0",
+  "versionCode": 23,
+  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.13.0/ZELVO.apk",
   "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
-  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.12.1",
-  "notes": "Tuition Rapid Full-Screen Student Add, Excel & Phone Bulk Import Templates, Auto Class Creation & Bulk ID Sticker Printing."
+  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.13.0",
+  "notes": "Sales Rep & 4-Digit Referral Partner System: Unique 4-digit Rep Codes, Shop Registration Code Entry, Dedicated Sales Rep Portal & Owner Rep Manager."
 }

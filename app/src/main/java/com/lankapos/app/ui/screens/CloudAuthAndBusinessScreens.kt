@@ -132,6 +132,8 @@ fun GoogleGIcon(modifier: Modifier = Modifier.size(20.dp)) {
 @Composable
 fun AuthSignInPanel(
     isFirebaseConfigured: Boolean,
+    pendingRepCode: String = "",
+    onPendingRepCodeChange: (String) -> Unit = {},
     onSignedIn: () -> Unit,
     onNotify: (String) -> Unit
 ) {
@@ -149,6 +151,7 @@ fun AuthSignInPanel(
     var email by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
     var confirmPass by remember { mutableStateOf("") }
+    var repCodeText by remember(pendingRepCode) { mutableStateOf(com.lankapos.app.core.SalesRepUtils.sanitizeCodeInput(pendingRepCode)) }
     var showPass by remember { mutableStateOf(false) }
     var isBusy by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -158,6 +161,7 @@ fun AuthSignInPanel(
     val emailValid = cleanEmail.contains("@") && cleanEmail.contains(".")
     val passValid = pass.length >= 6
     val confirmOk = !isSignUpMode || confirmPass == pass
+    val repCodeComplete = com.lankapos.app.core.SalesRepUtils.isValid4DigitCode(repCodeText)
 
     if (!isFirebaseConfigured || auth == null) {
         Surface(color = AmberBg, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
@@ -184,6 +188,80 @@ fun AuthSignInPanel(
         infoMsg?.let { msg ->
             Surface(color = EmeraldBg, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                 Text(msg, style = MaterialTheme.typography.bodySmall, color = EmeraldPay, modifier = Modifier.padding(10.dp))
+            }
+        }
+
+        // 4-Digit Sales Rep / Referral Partner Code Box (applies to both Google & Email registration)
+        Surface(
+            color = if (repCodeComplete) EmeraldBg.copy(alpha = 0.72f) else BrandBlueSoft.copy(alpha = 0.72f),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(
+                1.dp,
+                if (repCodeComplete) EmeraldPay.copy(alpha = 0.65f) else BrandBlueTint
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(
+                            Icons.Default.Badge,
+                            null,
+                            tint = if (repCodeComplete) EmeraldPay else BrandBlue,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            "Sales Rep Code (4 Digits)",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.sp,
+                            color = if (repCodeComplete) EmeraldPay else BrandBlueDark
+                        )
+                    }
+                    if (repCodeComplete) {
+                        StatusBadge("✓ #$repCodeText Ready", EmeraldPay, Color.White)
+                    } else {
+                        Text("Optional", style = MaterialTheme.typography.labelSmall, color = InkSubtle)
+                    }
+                }
+                Text(
+                    "Rep කෙනෙක් හරහා register වෙනවා නම් ඉලක්කම් 4 කේතය දාන්න (Sign-In වූ විගස ස්වයංක්‍රීයව සම්බන්ධ වේ).",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = InkMuted
+                )
+                OutlinedTextField(
+                    value = repCodeText,
+                    onValueChange = { raw ->
+                        val clean = com.lankapos.app.core.SalesRepUtils.sanitizeCodeInput(raw)
+                        repCodeText = clean
+                        onPendingRepCodeChange(clean)
+                    },
+                    placeholder = { Text("e.g. 4821 (4 digits)") },
+                    leadingIcon = { Icon(Icons.Default.Pin, null, tint = if (repCodeComplete) EmeraldPay else BrandBlue, modifier = Modifier.size(19.dp)) },
+                    trailingIcon = if (repCodeText.isNotEmpty()) {
+                        {
+                            IconButton(onClick = {
+                                repCodeText = ""
+                                onPendingRepCodeChange("")
+                            }) { Icon(Icons.Default.Close, "Clear code", modifier = Modifier.size(18.dp)) }
+                        }
+                    } else null,
+                    supportingText = if (repCodeText.isNotEmpty() && !repCodeComplete) {
+                        { Text("Enter all 4 digits (${repCodeText.length}/4)", color = AmberWarn) }
+                    } else null,
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    textStyle = LocalTextStyle.current.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 17.sp,
+                        letterSpacing = 4.sp
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 
@@ -385,6 +463,8 @@ fun WelcomeLoginScreen(
     isFirebaseConfigured: Boolean,
     language: AppLanguage,
     canClose: Boolean,
+    pendingRepCode: String = "",
+    onPendingRepCodeChange: (String) -> Unit = {},
     onLanguage: (AppLanguage) -> Unit,
     onSignedIn: () -> Unit,
     onContinueOffline: () -> Unit,
@@ -467,6 +547,8 @@ fun WelcomeLoginScreen(
                     )
                     AuthSignInPanel(
                         isFirebaseConfigured = isFirebaseConfigured,
+                        pendingRepCode = pendingRepCode,
+                        onPendingRepCodeChange = onPendingRepCodeChange,
                         onSignedIn = onSignedIn,
                         onNotify = onNotify
                     )
@@ -628,6 +710,12 @@ fun CloudSyncScreen(
     syncState: CloudSyncState,
     pendingCount: Int,
     lastSyncMs: Long,
+    linkedRepCode: String = "",
+    linkedRepName: String = "",
+    pendingRepCode: String = "",
+    onPendingRepCodeChange: (String) -> Unit = {},
+    onLookupRepCode: suspend (String) -> Result<com.lankapos.app.data.cloud.RepCodeLookupResult?> = { Result.success(null) },
+    onAttachRepCode: (String, (Boolean, String) -> Unit) -> Unit = { _, _ -> },
     onToggleAutoSync: (Boolean) -> Unit,
     onSyncNow: () -> Unit,
     onSignedIn: () -> Unit,
@@ -679,6 +767,18 @@ fun CloudSyncScreen(
                 }
             }
 
+            // Sales Rep Referral Partner Card (visible when signed in)
+            if (currentUser != null && !currentUser.isSuperAdmin) {
+                item {
+                    SalesRepLinkCard(
+                        linkedRepCode = linkedRepCode,
+                        linkedRepName = linkedRepName,
+                        onLookupRepCode = onLookupRepCode,
+                        onAttachRepCode = onAttachRepCode
+                    )
+                }
+            }
+
             item {
                 PosCard {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -712,6 +812,8 @@ fun CloudSyncScreen(
                         } else {
                             AuthSignInPanel(
                                 isFirebaseConfigured = isFirebaseConfigured,
+                                pendingRepCode = pendingRepCode,
+                                onPendingRepCodeChange = onPendingRepCodeChange,
                                 onSignedIn = onSignedIn,
                                 onNotify = onNotify
                             )
@@ -728,6 +830,163 @@ fun CloudSyncScreen(
             onConfirm = { askSignOut = false; onSignOut() },
             onDismiss = { askSignOut = false }
         )
+    }
+}
+
+@Composable
+private fun SalesRepLinkCard(
+    linkedRepCode: String,
+    linkedRepName: String,
+    onLookupRepCode: suspend (String) -> Result<com.lankapos.app.data.cloud.RepCodeLookupResult?>,
+    onAttachRepCode: (String, (Boolean, String) -> Unit) -> Unit
+) {
+    var codeInput by remember { mutableStateOf("") }
+    var lookupBusy by remember { mutableStateOf(false) }
+    var lookupResult by remember { mutableStateOf<com.lankapos.app.data.cloud.RepCodeLookupResult?>(null) }
+    var lookupError by remember { mutableStateOf<String?>(null) }
+    var attachBusy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(codeInput, linkedRepCode) {
+        if (linkedRepCode.isNotBlank()) return@LaunchedEffect
+        if (codeInput.length == 4) {
+            lookupBusy = true
+            lookupResult = null
+            lookupError = null
+            onLookupRepCode(codeInput)
+                .onSuccess { res ->
+                    when {
+                        res == null -> lookupError = "Rep code #$codeInput not found"
+                        !res.active -> lookupError = "Rep code #$codeInput (${res.repName}) is currently inactive"
+                        else -> lookupResult = res
+                    }
+                }
+                .onFailure { err ->
+                    lookupError = err.localizedMessage ?: "Could not check code"
+                }
+            lookupBusy = false
+        } else {
+            lookupBusy = false
+            lookupResult = null
+            lookupError = null
+        }
+    }
+
+    PosCard(borderColor = if (linkedRepCode.isNotBlank()) EmeraldPay.copy(alpha = 0.55f) else BrandBlueTint) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.Badge, null, tint = if (linkedRepCode.isNotBlank()) EmeraldPay else BrandBlue)
+                    Text("Sales Rep / Partner Code", fontWeight = FontWeight.ExtraBold)
+                }
+                if (linkedRepCode.isNotBlank()) {
+                    StatusBadge("LINKED ✓", EmeraldPay, EmeraldBg)
+                }
+            }
+
+            if (linkedRepCode.isNotBlank()) {
+                Surface(color = EmeraldBg, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Referred by Sales Rep", style = MaterialTheme.typography.labelSmall, color = EmeraldPay)
+                            Text(
+                                linkedRepName.ifBlank { "ZELVO Sales Rep" },
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 15.sp,
+                                color = EmeraldPay
+                            )
+                        }
+                        Surface(color = Color.White, shape = RoundedCornerShape(10.dp)) {
+                            Text(
+                                "#$linkedRepCode",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 16.sp,
+                                letterSpacing = 2.sp,
+                                color = EmeraldPay,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    "ඔබට ZELVO හදුන්වා දුන් Sales Rep ගේ ඉලක්කම් 4 කේතය තියෙනවා නම් මෙහි ඇතුළත් කර සම්බන්ධ කරන්න (එක් වරක් පමණි).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = InkMuted
+                )
+                OutlinedTextField(
+                    value = codeInput,
+                    onValueChange = { raw ->
+                        codeInput = com.lankapos.app.core.SalesRepUtils.sanitizeCodeInput(raw)
+                    },
+                    label = { Text("4-Digit Rep Code") },
+                    placeholder = { Text("e.g. 4821") },
+                    leadingIcon = { Icon(Icons.Default.Pin, null, tint = BrandBlue) },
+                    trailingIcon = {
+                        when {
+                            lookupBusy -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            lookupResult != null -> Icon(Icons.Default.CheckCircle, null, tint = EmeraldPay)
+                            codeInput.isNotEmpty() -> IconButton(onClick = { codeInput = "" }) {
+                                Icon(Icons.Default.Close, "Clear", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    textStyle = LocalTextStyle.current.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 18.sp,
+                        letterSpacing = 4.sp
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                lookupResult?.let { res ->
+                    Surface(color = EmeraldBg, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Default.Verified, null, tint = EmeraldPay, modifier = Modifier.size(18.dp))
+                            Text(
+                                "Verified Rep: ${res.repName} (#${res.code})",
+                                color = EmeraldPay,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+                lookupError?.let { err ->
+                    Surface(color = RoseBg, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text(err, color = RoseDanger, fontSize = 12.sp, modifier = Modifier.padding(10.dp))
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        attachBusy = true
+                        onAttachRepCode(codeInput) { ok, _ ->
+                            attachBusy = false
+                            if (ok) codeInput = ""
+                        }
+                    },
+                    enabled = !attachBusy && !lookupBusy && lookupResult != null,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(46.dp)
+                ) {
+                    if (attachBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                        Spacer(Modifier.width(8.dp))
+                    } else {
+                        Icon(Icons.Default.Link, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text("Verify & Link Rep Code", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
 }
 

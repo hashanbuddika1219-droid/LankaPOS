@@ -25,6 +25,8 @@ import com.lankapos.app.data.cloud.FirebaseBootstrap
 import com.lankapos.app.data.cloud.GlobalAppConfig
 import com.lankapos.app.data.cloud.OwnerAdminConfig
 import com.lankapos.app.data.cloud.RegisteredShopInfo
+import com.lankapos.app.data.cloud.RepCodeLookupResult
+import com.lankapos.app.data.cloud.SalesRepInfo
 import com.lankapos.app.data.cloud.ShopAccessState
 import com.lankapos.app.data.local.*
 import com.lankapos.app.export.ReceiptAndReportExporter
@@ -231,6 +233,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val globalAppConfig: StateFlow<GlobalAppConfig> = registry.globalConfig
     val allRegisteredShops: StateFlow<List<RegisteredShopInfo>> = registry.allShops
+    val allSalesReps: StateFlow<List<SalesRepInfo>> = registry.allReps
+    val myRepProfile: StateFlow<SalesRepInfo?> = registry.myRepProfile
+    val myReferredShops: StateFlow<List<RegisteredShopInfo>> = registry.myReferredShops
+    val repPortalLoading: StateFlow<Boolean> = registry.repPortalLoading
+    val repPortalError: StateFlow<String?> = registry.repPortalError
     val adminLoading: StateFlow<Boolean> = registry.adminLoading
     val adminError: StateFlow<String?> = registry.adminError
 
@@ -258,6 +265,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, ShopAccessState())
 
+    val pendingRepCode: StateFlow<String> = prefs.pendingRepCodeFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
     val language = prefs.languageFlow.stateIn(viewModelScope, SharingStarted.Eagerly, AppLanguage.ENGLISH)
     val darkMode = prefs.darkModeFlow.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val posGridMode = prefs.posGridModeFlow.stateIn(viewModelScope, SharingStarted.Eagerly, true)
@@ -793,7 +802,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             customerCount = custCount,
             lastSyncAt = lastSyncMs.value,
             isOnline = isOnline
-        )
+        ).onSuccess { outcome ->
+            outcome.linkedRepMessage?.let { notify(it) }
+            outcome.repWarningMessage?.let { notify(it) }
+        }
+    }
+
+    fun setPendingRepCode(code: String) {
+        viewModelScope.launch { prefs.setPendingRepCode(code) }
+    }
+
+    suspend fun lookupRepCodeAsync(code: String): Result<RepCodeLookupResult?> =
+        registry.lookupRepCode(code)
+
+    fun attachRepCodeNow(code: String, onDone: (Boolean, String) -> Unit = { _, _ -> }) {
+        val uid = _currentUser.value?.uid
+        if (uid.isNullOrBlank()) {
+            setPendingRepCode(code)
+            onDone(false, "Sign in first to link Rep code")
+            return
+        }
+        viewModelScope.launch {
+            registry.attachRepCodeToMyShop(uid, code)
+                .onSuccess { res ->
+                    val msg = "🤝 Linked to Rep: ${res.repName} (#${res.code}) ✓"
+                    notify(msg)
+                    onDone(true, msg)
+                }
+                .onFailure { err ->
+                    val msg = err.localizedMessage ?: "Could not link Rep code"
+                    notify(msg)
+                    onDone(false, msg)
+                }
+        }
     }
 
     fun refreshMyAccessStatus() {
@@ -830,12 +871,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         note: String,
         notice: String,
         cloudAllowed: Boolean,
-        forceSignOut: Boolean
+        forceSignOut: Boolean,
+        repCode: String = target.repCode,
+        repName: String = target.repName
     ) {
         viewModelScope.launch {
-            registry.adminUpdateShop(target, status, plan, expiresAt, reason, note, notice, cloudAllowed, forceSignOut)
-                .onSuccess { notify("Updated ${target.shopName.ifBlank { target.email }}") }
+            registry.adminUpdateShop(target, status, plan, expiresAt, reason, note, notice, cloudAllowed, forceSignOut, repCode, repName)
+                .onSuccess { notify("Updated ${target.shopName.ifBlank { target.email }} ✓") }
                 .onFailure { notify(it.localizedMessage ?: "Update failed") }
+        }
+    }
+
+    fun adminSaveSalesRep(
+        email: String,
+        repCode: String,
+        name: String,
+        phone: String,
+        area: String,
+        commissionPerShopCents: Long,
+        active: Boolean,
+        notes: String,
+        existingRep: SalesRepInfo? = null,
+        onResult: (Result<SalesRepInfo>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = registry.adminSaveSalesRep(email, repCode, name, phone, area, commissionPerShopCents, active, notes, existingRep)
+            res.onSuccess { saved ->
+                notify("Saved Rep: ${saved.name} (#${saved.repCode}) ✓")
+            }.onFailure { err ->
+                notify(err.localizedMessage ?: "Failed to save Sales Rep")
+            }
+            onResult(res)
+        }
+    }
+
+    fun adminToggleSalesRepActive(rep: SalesRepInfo, active: Boolean) {
+        viewModelScope.launch {
+            registry.adminToggleSalesRepActive(rep, active)
+                .onSuccess {
+                    notify(if (active) "Activated Rep ${rep.name} (#${rep.repCode}) ✓" else "Paused Rep ${rep.name} (#${rep.repCode})")
+                }
+                .onFailure { notify(it.localizedMessage ?: "Failed to update Rep status") }
+        }
+    }
+
+    fun adminDeleteSalesRep(rep: SalesRepInfo) {
+        viewModelScope.launch {
+            registry.adminDeleteSalesRep(rep)
+                .onSuccess { notify("Deleted Rep ${rep.name} (#${rep.repCode})") }
+                .onFailure { notify(it.localizedMessage ?: "Failed to delete Rep") }
         }
     }
 

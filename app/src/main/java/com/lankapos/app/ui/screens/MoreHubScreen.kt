@@ -29,7 +29,7 @@ import com.lankapos.app.ui.theme.*
 import com.lankapos.app.ui.viewmodel.CloudUserInfo
 
 enum class MoreRoute {
-    HUB, ADMIN_PANEL, BILLS, SUPPLIERS, DRAWER, REPORTS, BRANCHES, BATCHES,
+    HUB, ADMIN_PANEL, REP_PORTAL, BILLS, SUPPLIERS, DRAWER, REPORTS, BRANCHES, BATCHES,
     RECEIPT_DESIGN, BARCODE_PRINT, PRINTER, STAFF, BUSINESSES, CLOUD, SETTINGS, STATUS
 }
 
@@ -39,6 +39,8 @@ fun MoreHubScreen(
     businessProfile: com.lankapos.app.core.BusinessTypeProfile = com.lankapos.app.core.BusinessProfileCatalog.DEFAULT_PROFILE,
     activeCashier: String,
     currentUser: CloudUserInfo?,
+    activeRepProfile: com.lankapos.app.data.cloud.SalesRepInfo? = null,
+    referredShopCount: Int = 0,
     openShiftActive: Boolean,
     pendingSyncCount: Int,
     onNavigate: (MoreRoute) -> Unit,
@@ -92,7 +94,38 @@ fun MoreHubScreen(
                         }
                         Column(Modifier.weight(1f)) {
                             Text("ZELVO Owner Admin Panel", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                            Text("Activate / Deactivate shops • Live Online monitor", color = Color.White.copy(alpha = 0.78f), fontSize = 11.5.sp)
+                            Text("Shops, Sales Reps (#Codes) • Live Online monitor", color = Color.White.copy(alpha = 0.78f), fontSize = 11.5.sp)
+                        }
+                        Icon(Icons.Default.ChevronRight, null, tint = Color.White)
+                    }
+                }
+            }
+        }
+
+        // Dedicated Sales Rep Portal — ONLY visible to verified active Sales Reps!
+        if (activeRepProfile != null && activeRepProfile.active) {
+            item {
+                Surface(
+                    onClick = { onNavigate(MoreRoute.REP_PORTAL) },
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF064E3B),
+                    border = BorderStroke(1.dp, EmeraldPay),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier.size(42.dp).background(Color(0xFF065F46), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Badge, null, tint = Color(0xFFA7F3D0), modifier = Modifier.size(24.dp))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text("Sales Rep Portal (#${activeRepProfile.repCode})", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                            Text("My Referred Shops: $referredShopCount • Share 4-digit code", color = Color(0xFFD1FAE5), fontSize = 11.5.sp)
                         }
                         Icon(Icons.Default.ChevronRight, null, tint = Color.White)
                     }

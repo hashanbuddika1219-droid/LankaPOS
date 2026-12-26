@@ -124,6 +124,7 @@ fun TuitionDashboardScreen(
     activeCashier: String,
     currentUser: CloudUserInfo?,
     isSuperAdmin: Boolean,
+    activeRepCode: String = "",
     globalBanner: String,
     adminNotice: String,
     availableUpdate: AppUpdateInfo?,
@@ -141,6 +142,7 @@ fun TuitionDashboardScreen(
     onOpenLock: () -> Unit,
     onOpenSignIn: () -> Unit,
     onOpenAdminPanel: () -> Unit,
+    onOpenRepPortal: () -> Unit = {},
     onOpenUpdate: () -> Unit,
     onSyncNow: () -> Unit,
     onSignOut: () -> Unit
@@ -268,6 +270,18 @@ fun TuitionDashboardScreen(
                             ) {
                                 Icon(Icons.Default.AdminPanelSettings, null, tint = Color(0xFF4ADE80), modifier = Modifier.size(15.dp))
                                 Text("Admin", color = Color.White, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold))
+                            }
+                        }
+                    }
+                    if (activeRepCode.isNotBlank()) {
+                        Surface(onClick = onOpenRepPortal, shape = RoundedCornerShape(999.dp), color = Color(0xFF065F46)) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Default.Badge, null, tint = Color(0xFFA7F3D0), modifier = Modifier.size(14.dp))
+                                Text("#$activeRepCode", color = Color.White, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold))
                             }
                         }
                     }

@@ -59,6 +59,8 @@ class AppPreferences(private val context: Context) {
         val BARCODE_SHOW_PRICE = booleanPreferencesKey("barcode_show_price")
         val BARCODE_SHOW_UNIT = booleanPreferencesKey("barcode_show_unit")
         val BARCODE_SHOW_CODE = booleanPreferencesKey("barcode_show_code")
+        // Pending 4-digit Sales Rep referral code entered before/during sign-in
+        val PENDING_REP_CODE = stringPreferencesKey("pending_rep_code")
     }
 
     val languageFlow: Flow<AppLanguage> = context.lankaDataStore.data.map {
@@ -76,6 +78,7 @@ class AppPreferences(private val context: Context) {
     val dismissedUpdateVersionFlow: Flow<String> = context.lankaDataStore.data.map { it[Keys.DISMISSED_UPDATE_VERSION] ?: "" }
     val lastAutoBackupMsFlow: Flow<Long> = context.lankaDataStore.data.map { it[Keys.LAST_AUTO_BACKUP_MS] ?: 0L }
     val lastAutoBackupSummaryFlow: Flow<String> = context.lankaDataStore.data.map { it[Keys.LAST_AUTO_BACKUP_SUMMARY] ?: "" }
+    val pendingRepCodeFlow: Flow<String> = context.lankaDataStore.data.map { it[Keys.PENDING_REP_CODE] ?: "" }
 
     val barcodeLabelConfigFlow: Flow<com.lankapos.app.core.BarcodeLabelConfig> = context.lankaDataStore.data.map { p ->
         com.lankapos.app.core.BarcodeLabelConfig(
@@ -136,6 +139,12 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setLastSyncMs(ms: Long) { context.lankaDataStore.edit { it[Keys.LAST_SYNC_MS] = ms } }
     suspend fun setAuthSkippedOffline(skipped: Boolean) { context.lankaDataStore.edit { it[Keys.AUTH_SKIPPED_OFFLINE] = skipped } }
+    suspend fun setPendingRepCode(code: String) {
+        val clean = com.lankapos.app.core.SalesRepUtils.sanitizeCodeInput(code)
+        context.lankaDataStore.edit { it[Keys.PENDING_REP_CODE] = clean }
+    }
+    suspend fun getPendingRepCode(): String =
+        com.lankapos.app.core.SalesRepUtils.normalizeValidCode(context.lankaDataStore.data.first()[Keys.PENDING_REP_CODE])
 
     suspend fun recordSignInTime(ms: Long) {
         context.lankaDataStore.edit { it[Keys.LAST_SIGN_IN_MS] = ms }

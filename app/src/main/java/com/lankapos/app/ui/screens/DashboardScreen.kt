@@ -53,6 +53,7 @@ fun DashboardScreen(
     activeCashier: String,
     currentUser: CloudUserInfo?,
     isSuperAdmin: Boolean,
+    activeRepCode: String = "",
     globalBanner: String,
     adminNotice: String,
     availableUpdate: AppUpdateInfo?,
@@ -73,6 +74,7 @@ fun DashboardScreen(
     onOpenSignIn: () -> Unit,
     onOpenSync: () -> Unit,
     onOpenAdminPanel: () -> Unit,
+    onOpenRepPortal: () -> Unit = {},
     onOpenUpdate: () -> Unit,
     onSyncNow: () -> Unit,
     onSignOut: () -> Unit
@@ -170,6 +172,22 @@ fun DashboardScreen(
                             }
                         }
                     }
+                    if (activeRepCode.isNotBlank()) {
+                        Surface(
+                            onClick = onOpenRepPortal,
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xFF065F46)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Default.Badge, null, tint = Color(0xFFA7F3D0), modifier = Modifier.size(14.dp))
+                                Text("#$activeRepCode", color = Color.White, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold), maxLines = 1)
+                            }
+                        }
+                    }
                     if (currentUser != null) {
                         Surface(
                             onClick = { showAccountSheet = true },
@@ -185,7 +203,7 @@ fun DashboardScreen(
                                 Box(Modifier.size(26.dp).background(BrandBlue, CircleShape), contentAlignment = Alignment.Center) {
                                     Text(currentUser.initial, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
                                 }
-                                if (!isSuperAdmin) {
+                                if (!isSuperAdmin && activeRepCode.isBlank()) {
                                     Text(
                                         currentUser.label.take(10),
                                         color = BrandBlueDark,

@@ -114,6 +114,12 @@ private fun ZelvoRoot(vm: MainViewModel) {
     val activeCashier by vm.activeCashierName.collectAsStateWithLifecycle()
     val currentUser by vm.currentUser.collectAsStateWithLifecycle()
     val isSuperAdmin by vm.isSuperAdmin.collectAsStateWithLifecycle()
+    val myRepProfile by vm.myRepProfile.collectAsStateWithLifecycle()
+    val myReferredShops by vm.myReferredShops.collectAsStateWithLifecycle()
+    val repPortalLoading by vm.repPortalLoading.collectAsStateWithLifecycle()
+    val repPortalError by vm.repPortalError.collectAsStateWithLifecycle()
+    val pendingRepCode by vm.pendingRepCode.collectAsStateWithLifecycle()
+    val activeRepCode = if (myRepProfile?.active == true) myRepProfile?.repCode.orEmpty() else ""
     val shopAccess by vm.shopAccessState.collectAsStateWithLifecycle()
     val globalConfig by vm.globalAppConfig.collectAsStateWithLifecycle()
     val authSkippedOffline by vm.authSkippedOffline.collectAsStateWithLifecycle()
@@ -170,6 +176,8 @@ private fun ZelvoRoot(vm: MainViewModel) {
                 isFirebaseConfigured = vm.isFirebaseConfigured,
                 language = language,
                 canClose = (authSkippedOffline == true),
+                pendingRepCode = pendingRepCode,
+                onPendingRepCodeChange = vm::setPendingRepCode,
                 onLanguage = vm::setLanguage,
                 onSignedIn = vm::onAuthSignedIn,
                 onContinueOffline = {
@@ -221,6 +229,10 @@ private fun ZelvoRoot(vm: MainViewModel) {
         fun navigateMore(route: MoreRoute) {
             if (route == MoreRoute.ADMIN_PANEL && !isSuperAdmin) {
                 vm.notify("Owner access required")
+                return
+            }
+            if (route == MoreRoute.REP_PORTAL && activeRepCode.isBlank()) {
+                vm.notify("Active Sales Rep account required")
                 return
             }
             if (route == MoreRoute.REPORTS && !vm.canViewReports) {
@@ -301,6 +313,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             activeCashier = activeCashier,
                             currentUser = currentUser,
                             isSuperAdmin = isSuperAdmin,
+                            activeRepCode = activeRepCode,
                             globalBanner = globalConfig.globalBanner,
                             adminNotice = shopAccess.adminNotice,
                             availableUpdate = (appUpdateState as? AppUpdateUiState.Available)?.info,
@@ -318,6 +331,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             onOpenLock = vm::lockNow,
                             onOpenSignIn = vm::openLoginGate,
                             onOpenAdminPanel = { navigateMore(MoreRoute.ADMIN_PANEL) },
+                            onOpenRepPortal = { navigateMore(MoreRoute.REP_PORTAL) },
                             onOpenUpdate = vm::openUpdateDialog,
                             onSyncNow = { vm.syncCloudNow(silent = false) },
                             onSignOut = { vm.signOut(context, openWelcomeAfter = true) }
@@ -331,6 +345,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             activeCashier = activeCashier,
                             currentUser = currentUser,
                             isSuperAdmin = isSuperAdmin,
+                            activeRepCode = activeRepCode,
                             globalBanner = globalConfig.globalBanner,
                             adminNotice = shopAccess.adminNotice,
                             availableUpdate = (appUpdateState as? AppUpdateUiState.Available)?.info,
@@ -351,6 +366,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             onOpenSignIn = vm::openLoginGate,
                             onOpenSync = { navigateMore(MoreRoute.CLOUD) },
                             onOpenAdminPanel = { navigateMore(MoreRoute.ADMIN_PANEL) },
+                            onOpenRepPortal = { navigateMore(MoreRoute.REP_PORTAL) },
                             onOpenUpdate = vm::openUpdateDialog,
                             onSyncNow = { vm.syncCloudNow(silent = false) },
                             onSignOut = { vm.signOut(context, openWelcomeAfter = true) }
@@ -534,6 +550,8 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             businessProfile = businessProfile,
                             activeCashier = activeCashier,
                             currentUser = currentUser,
+                            activeRepProfile = myRepProfile,
+                            referredShopCount = myReferredShops.size,
                             openShiftActive = openSession != null,
                             pendingSyncCount = pendingSync,
                             onNavigate = { navigateMore(it) },
@@ -544,11 +562,13 @@ private fun ZelvoRoot(vm: MainViewModel) {
                         )
                         MoreRoute.ADMIN_PANEL -> {
                             val registeredShops by vm.allRegisteredShops.collectAsStateWithLifecycle()
+                            val salesReps by vm.allSalesReps.collectAsStateWithLifecycle()
                             val adminBusy by vm.adminLoading.collectAsStateWithLifecycle()
                             val adminErr by vm.adminError.collectAsStateWithLifecycle()
                             OwnerAdminPanelScreen(
                                 currentUser = currentUser,
                                 shops = registeredShops,
+                                reps = salesReps,
                                 globalConfig = globalConfig,
                                 isLoading = adminBusy,
                                 errorMessage = adminErr,
@@ -557,10 +577,21 @@ private fun ZelvoRoot(vm: MainViewModel) {
                                 onQuickSetStatus = vm::adminQuickSetShopStatus,
                                 onUpdateShop = vm::adminUpdateShop,
                                 onDeleteShop = vm::adminDeleteShop,
+                                onSaveRep = vm::adminSaveSalesRep,
+                                onToggleRepActive = vm::adminToggleSalesRepActive,
+                                onDeleteRep = vm::adminDeleteSalesRep,
                                 onSaveGlobalConfig = vm::adminSaveGlobalConfig,
                                 onBack = { moreRoute = MoreRoute.HUB }
                             )
                         }
+                        MoreRoute.REP_PORTAL -> RepPortalScreen(
+                            repProfile = myRepProfile,
+                            referredShops = myReferredShops,
+                            isLoading = repPortalLoading,
+                            errorMessage = repPortalError,
+                            onBack = { moreRoute = MoreRoute.HUB },
+                            onNotify = vm::notify
+                        )
                         MoreRoute.BILLS -> BillsAndReturnsScreen(
                             shop = curShop, sales = sales, allItems = saleItems, canRefund = vm.canRefundCancel,
                             onBack = { moreRoute = MoreRoute.HUB },
@@ -675,6 +706,12 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             syncState = syncState,
                             pendingCount = pendingSync,
                             lastSyncMs = lastSyncMs,
+                            linkedRepCode = shopAccess.repCode,
+                            linkedRepName = shopAccess.repName,
+                            pendingRepCode = pendingRepCode,
+                            onPendingRepCodeChange = vm::setPendingRepCode,
+                            onLookupRepCode = vm::lookupRepCodeAsync,
+                            onAttachRepCode = vm::attachRepCodeNow,
                             onToggleAutoSync = { vm.updateShop(curShop.copy(autoSyncEnabled = it)) },
                             onSyncNow = { vm.syncCloudNow(silent = false) },
                             onSignedIn = vm::onAuthSignedIn,

@@ -16,23 +16,37 @@ rules_version = '2';
 //   /users/{uid}/shops/... financial documents. There are no public
 //   collections, no cross-tenant reads, and no open wildcards.
 //
-// ZELVO Super Admin Panel & Shop Registry:
+// ZELVO Super Admin Panel, Shop Registry & Sales Rep Referral System:
 //   - Super Admin authority is derived strictly from the verified
 //     Firebase Auth ID token email claim (`isSuperAdmin()`), never
 //     from client-supplied document fields.
 //   - /registered_shops/{uid}: Shop registry & live telemetry docs
-//     (exact 26 fields). Owners can `get` their own doc, `create` it
-//     with locked-down FREE defaults (honoring global approval toggle),
-//     and `update` only shop-owned telemetry fields (all 7 admin-
-//     controlled fields plus `uid` and `createdAt` are immutable to
-//     non-admins). Non-admin `email` must match `request.auth.token.email`
-//     (or '' when no auth email exists) and cannot claim the Super Admin
-//     email; non-admin telemetry timestamps are capped at
-//     `request.time.toMillis() + 300000` (5 min clock-skew allowance).
-//     Only Super Admin can `list`, manage admin fields, or `delete`.
+//     (26 required fields + 2 optional referral fields `repCode`,
+//     `repName` added in v1.13.0; 28 max). Owners can `get` their own
+//     doc, `create` it with locked-down FREE defaults (honoring global
+//     approval toggle), and `update` only shop-owned telemetry fields
+//     (all 7 admin-controlled fields plus `uid` and `createdAt` are
+//     immutable to non-admins). Non-admin `email` must match
+//     `request.auth.token.email` (or '' when no auth email exists) and
+//     cannot claim the Super Admin email; non-admin telemetry timestamps
+//     are capped at `request.time.toMillis() + 300000` (5 min clock-skew
+//     allowance). Non-admins may optionally bind an active 4-digit
+//     `repCode` + matching `repName` from `/rep_codes/{code}` on create
+//     or once on update when unset (self-referral blocked; immutable once
+//     bound). Verified active Sales Reps can `get` and `list` ONLY
+//     referred shops matching their own 4-digit `repCode`. Only Super
+//     Admin can list all shops, manage admin/referral fields, or delete.
 //   - /registered_shops_private/{uid}: Strictly Super-Admin-only
 //     private admin notes (exact 3 fields: uid, adminNote, updatedAt).
-//     Shop owners have zero read or write access.
+//     Shop owners and Sales Reps have zero read or write access.
+//   - /sales_reps/{repEmail}: Sales Rep partner registry keyed by
+//     lowercased verified email (exact 10 fields). Super Admin has full
+//     read/write; verified signed-in users may `get` only their own
+//     lowercased email doc (clean `exists == false` for non-reps).
+//   - /rep_codes/{code}: Zero-PII 4-digit referral code lookup index
+//     (exact 4 fields: code, repName, active, updatedAt). Authenticated
+//     users may `get` a specific 4-digit code only; Super Admin may
+//     `list` and write.
 //   - /app_config/global: Global app control singleton readable via
 //     `get` by any authenticated user (`configId == 'global'`, holding
 //     only non-sensitive app settings & public support contact info),
@@ -203,7 +217,7 @@ rules_version = '2';
 //   - returns/{returnId}
 //
 // Path: /registered_shops/{uid}  [ZELVO Shop Registry & Live Telemetry]
-//   Exact fields (26):
+//   Required base fields (26):
 //   Shop-owned / telemetry fields (19):
 //   - uid: string (required, 1..128, == uid, immutable)
 //   - email: string (required, 0..160, empty or valid email; non-admin must match auth token email and != super admin) [PII]
@@ -232,11 +246,34 @@ rules_version = '2';
 //   - adminNotice: string (required, 0..400)
 //   - cloudSyncAllowed: bool (required)
 //   - forceSignOutAt: int (required, epoch millis 0..9999999999999)
+//   Optional referral fields added in v1.13.0 (2; total 28):
+//   - repCode: string (optional, '' or exact 4 ASCII digits ^[0-9]{4}$; non-admin one-time bind to active /rep_codes/{code}, immutable once set, self-referral blocked)
+//   - repName: string (optional, 0..120; must be ''/omitted when repCode is ''/omitted, 1..120 matching /rep_codes/{code}.repName when repCode is set)
 //
 // Path: /registered_shops_private/{uid}  [Super-Admin-Only Private Admin Notes]
 //   Exact fields (3):
 //   - uid: string (required, 1..128, == uid, immutable)
 //   - adminNote: string (required, 0..500)
+//   - updatedAt: int (required, epoch millis 0..9999999999999)
+//
+// Path: /sales_reps/{repEmail}  [ZELVO Sales Rep Partners; doc ID = lowercased verified email]
+//   Exact fields (10):
+//   - email: string (required, valid email, == repEmail, == email.lower(), immutable) [PII]
+//   - repCode: string (required, exact 4 ASCII digits ^[0-9]{4}$)
+//   - name: string (required, 1..120)
+//   - phone: string (required, 0..40) [PII]
+//   - area: string (required, 0..100)
+//   - commissionPerShopCents: int (required, 0..100000000)
+//   - active: bool (required)
+//   - notes: string (required, 0..400)
+//   - createdAt: int (required, epoch millis, immutable)
+//   - updatedAt: int (required, epoch millis >= createdAt)
+//
+// Path: /rep_codes/{code}  [ZELVO 4-Digit Referral Lookup Index; doc ID = ^[0-9]{4}$, zero PII]
+//   Exact fields (4):
+//   - code: string (required, == code, exact 4 ASCII digits ^[0-9]{4}$, immutable)
+//   - repName: string (required, 1..120)
+//   - active: bool (required)
 //   - updatedAt: int (required, epoch millis 0..9999999999999)
 //
 // Path: /app_config/{configId}  [ZELVO Global App Config Singleton; configId == 'global']
@@ -373,11 +410,6 @@ service cloud.firestore {
       );
     }
 
-    // Cap non-admin telemetry timestamps against far-future manipulation (+5m skew allowance).
-    function isNotFarFutureMillis(val) {
-      return isEpochMillis(val) && val <= request.time.toMillis() + 300000;
-    }
-
     // Global approval toggle from /app_config/global for newly registered shops.
     function requiresNewShopApproval() {
       return exists(/databases/$(database)/documents/app_config/global) &&
@@ -417,6 +449,127 @@ service cloud.firestore {
 
     function isBoundedInt(val, minVal, maxVal) {
       return val is int && val >= minVal && val <= maxVal;
+    }
+
+    // Authenticated user has a verified non-empty email claim.
+    function hasVerifiedAuthEmail() {
+      return request.auth != null &&
+        'email' in request.auth.token &&
+        request.auth.token.email != null &&
+        request.auth.token.email is string &&
+        request.auth.token.email.size() > 0 &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email_verified == true;
+    }
+
+    function verifiedAuthEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isOwnVerifiedEmail(repEmail) {
+      return hasVerifiedAuthEmail() && verifiedAuthEmailLower() == repEmail;
+    }
+
+    // Exact 4 ASCII digits (e.g. "0042", "4821").
+    function isValidRepCodeFormat(code) {
+      return code is string && code.matches('^[0-9]{4}$');
+    }
+
+    // Cap non-admin telemetry timestamps against far-future manipulation (+5m skew allowance).
+    // Call after isValidRegisteredShop() has already validated isEpochMillis() on each field.
+    function areShopTimestampsNotFarFuture(data, checkCreated) {
+      let maxTs = request.time.toMillis() + 300000;
+      return data.updatedAt <= maxTs &&
+        data.lastSeenAt <= maxTs &&
+        data.lastSyncAt <= maxTs &&
+        (!checkCreated || data.createdAt <= maxTs);
+    }
+
+    // Prevent a Sales Rep from self-referring their own shop account.
+    function isSelfRepDocCode(emailLower, code) {
+      return exists(/databases/$(database)/documents/sales_reps/$(emailLower)) &&
+        get(/databases/$(database)/documents/sales_reps/$(emailLower)).data.get('repCode', '') == code;
+    }
+
+    function isSelfReferralCode(code) {
+      return request.auth != null &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        isValidEmail(request.auth.token.email) &&
+        isSelfRepDocCode(request.auth.token.email.lower(), code);
+    }
+
+    function matchesActiveRepCodeDoc(repCodeData, code, name) {
+      return repCodeData.active == true &&
+        repCodeData.code == code &&
+        repCodeData.repName == name;
+    }
+
+    // Verify a 4-digit repCode points to an active /rep_codes/{code} entry
+    // with exact matching repName, and does not belong to the caller themselves.
+    // Call after isValidOptionalReferralFields() has verified 4-digit format & repName.
+    function isValidActiveRepCodeBind(code, name) {
+      return exists(/databases/$(database)/documents/rep_codes/$(code)) &&
+        matchesActiveRepCodeDoc(
+          get(/databases/$(database)/documents/rep_codes/$(code)).data,
+          code,
+          name
+        ) &&
+        !isSelfReferralCode(code);
+    }
+
+    // Validate optional referral fields (repCode + repName) on /registered_shops/{uid}.
+    function isValidOptionalReferralFields(data) {
+      let hasCode = 'repCode' in data;
+      let hasName = 'repName' in data;
+      return (!hasCode || (data.repCode is string && (data.repCode == '' || isValidRepCodeFormat(data.repCode)))) &&
+        (!hasName || (data.repName is string && data.repName.size() <= 120)) &&
+        (
+          (!hasCode || data.repCode == '')
+            ? (!hasName || data.repName == '')
+            : (hasName && data.repName.size() >= 1)
+        );
+    }
+
+    // Non-admin create: leave repCode/repName unset/empty OR bind to active /rep_codes/{code}.
+    function isValidNonAdminReferralOnCreate(data) {
+      let nextCode = data.get('repCode', '');
+      return nextCode == '' || isValidActiveRepCodeBind(nextCode, data.repName);
+    }
+
+    // Non-admin update: immutable once bound; if currently unset/empty, keep empty OR one-time bind.
+    function isValidNonAdminReferralOnUpdate(prevData, nextData) {
+      let prevCode = prevData.get('repCode', '');
+      let nextCode = nextData.get('repCode', '');
+      return prevCode != ''
+        ? (
+            'repCode' in nextData &&
+            'repName' in nextData &&
+            nextCode == prevCode &&
+            nextData.repName == prevData.get('repName', '')
+          )
+        : (
+            nextCode == '' || isValidActiveRepCodeBind(nextCode, nextData.repName)
+          );
+    }
+
+    // Verify caller is an active verified Sales Rep and target shop's repCode matches directly.
+    // IMPORTANT: Uses `resource.data.repCode == repData.repCode` directly (not `.get(...)`)
+    // so Firestore's query planner proves `.whereEqualTo("repCode", myRepCode)` satisfies `list`.
+    function isMatchingActiveSalesRep(repData) {
+      return repData.get('active', false) == true &&
+        'repCode' in repData &&
+        isValidRepCodeFormat(repData.repCode) &&
+        resource.data.repCode == repData.repCode;
+    }
+
+    function isActiveSalesRepForShop() {
+      return hasVerifiedAuthEmail() &&
+        isValidEmail(request.auth.token.email) &&
+        exists(/databases/$(database)/documents/sales_reps/$(verifiedAuthEmailLower())) &&
+        isMatchingActiveSalesRep(
+          get(/databases/$(database)/documents/sales_reps/$(verifiedAuthEmailLower())).data
+        );
     }
 
     // ===============================================================
@@ -816,46 +969,49 @@ service cloud.firestore {
     }
 
     function isValidRegisteredShop(data, uid) {
-      return hasExactFields(data, [
-          'uid', 'email', 'displayName', 'shopId', 'shopName',
-          'businessType', 'phone', 'address', 'isOnline',
-          'lastSeenAt', 'lastSyncAt', 'productCount', 'salesCount',
-          'todaySalesCents', 'customerCount', 'appVersion', 'deviceModel',
-          'createdAt', 'updatedAt',
-          'status', 'plan', 'expiresAt', 'suspendedReason',
-          'adminNotice', 'cloudSyncAllowed', 'forceSignOutAt'
-        ]) &&
+      // Uses single `hasOnly(28)` + `size() >= 26` + unconditional dereference of all
+      // 26 required fields (including `'expiresAt' in data`) and direct inline type/size
+      // checks so omitting any required field or injecting a 29th field is strictly denied
+      // while staying well below Firestore's 1,000-expression evaluation limit.
+      return data.keys().hasOnly([
+            'uid', 'email', 'displayName', 'shopId', 'shopName',
+            'businessType', 'phone', 'address', 'isOnline',
+            'lastSeenAt', 'lastSyncAt', 'productCount', 'salesCount',
+            'todaySalesCents', 'customerCount', 'appVersion', 'deviceModel',
+            'createdAt', 'updatedAt',
+            'status', 'plan', 'expiresAt', 'suspendedReason',
+            'adminNotice', 'cloudSyncAllowed', 'forceSignOutAt',
+            'repCode', 'repName'
+          ]) &&
+        data.keys().size() >= 26 &&
         data.uid == uid &&
-        isBoundedString(data.uid, 1, 128) &&
-        isBoundedString(data.email, 0, 160) &&
-        (data.email == '' || isValidEmail(data.email)) &&
-        isBoundedString(data.displayName, 0, 120) &&
-        isBoundedString(data.shopId, 1, 128) &&
-        isBoundedString(data.shopName, 1, 160) &&
-        isBoundedString(data.businessType, 0, 100) &&
-        isBoundedString(data.phone, 0, 40) &&
-        isBoundedString(data.address, 0, 400) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && (data.email == '' || isValidEmail(data.email)) &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        data.shopId is string && data.shopId.size() >= 1 && data.shopId.size() <= 128 &&
+        data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 160 &&
+        data.businessType is string && data.businessType.size() <= 100 &&
+        data.phone is string && data.phone.size() <= 40 &&
+        data.address is string && data.address.size() <= 400 &&
         data.isOnline is bool &&
-        isEpochMillis(data.lastSeenAt) &&
-        isEpochMillis(data.lastSyncAt) &&
-        isBoundedInt(data.productCount, 0, 10000000) &&
-        isBoundedInt(data.salesCount, 0, 10000000) &&
-        isNonNegCents(data.todaySalesCents) &&
-        isBoundedInt(data.customerCount, 0, 10000000) &&
-        isBoundedString(data.appVersion, 0, 40) &&
-        isBoundedString(data.deviceModel, 0, 120) &&
-        isEpochMillis(data.createdAt) &&
-        isEpochMillis(data.updatedAt) &&
-        data.updatedAt >= data.createdAt &&
-        data.status is string &&
-        data.status in ['ACTIVE', 'SUSPENDED', 'PENDING'] &&
-        data.plan is string &&
-        data.plan in ['FREE', 'TRIAL', 'MONTHLY', 'YEARLY', 'LIFETIME'] &&
-        isNullableEpochMillis(data.expiresAt) &&
-        isBoundedString(data.suspendedReason, 0, 400) &&
-        isBoundedString(data.adminNotice, 0, 400) &&
+        data.lastSeenAt is int && data.lastSeenAt >= 0 && data.lastSeenAt <= 9999999999999 &&
+        data.lastSyncAt is int && data.lastSyncAt >= 0 && data.lastSyncAt <= 9999999999999 &&
+        data.productCount is int && data.productCount >= 0 && data.productCount <= 10000000 &&
+        data.salesCount is int && data.salesCount >= 0 && data.salesCount <= 10000000 &&
+        data.todaySalesCents is int && data.todaySalesCents >= 0 && data.todaySalesCents <= 9999999999999 &&
+        data.customerCount is int && data.customerCount >= 0 && data.customerCount <= 10000000 &&
+        data.appVersion is string && data.appVersion.size() <= 40 &&
+        data.deviceModel is string && data.deviceModel.size() <= 120 &&
+        data.createdAt is int && data.createdAt >= 0 && data.createdAt <= 9999999999999 &&
+        data.updatedAt is int && data.updatedAt >= data.createdAt && data.updatedAt <= 9999999999999 &&
+        data.status is string && data.status in ['ACTIVE', 'SUSPENDED', 'PENDING'] &&
+        data.plan is string && data.plan in ['FREE', 'TRIAL', 'MONTHLY', 'YEARLY', 'LIFETIME'] &&
+        'expiresAt' in data && (data.expiresAt == null || (data.expiresAt is int && data.expiresAt >= 0 && data.expiresAt <= 9999999999999)) &&
+        data.suspendedReason is string && data.suspendedReason.size() <= 400 &&
+        data.adminNotice is string && data.adminNotice.size() <= 400 &&
         data.cloudSyncAllowed is bool &&
-        isEpochMillis(data.forceSignOutAt);
+        data.forceSignOutAt is int && data.forceSignOutAt >= 0 && data.forceSignOutAt <= 9999999999999 &&
+        isValidOptionalReferralFields(data);
     }
 
     function isValidRegisteredShopPrivate(data, uid) {
@@ -863,6 +1019,36 @@ service cloud.firestore {
         data.uid == uid &&
         isBoundedString(data.uid, 1, 128) &&
         isBoundedString(data.adminNote, 0, 500) &&
+        isEpochMillis(data.updatedAt);
+    }
+
+    function isValidSalesRep(data, repEmail) {
+      return hasExactFields(data, [
+          'email', 'repCode', 'name', 'phone', 'area',
+          'commissionPerShopCents', 'active', 'notes',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.email == repEmail &&
+        isValidEmail(data.email) &&
+        data.email == data.email.lower() &&
+        isValidRepCodeFormat(data.repCode) &&
+        isBoundedString(data.name, 1, 120) &&
+        isBoundedString(data.phone, 0, 40) &&
+        isBoundedString(data.area, 0, 100) &&
+        isBoundedInt(data.commissionPerShopCents, 0, 100000000) &&
+        data.active is bool &&
+        isBoundedString(data.notes, 0, 400) &&
+        isEpochMillis(data.createdAt) &&
+        isEpochMillis(data.updatedAt) &&
+        data.updatedAt >= data.createdAt;
+    }
+
+    function isValidRepCodeIndex(data, code) {
+      return hasExactFields(data, ['code', 'repName', 'active', 'updatedAt']) &&
+        data.code == code &&
+        isValidRepCodeFormat(data.code) &&
+        isBoundedString(data.repName, 1, 120) &&
+        data.active is bool &&
         isEpochMillis(data.updatedAt);
     }
 
@@ -1069,51 +1255,46 @@ service cloud.firestore {
     // ZELVO Super Admin Panel: Shop Registry & Live Telemetry
     // ===============================================================
     match /registered_shops/{uid} {
-      allow get: if isOwner(uid) || isSuperAdmin();
-      allow list: if isSuperAdmin();
-      allow create: if (isSuperAdmin() || isOwner(uid)) &&
-        isValidRegisteredShop(request.resource.data, uid) &&
-        (
-          isSuperAdmin() ||
+      allow get: if isOwner(uid) || isSuperAdmin() || isActiveSalesRepForShop();
+      allow list: if isSuperAdmin() || isActiveSalesRepForShop();
+      allow create: if (
+          isSuperAdmin() &&
+          isValidRegisteredShop(request.resource.data, uid)
+        ) || (
+          isOwner(uid) &&
+          isValidRegisteredShop(request.resource.data, uid) &&
+          matchesAuthEmail(request.resource.data.email) &&
+          request.resource.data.email.lower() != 'hashanbuddika1219@gmail.com' &&
+          areShopTimestampsNotFarFuture(request.resource.data, true) &&
+          request.resource.data.plan == 'FREE' &&
+          request.resource.data.expiresAt == null &&
+          request.resource.data.suspendedReason == '' &&
+          request.resource.data.adminNotice == '' &&
+          request.resource.data.cloudSyncAllowed == true &&
+          request.resource.data.forceSignOutAt == 0 &&
           (
-            isOwner(uid) &&
-            matchesAuthEmail(request.resource.data.email) &&
-            request.resource.data.email.lower() != 'hashanbuddika1219@gmail.com' &&
-            isNotFarFutureMillis(request.resource.data.createdAt) &&
-            isNotFarFutureMillis(request.resource.data.updatedAt) &&
-            isNotFarFutureMillis(request.resource.data.lastSeenAt) &&
-            isNotFarFutureMillis(request.resource.data.lastSyncAt) &&
-            request.resource.data.plan == 'FREE' &&
-            request.resource.data.expiresAt == null &&
-            request.resource.data.suspendedReason == '' &&
-            request.resource.data.adminNotice == '' &&
-            request.resource.data.cloudSyncAllowed == true &&
-            request.resource.data.forceSignOutAt == 0 &&
-            (
-              requiresNewShopApproval()
-                ? request.resource.data.status == 'PENDING'
-                : request.resource.data.status in ['ACTIVE', 'PENDING']
-            )
-          )
+            requiresNewShopApproval()
+              ? request.resource.data.status == 'PENDING'
+              : request.resource.data.status in ['ACTIVE', 'PENDING']
+          ) &&
+          isValidNonAdminReferralOnCreate(request.resource.data)
         );
-      allow update: if (isSuperAdmin() || isOwner(uid)) &&
-        areImmutableFieldsUnchanged(['uid', 'createdAt']) &&
-        isValidRegisteredShop(request.resource.data, uid) &&
-        (
-          isSuperAdmin() ||
-          (
-            isOwner(uid) &&
-            matchesAuthEmail(request.resource.data.email) &&
-            request.resource.data.email.lower() != 'hashanbuddika1219@gmail.com' &&
-            isNotFarFutureMillis(request.resource.data.updatedAt) &&
-            isNotFarFutureMillis(request.resource.data.lastSeenAt) &&
-            isNotFarFutureMillis(request.resource.data.lastSyncAt) &&
-            areImmutableFieldsUnchanged([
-              'uid', 'createdAt', 'status', 'plan', 'expiresAt',
-              'suspendedReason', 'adminNotice',
-              'cloudSyncAllowed', 'forceSignOutAt'
-            ])
-          )
+      allow update: if (
+          isSuperAdmin() &&
+          areImmutableFieldsUnchanged(['uid', 'createdAt']) &&
+          isValidRegisteredShop(request.resource.data, uid)
+        ) || (
+          isOwner(uid) &&
+          areImmutableFieldsUnchanged([
+            'uid', 'createdAt', 'status', 'plan', 'expiresAt',
+            'suspendedReason', 'adminNotice',
+            'cloudSyncAllowed', 'forceSignOutAt'
+          ]) &&
+          isValidRegisteredShop(request.resource.data, uid) &&
+          matchesAuthEmail(request.resource.data.email) &&
+          request.resource.data.email.lower() != 'hashanbuddika1219@gmail.com' &&
+          areShopTimestampsNotFarFuture(request.resource.data, false) &&
+          isValidNonAdminReferralOnUpdate(resource.data, request.resource.data)
         );
       allow delete: if isSuperAdmin();
     }
@@ -1128,6 +1309,34 @@ service cloud.firestore {
       allow update: if isSuperAdmin() &&
         areImmutableFieldsUnchanged(['uid']) &&
         isValidRegisteredShopPrivate(request.resource.data, uid);
+      allow delete: if isSuperAdmin();
+    }
+
+    // ===============================================================
+    // ZELVO Sales Rep Partners (Super Admin Managed; Self-Readable)
+    // ===============================================================
+    match /sales_reps/{repEmail} {
+      allow get: if isSuperAdmin() || isOwnVerifiedEmail(repEmail);
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() &&
+        isValidSalesRep(request.resource.data, repEmail);
+      allow update: if isSuperAdmin() &&
+        areImmutableFieldsUnchanged(['email', 'createdAt']) &&
+        isValidSalesRep(request.resource.data, repEmail);
+      allow delete: if isSuperAdmin();
+    }
+
+    // ===============================================================
+    // ZELVO 4-Digit Referral Code Lookup Index (Zero PII)
+    // ===============================================================
+    match /rep_codes/{code} {
+      allow get: if request.auth != null && isValidRepCodeFormat(code);
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() &&
+        isValidRepCodeIndex(request.resource.data, code);
+      allow update: if isSuperAdmin() &&
+        areImmutableFieldsUnchanged(['code']) &&
+        isValidRepCodeIndex(request.resource.data, code);
       allow delete: if isSuperAdmin();
     }
 

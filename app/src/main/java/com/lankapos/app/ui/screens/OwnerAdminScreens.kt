@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -25,16 +26,20 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lankapos.app.R
 import com.lankapos.app.core.Money
+import com.lankapos.app.core.SalesRepUtils
 import com.lankapos.app.data.cloud.GlobalAppConfig
 import com.lankapos.app.data.cloud.OwnerAdminConfig
 import com.lankapos.app.data.cloud.RegisteredShopInfo
+import com.lankapos.app.data.cloud.SalesRepInfo
 import com.lankapos.app.ui.components.EmptyBox
 import com.lankapos.app.ui.components.PosCard
 import com.lankapos.app.ui.components.PosChip
@@ -45,6 +50,7 @@ import com.lankapos.app.ui.components.TopBarHeader
 import com.lankapos.app.ui.theme.*
 import com.lankapos.app.ui.viewmodel.CloudUserInfo
 import kotlinx.coroutines.delay
+import java.net.URLEncoder
 
 private fun formatRelativeTime(epochMs: Long, nowMs: Long): String {
     if (epochMs <= 0L) return "Never"
@@ -230,14 +236,18 @@ fun AccountAccessGateScreen(
 fun OwnerAdminPanelScreen(
     currentUser: CloudUserInfo?,
     shops: List<RegisteredShopInfo>,
+    reps: List<SalesRepInfo> = emptyList(),
     globalConfig: GlobalAppConfig,
     isLoading: Boolean,
     errorMessage: String?,
     onStartWatch: () -> Unit,
     onStopWatch: () -> Unit,
     onQuickSetStatus: (RegisteredShopInfo, String, String) -> Unit,
-    onUpdateShop: (RegisteredShopInfo, String, String, Long?, String, String, String, Boolean, Boolean) -> Unit,
+    onUpdateShop: (RegisteredShopInfo, String, String, Long?, String, String, String, Boolean, Boolean, String, String) -> Unit,
     onDeleteShop: (RegisteredShopInfo) -> Unit,
+    onSaveRep: (String, String, String, String, String, Long, Boolean, String, SalesRepInfo?, (Result<SalesRepInfo>) -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    onToggleRepActive: (SalesRepInfo, Boolean) -> Unit = { _, _ -> },
+    onDeleteRep: (SalesRepInfo) -> Unit = {},
     onSaveGlobalConfig: (GlobalAppConfig) -> Unit,
     onBack: () -> Unit
 ) {
@@ -270,11 +280,16 @@ fun OwnerAdminPanelScreen(
         }
     }
 
-    var sectionTab by remember { mutableIntStateOf(0) } // 0=Shops, 1=Global Controls
+    var sectionTab by remember { mutableIntStateOf(0) } // 0=Shops, 1=Reps, 2=Controls
     var filterTab by remember { mutableIntStateOf(0) } // 0=All, 1=Online, 2=Active, 3=Pending, 4=Suspended, 5=Expired, 6=Outdated
+    var selectedRepFilter by remember { mutableStateOf("ALL") } // "ALL", "DIRECT", or 4-digit repCode
     var search by remember { mutableStateOf("") }
+    var repSearch by remember { mutableStateOf("") }
     var manageTarget by remember { mutableStateOf<RegisteredShopInfo?>(null) }
     var deactivateTarget by remember { mutableStateOf<RegisteredShopInfo?>(null) }
+    var showRepEditor by remember { mutableStateOf(false) }
+    var editRepTarget by remember { mutableStateOf<SalesRepInfo?>(null) }
+    var deleteRepTarget by remember { mutableStateOf<SalesRepInfo?>(null) }
 
     val latestVer = com.lankapos.app.BuildConfig.VERSION_NAME
     fun isShopOutdated(sh: RegisteredShopInfo): Boolean {
@@ -293,9 +308,47 @@ fun OwnerAdminPanelScreen(
     val totalProducts = remember(shops) { shops.sumOf { it.productCount } }
     val totalTodaySales = remember(shops) { shops.sumOf { it.todaySalesCents } }
 
-    val filteredShops = remember(shops, search, filterTab, nowMs) {
+    val shopsByRepCode = remember(shops) { shops.filter { it.repCode.isNotBlank() }.groupBy { it.repCode } }
+    val directShopsCount = remember(shops) { shops.count { it.repCode.isBlank() } }
+    val repReferredCount = shops.size - directShopsCount
+
+    val repFilterOptions = remember(reps, shopsByRepCode, shops.size, directShopsCount) {
+        buildList {
+            add(PosDropdownOption("ALL", "All Shops (${shops.size})", "Every registered shop"))
+            add(PosDropdownOption("DIRECT", "Direct / No Rep ($directShopsCount)", "Registered without a Rep code"))
+            val seenCodes = mutableSetOf<String>()
+            reps.forEach { rep ->
+                seenCodes.add(rep.repCode)
+                val cnt = shopsByRepCode[rep.repCode]?.size ?: 0
+                add(
+                    PosDropdownOption(
+                        value = rep.repCode,
+                        label = "🤝 ${rep.name} (#${rep.repCode}) — $cnt",
+                        subtitle = "${rep.area.ifBlank { rep.email }} • ${if (rep.active) "Active" else "Paused"}"
+                    )
+                )
+            }
+            // Include any shop repCodes whose Rep doc was deleted
+            shopsByRepCode.forEach { (code, list) ->
+                if (code !in seenCodes) {
+                    val sampleName = list.firstOrNull()?.repName.orEmpty().ifBlank { "Rep #$code" }
+                    add(PosDropdownOption(code, "🤝 $sampleName (#$code) — ${list.size}", "Archived Rep code"))
+                }
+            }
+        }
+    }
+    val selectedRepFilterLabel = remember(selectedRepFilter, repFilterOptions) {
+        repFilterOptions.firstOrNull { it.value == selectedRepFilter }?.label ?: "All Shops (${shops.size})"
+    }
+
+    val filteredShops = remember(shops, search, filterTab, selectedRepFilter, nowMs) {
         val q = search.trim()
         shops.filter { sh ->
+            val repOk = when (selectedRepFilter) {
+                "ALL" -> true
+                "DIRECT" -> sh.repCode.isBlank()
+                else -> sh.repCode == selectedRepFilter
+            }
             val fOk = when (filterTab) {
                 1 -> sh.isCurrentlyOnline(nowMs)
                 2 -> sh.status == "ACTIVE" && !sh.isExpired(nowMs)
@@ -311,8 +364,10 @@ fun OwnerAdminPanelScreen(
                 sh.phone.contains(q, true) ||
                 sh.displayName.contains(q, true) ||
                 sh.deviceModel.contains(q, true) ||
-                sh.appVersion.contains(q, true)
-            fOk && qOk
+                sh.appVersion.contains(q, true) ||
+                sh.repCode.contains(q, true) ||
+                sh.repName.contains(q, true)
+            repOk && fOk && qOk
         }
     }
 
@@ -331,14 +386,15 @@ fun OwnerAdminPanelScreen(
             Spacer(Modifier.width(8.dp))
         })
 
-        // Top Mode Switcher: Shops vs App-Wide Global Controls
+        // Top Mode Switcher: Shops | Reps | Controls
         Surface(color = MaterialTheme.colorScheme.surface) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 PosChip("Shops (${shops.size})", sectionTab == 0, { sectionTab = 0 }, modifier = Modifier.weight(1f))
-                PosChip("Updates & Controls", sectionTab == 1, { sectionTab = 1 }, modifier = Modifier.weight(1f))
+                PosChip("Reps (${reps.size})", sectionTab == 1, { sectionTab = 1 }, modifier = Modifier.weight(1f))
+                PosChip("Controls", sectionTab == 2, { sectionTab = 2 }, modifier = Modifier.weight(1f))
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
@@ -388,7 +444,7 @@ fun OwnerAdminPanelScreen(
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     AdminHeroStat("Registered", "${shops.size}")
                                     AdminHeroStat("Online Now", "$onlineCount", Color(0xFF4ADE80))
-                                    AdminHeroStat("v$latestVer+", "$upToDateCount", Color(0xFF93C5FD))
+                                    AdminHeroStat("Via Reps", "$repReferredCount", Color(0xFFA7F3D0))
                                     AdminHeroStat("Outdated", "$outdatedCount", if (outdatedCount > 0) Color(0xFFFDE68A) else Color.White)
                                 }
                                 HorizontalDivider(color = Color.White.copy(alpha = 0.15f))
@@ -417,13 +473,13 @@ fun OwnerAdminPanelScreen(
                     }
                 }
 
-                // Search & Status Filter Chips
+                // Search, Rep Filter Dropdown & Status Filter Chips
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = search,
                             onValueChange = { search = it },
-                            placeholder = { Text("Search shop name, email, phone, version...") },
+                            placeholder = { Text("Search shop, email, phone, Rep name or #code...") },
                             leadingIcon = { Icon(Icons.Default.Search, null, tint = BrandBlue) },
                             trailingIcon = if (search.isNotEmpty()) {
                                 { IconButton(onClick = { search = "" }) { Icon(Icons.Default.Close, "Clear") } }
@@ -432,6 +488,23 @@ fun OwnerAdminPanelScreen(
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PosDropdownField(
+                                label = "Filter by Sales Rep (Rep යටතේ ශොප්)",
+                                selectedLabel = selectedRepFilterLabel,
+                                options = repFilterOptions,
+                                onSelect = { selectedRepFilter = it.value },
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (selectedRepFilter != "ALL") {
+                                FilledTonalIconButton(
+                                    onClick = { selectedRepFilter = "ALL" },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(Icons.Default.FilterAltOff, "Clear Rep Filter", tint = BrandBlue)
+                                }
+                            }
+                        }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             val chips = listOf(
                                 "All (${shops.size})",
@@ -460,7 +533,7 @@ fun OwnerAdminPanelScreen(
                         EmptyBox(
                             icon = Icons.Default.Storefront,
                             title = "No matching shops",
-                            subtitle = if (shops.isEmpty()) "When shops sign in to ZELVO, they appear here live." else "Try another search or filter tab."
+                            subtitle = if (shops.isEmpty()) "When shops sign in to ZELVO, they appear here live." else "Try another search, Rep filter, or status tab."
                         )
                     }
                 } else {
@@ -540,6 +613,30 @@ fun OwnerAdminPanelScreen(
                                     )
                                     if (sh.phone.isNotBlank()) {
                                         Text(sh.phone, style = MaterialTheme.typography.labelSmall, color = BrandBlue, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+
+                                // Row 2b: Sales Rep Attribution Badge (if registered via a Rep)
+                                if (sh.repCode.isNotBlank()) {
+                                    Surface(
+                                        onClick = { selectedRepFilter = sh.repCode },
+                                        color = EmeraldBg.copy(alpha = 0.85f),
+                                        shape = RoundedCornerShape(9.dp),
+                                        border = BorderStroke(1.dp, EmeraldPay.copy(alpha = 0.35f))
+                                    ) {
+                                        Row(
+                                            Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(Icons.Default.Badge, null, tint = EmeraldPay, modifier = Modifier.size(14.dp))
+                                            Text(
+                                                "Rep: ${sh.repName.ifBlank { "Sales Rep" }} (#${sh.repCode})",
+                                                color = EmeraldPay,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
                                     }
                                 }
 
@@ -635,8 +732,273 @@ fun OwnerAdminPanelScreen(
                     }
                 }
             }
+        } else if (sectionTab == 1) {
+            // TAB 1: Sales Reps & 4-Digit Referral Partner Team Management
+            val activeRepsCount = remember(reps) { reps.count { it.active } }
+            val totalEstCommissionCents = remember(reps, shopsByRepCode, nowMs) {
+                reps.sumOf { rep ->
+                    val actShops = shopsByRepCode[rep.repCode]?.count { it.status == "ACTIVE" && !it.isExpired(nowMs) } ?: 0
+                    SalesRepUtils.calculateCommissionCents(actShops, rep.commissionPerShopCents)
+                }
+            }
+            val filteredReps = remember(reps, repSearch) {
+                val q = repSearch.trim()
+                if (q.isEmpty()) reps
+                else reps.filter { r ->
+                    r.name.contains(q, true) ||
+                        r.repCode.contains(q, true) ||
+                        r.email.contains(q, true) ||
+                        r.phone.contains(q, true) ||
+                        r.area.contains(q, true)
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Hero Sales Rep Partner Summary Card
+                item {
+                    Surface(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Brush.linearGradient(listOf(Color(0xFF064E3B), Color(0xFF047857), Color(0xFF0F766E))))
+                                .padding(16.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Sales Reps & Referral Partners", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                                        Text(
+                                            "හැම Rep කෙනෙක්ටම අනන්‍ය ඉලක්කම් 4 කේතයක් + එයාලගේම Rep Portal එකක්!",
+                                            color = Color.White.copy(alpha = 0.85f),
+                                            fontSize = 11.5.sp
+                                        )
+                                    }
+                                    Icon(Icons.Default.Groups, null, tint = Color(0xFFA7F3D0), modifier = Modifier.size(30.dp))
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    AdminHeroStat("Total Reps", "${reps.size}")
+                                    AdminHeroStat("Active Reps", "$activeRepsCount", Color(0xFFA7F3D0))
+                                    AdminHeroStat("Rep Shops", "$repReferredCount", Color(0xFF6EE7B7))
+                                    AdminHeroStat("Direct", "$directShopsCount", Color.White.copy(alpha = 0.9f))
+                                }
+                                if (totalEstCommissionCents > 0L) {
+                                    HorizontalDivider(color = Color.White.copy(alpha = 0.16f))
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Total Est. Commission (Active Shops)", color = Color.White.copy(alpha = 0.84f), fontSize = 11.5.sp)
+                                        Text(Money.format(totalEstCommissionCents, "LKR"), color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Add New Rep CTA + Search
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                editRepTarget = null
+                                showRepEditor = true
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPay, contentColor = Color.White),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().height(50.dp)
+                        ) {
+                            Icon(Icons.Default.PersonAdd, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Add New Sales Rep (4-Digit Code)", fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
+                        }
+                        if (reps.isNotEmpty()) {
+                            OutlinedTextField(
+                                value = repSearch,
+                                onValueChange = { repSearch = it },
+                                placeholder = { Text("Search Rep name, 4-digit code, email, area...") },
+                                leadingIcon = { Icon(Icons.Default.Search, null, tint = EmeraldPay) },
+                                trailingIcon = if (repSearch.isNotEmpty()) {
+                                    { IconButton(onClick = { repSearch = "" }) { Icon(Icons.Default.Close, "Clear") } }
+                                } else null,
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+
+                if (filteredReps.isEmpty()) {
+                    item {
+                        EmptyBox(
+                            icon = Icons.Default.Badge,
+                            title = if (reps.isEmpty()) "No Sales Reps Yet" else "No Matching Reps",
+                            subtitle = if (reps.isEmpty())
+                                "Tap 'Add New Sales Rep' to create a 4-digit referral code for your first Sales Rep. When they sign in with their Gmail, their Rep Portal unlocks automatically!"
+                            else
+                                "Try another name, email, or 4-digit code."
+                        )
+                    }
+                } else {
+                    items(filteredReps, key = { it.email }) { rep ->
+                        val repShops = shopsByRepCode[rep.repCode].orEmpty()
+                        val repActiveShops = repShops.count { it.status == "ACTIVE" && !it.isExpired(nowMs) }
+                        val repOnlineShops = repShops.count { it.isCurrentlyOnline(nowMs) }
+                        val repPendingShops = repShops.count { it.status == "PENDING" }
+                        val repCommCents = SalesRepUtils.calculateCommissionCents(repActiveShops, rep.commissionPerShopCents)
+
+                        PosCard(borderColor = if (rep.active) EmeraldPay.copy(alpha = 0.45f) else AmberWarn.copy(alpha = 0.45f)) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                // Row 1: 4-Digit Code Badge + Name + Status
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Surface(
+                                        color = if (rep.active) EmeraldPay else Color(0xFF64748B),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Text(
+                                            "#${rep.repCode}",
+                                            color = Color.White,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 17.sp,
+                                            letterSpacing = 2.sp,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                        )
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            rep.name,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 15.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            rep.email,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = InkMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (rep.area.isNotBlank() || rep.phone.isNotBlank()) {
+                                            Text(
+                                                listOf(rep.area, rep.phone).filter { it.isNotBlank() }.joinToString(" • "),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = BrandBlue,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    StatusBadge(
+                                        if (rep.active) "ACTIVE" else "PAUSED",
+                                        if (rep.active) EmeraldPay else AmberWarn,
+                                        if (rep.active) EmeraldBg else AmberBg
+                                    )
+                                }
+
+                                // Row 2: Live Referred Shop Metrics
+                                Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f), shape = RoundedCornerShape(10.dp)) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("Shops: ${repShops.size}", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, color = BrandBlueDark)
+                                        Text("Active: $repActiveShops", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = EmeraldPay)
+                                        Text("Online: $repOnlineShops", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                        if (rep.commissionPerShopCents > 0L) {
+                                            Text("Comm: ${Money.formatPlain(repCommCents)}", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, color = BrandBlue)
+                                        } else if (repPendingShops > 0) {
+                                            Text("Pending: $repPendingShops", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = AmberWarn)
+                                        }
+                                    }
+                                }
+
+                                if (rep.notes.isNotBlank()) {
+                                    Text(rep.notes, style = MaterialTheme.typography.labelSmall, color = InkSubtle)
+                                }
+
+                                // Row 3: Actions (View Rep's Shops, Share Code on WhatsApp, Edit, Pause/Activate, Delete)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Button(
+                                        onClick = {
+                                            selectedRepFilter = rep.repCode
+                                            filterTab = 0
+                                            sectionTab = 0
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp),
+                                        modifier = Modifier.weight(1.25f).height(38.dp)
+                                    ) {
+                                        Icon(Icons.Default.Storefront, null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Shops (${repShops.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            val welcomeText = SalesRepUtils.buildOwnerToRepWelcomeMessage(rep.name, rep.email, rep.repCode)
+                                            val digits = rep.phone.filter { it.isDigit() }.let {
+                                                if (it.startsWith("0") && it.length == 10) "94${it.drop(1)}" else it
+                                            }
+                                            val enc = runCatching { URLEncoder.encode(welcomeText, "UTF-8") }.getOrDefault(welcomeText)
+                                            val uri = if (digits.isNotBlank()) Uri.parse("https://wa.me/$digits?text=$enc") else Uri.parse("https://wa.me/?text=$enc")
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                            }.onFailure {
+                                                runCatching {
+                                                    val share = Intent(Intent.ACTION_SEND).apply {
+                                                        type = "text/plain"
+                                                        putExtra(Intent.EXTRA_TEXT, welcomeText)
+                                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    }
+                                                    context.startActivity(Intent.createChooser(share, "Share Rep Code").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                                }
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                        modifier = Modifier.weight(1f).height(38.dp)
+                                    ) {
+                                        Icon(Icons.Default.Share, null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Share", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            editRepTarget = rep
+                                            showRepEditor = true
+                                        },
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Icon(Icons.Default.Edit, "Edit Rep", tint = BrandBlue, modifier = Modifier.size(19.dp))
+                                    }
+                                    IconButton(
+                                        onClick = { onToggleRepActive(rep, !rep.active) },
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Icon(
+                                            if (rep.active) Icons.Default.PauseCircleOutline else Icons.Default.PlayCircleOutline,
+                                            if (rep.active) "Pause Rep" else "Activate Rep",
+                                            tint = if (rep.active) AmberWarn else EmeraldPay,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { deleteRepTarget = rep },
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Icon(Icons.Default.DeleteOutline, "Delete Rep", tint = RoseDanger, modifier = Modifier.size(19.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         } else {
-            // TAB 1: Fleet Auto-Update & Global App-Wide Owner Controls
+            // TAB 2: Fleet Auto-Update & Global App-Wide Owner Controls
             var requireApproval by remember(globalConfig) { mutableStateOf(globalConfig.requireApprovalForNewShops) }
             var maintMode by remember(globalConfig) { mutableStateOf(globalConfig.maintenanceMode) }
             var maintMsg by remember(globalConfig) { mutableStateOf(globalConfig.maintenanceMessage) }
@@ -854,9 +1216,10 @@ fun OwnerAdminPanelScreen(
     manageTarget?.let { sh ->
         ShopControlBottomSheet(
             shop = sh,
+            reps = reps,
             currentAdminUid = currentUser?.uid.orEmpty(),
-            onSave = { status, plan, expiresAt, reason, note, notice, cloudAllowed, forceSignOut ->
-                onUpdateShop(sh, status, plan, expiresAt, reason, note, notice, cloudAllowed, forceSignOut)
+            onSave = { status, plan, expiresAt, reason, note, notice, cloudAllowed, forceSignOut, repCode, repName ->
+                onUpdateShop(sh, status, plan, expiresAt, reason, note, notice, cloudAllowed, forceSignOut, repCode, repName)
                 manageTarget = null
             },
             onDelete = {
@@ -864,6 +1227,58 @@ fun OwnerAdminPanelScreen(
                 manageTarget = null
             },
             onDismiss = { manageTarget = null }
+        )
+    }
+
+    // Add / Edit Sales Rep Bottom Sheet
+    if (showRepEditor) {
+        SalesRepEditorSheet(
+            existingRep = editRepTarget,
+            existingCodes = reps.map { it.repCode }.toSet(),
+            onSave = { email, repCode, name, phone, area, commCents, active, notes, onResult ->
+                onSaveRep(email, repCode, name, phone, area, commCents, active, notes, editRepTarget) { res ->
+                    onResult(res)
+                    if (res.isSuccess) {
+                        showRepEditor = false
+                        editRepTarget = null
+                    }
+                }
+            },
+            onDismiss = {
+                showRepEditor = false
+                editRepTarget = null
+            }
+        )
+    }
+
+    // Delete Sales Rep Confirmation Dialog
+    deleteRepTarget?.let { rep ->
+        val count = shopsByRepCode[rep.repCode]?.size ?: 0
+        AlertDialog(
+            onDismissRequest = { deleteRepTarget = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            icon = { Icon(Icons.Default.DeleteOutline, null, tint = RoseDanger) },
+            title = { Text("Delete Rep ${rep.name} (#${rep.repCode})?") },
+            text = {
+                Text(
+                    buildString {
+                        append("Removes ${rep.email} from Sales Reps and deactivates 4-digit code #${rep.repCode}.")
+                        if (count > 0) {
+                            append("\n\nExisting $count referred shop(s) keep their historical record and stay safely active.")
+                        }
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = RoseDanger, contentColor = Color.White),
+                    onClick = {
+                        onDeleteRep(rep)
+                        deleteRepTarget = null
+                    }
+                ) { Text("Delete Rep", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { deleteRepTarget = null }) { Text("Cancel") } }
         )
     }
 }
@@ -880,8 +1295,9 @@ private fun AdminHeroStat(label: String, value: String, valueColor: Color = Colo
 @Composable
 private fun ShopControlBottomSheet(
     shop: RegisteredShopInfo,
+    reps: List<SalesRepInfo>,
     currentAdminUid: String,
-    onSave: (String, String, Long?, String, String, String, Boolean, Boolean) -> Unit,
+    onSave: (String, String, Long?, String, String, String, Boolean, Boolean, String, String) -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -893,6 +1309,8 @@ private fun ShopControlBottomSheet(
     var note by remember(shop.uid) { mutableStateOf(shop.adminNote) }
     var notice by remember(shop.uid) { mutableStateOf(shop.adminNotice) }
     var cloudAllowed by remember(shop.uid) { mutableStateOf(shop.cloudSyncAllowed) }
+    var selectedRepCode by remember(shop.uid) { mutableStateOf(shop.repCode) }
+    var selectedRepName by remember(shop.uid) { mutableStateOf(shop.repName) }
     var askForceSignOut by remember { mutableStateOf(false) }
     var askDelete by remember { mutableStateOf(false) }
 
@@ -911,6 +1329,29 @@ private fun ShopControlBottomSheet(
             PosDropdownOption("PENDING", "PENDING", "Waiting for admin approval"),
             PosDropdownOption("SUSPENDED", "SUSPENDED", "Blocked & deactivated immediately")
         )
+    }
+    val repOptions = remember(reps, shop.repCode, shop.repName) {
+        buildList {
+            add(PosDropdownOption("", "Direct / No Rep", "Not linked to any Sales Rep"))
+            val seen = mutableSetOf<String>()
+            reps.forEach { rep ->
+                seen.add(rep.repCode)
+                add(
+                    PosDropdownOption(
+                        value = rep.repCode,
+                        label = "🤝 ${rep.name} (#${rep.repCode})",
+                        subtitle = "${rep.email}${if (!rep.active) " • Paused" else ""}"
+                    )
+                )
+            }
+            if (shop.repCode.isNotBlank() && shop.repCode !in seen) {
+                add(PosDropdownOption(shop.repCode, "🤝 ${shop.repName.ifBlank { "Rep" }} (#${shop.repCode})", "Current assigned code"))
+            }
+        }
+    }
+    val selectedRepLabel = remember(selectedRepCode, selectedRepName, repOptions) {
+        repOptions.firstOrNull { it.value == selectedRepCode }?.label
+            ?: if (selectedRepCode.isBlank()) "Direct / No Rep" else "🤝 ${selectedRepName.ifBlank { "Rep" }} (#$selectedRepCode)"
     }
 
     ModalBottomSheet(
@@ -942,6 +1383,18 @@ private fun ShopControlBottomSheet(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+
+            PosDropdownField(
+                label = "Assigned Sales Rep (4-Digit Code)",
+                selectedLabel = selectedRepLabel,
+                options = repOptions,
+                onSelect = { opt ->
+                    selectedRepCode = opt.value
+                    selectedRepName = if (opt.value.isBlank()) ""
+                    else reps.firstOrNull { it.repCode == opt.value }?.name ?: shop.repName.ifBlank { "Rep #${opt.value}" }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
 
             PosDropdownField(
                 label = "Subscription Plan",
@@ -1006,7 +1459,7 @@ private fun ShopControlBottomSheet(
             )
 
             Button(
-                onClick = { onSave(status, plan, expiresAt, reason, note, notice, cloudAllowed, false) },
+                onClick = { onSave(status, plan, expiresAt, reason, note, notice, cloudAllowed, false, selectedRepCode, selectedRepName) },
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().height(50.dp)
             ) {
@@ -1055,7 +1508,7 @@ private fun ShopControlBottomSheet(
                     colors = ButtonDefaults.buttonColors(containerColor = AmberWarn, contentColor = Color.White),
                     onClick = {
                         askForceSignOut = false
-                        onSave(status, plan, expiresAt, reason, note, notice, cloudAllowed, true)
+                        onSave(status, plan, expiresAt, reason, note, notice, cloudAllowed, true, selectedRepCode, selectedRepName)
                     }
                 ) { Text("Force Sign Out") }
             },
@@ -1079,3 +1532,225 @@ private fun ShopControlBottomSheet(
         )
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SalesRepEditorSheet(
+    existingRep: SalesRepInfo?,
+    existingCodes: Set<String>,
+    onSave: (String, String, String, String, String, Long, Boolean, String, (Result<SalesRepInfo>) -> Unit) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val isEdit = existingRep != null
+    val initialCode = remember(existingRep, existingCodes) {
+        existingRep?.repCode?.takeIf { SalesRepUtils.isValid4DigitCode(it) }
+            ?: runCatching { SalesRepUtils.generateUnique4DigitCode(existingCodes) }.getOrDefault("1001")
+    }
+
+    var name by remember(existingRep) { mutableStateOf(existingRep?.name.orEmpty()) }
+    var email by remember(existingRep) { mutableStateOf(existingRep?.email.orEmpty()) }
+    var repCode by remember(existingRep) { mutableStateOf(initialCode) }
+    var phone by remember(existingRep) { mutableStateOf(existingRep?.phone.orEmpty()) }
+    var area by remember(existingRep) { mutableStateOf(existingRep?.area.orEmpty()) }
+    var commissionLkr by remember(existingRep) {
+        val cents = existingRep?.commissionPerShopCents ?: 0L
+        mutableStateOf(if (cents > 0L) (cents / 100L).toString() else "")
+    }
+    var active by remember(existingRep) { mutableStateOf(existingRep?.active ?: true) }
+    var notes by remember(existingRep) { mutableStateOf(existingRep?.notes.orEmpty()) }
+    var isSaving by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val codeValid = SalesRepUtils.isValid4DigitCode(repCode)
+    val emailValid = OwnerAdminConfig.isValidEmailFormat(email.trim().lowercase())
+    val canSave = !isSaving && name.trim().isNotEmpty() && emailValid && codeValid
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (isEdit) "Edit Sales Rep" else "Add New Sales Rep",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold)
+                )
+                StatusBadge(
+                    if (codeValid) "#$repCode" else "4 Digits",
+                    if (codeValid) EmeraldPay else AmberWarn,
+                    if (codeValid) EmeraldBg else AmberBg
+                )
+            }
+
+            errorMsg?.let { err ->
+                Surface(color = RoseBg, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text(err, color = RoseDanger, fontSize = 12.sp, modifier = Modifier.padding(10.dp))
+                }
+            }
+
+            // 4-Digit Rep Code Card with Auto-Generate Button
+            Surface(
+                color = EmeraldBg.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, EmeraldPay.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Unique 4-Digit Rep Code (ඉලක්කම් 4 කේතය)", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = EmeraldPay)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = repCode,
+                            onValueChange = { repCode = SalesRepUtils.sanitizeCodeInput(it); errorMsg = null },
+                            placeholder = { Text("4821") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            textStyle = LocalTextStyle.current.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 22.sp,
+                                letterSpacing = 6.sp
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                val next = runCatching {
+                                    SalesRepUtils.generateUnique4DigitCode(existingCodes + repCode)
+                                }.getOrDefault(initialCode)
+                                repCode = next
+                                errorMsg = null
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.height(54.dp)
+                        ) {
+                            Icon(Icons.Default.Casino, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Generate", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Text(
+                        "අලුත් ශොප් Register වෙද්දී මේ ඉලක්කම් 4 දාපුවම එම ශොප් එක මෙම Rep යටතේ ස්වයංක්‍රීයව පෙන්නයි.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = InkMuted
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it; errorMsg = null },
+                label = { Text("Sales Rep Full Name *") },
+                placeholder = { Text("e.g. Kasun Perera") },
+                leadingIcon = { Icon(Icons.Default.Person, null, tint = BrandBlue) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = email,
+                onValueChange = { if (!isEdit) { email = it; errorMsg = null } },
+                enabled = !isEdit,
+                label = { Text("Rep's Google / Gmail Account *") },
+                placeholder = { Text("e.g. kasun@gmail.com") },
+                supportingText = {
+                    Text(
+                        if (isEdit) "Rep login Gmail cannot be changed after creation."
+                        else "Rep මෙම Gmail එකෙන් ZELVO Sign-In වූ විගස Rep Portal එක open වේ.",
+                        fontSize = 11.sp
+                    )
+                },
+                leadingIcon = { Icon(Icons.Default.Email, null, tint = BrandBlue) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it },
+                    label = { Text("Phone / WhatsApp") },
+                    placeholder = { Text("07X-XXXXXXX") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = area,
+                    onValueChange = { area = it },
+                    label = { Text("Area / District") },
+                    placeholder = { Text("e.g. Gampaha") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            OutlinedTextField(
+                value = commissionLkr,
+                onValueChange = { raw -> commissionLkr = raw.filter { it.isDigit() }.take(7) },
+                label = { Text("Commission per Active Shop (LKR — Optional)") },
+                placeholder = { Text("e.g. 500") },
+                leadingIcon = { Icon(Icons.Default.Payments, null, tint = EmeraldPay) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Column(Modifier.weight(1f)) {
+                    Text("Rep Active Status", fontWeight = FontWeight.Bold)
+                    Text("Turn OFF to pause this Rep's 4-digit code & Rep Portal access.", style = MaterialTheme.typography.labelSmall, color = InkSubtle)
+                }
+                Switch(checked = active, onCheckedChange = { active = it })
+            }
+
+            OutlinedTextField(
+                value = notes,
+                onValueChange = { notes = it },
+                label = { Text("Notes (optional)") },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Button(
+                onClick = {
+                    isSaving = true
+                    errorMsg = null
+                    val commCents = (commissionLkr.toLongOrNull() ?: 0L) * 100L
+                    onSave(email.trim().lowercase(), repCode.trim(), name.trim(), phone.trim(), area.trim(), commCents, active, notes.trim()) { res ->
+                        isSaving = false
+                        res.onFailure { err -> errorMsg = err.localizedMessage ?: "Could not save Rep" }
+                    }
+                },
+                enabled = canSave,
+                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPay, contentColor = Color.White),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().height(50.dp)
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                    Spacer(Modifier.width(8.dp))
+                } else {
+                    Icon(Icons.Default.Save, null)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(if (isEdit) "Save Sales Rep Changes" else "Create Sales Rep (#$repCode)", fontWeight = FontWeight.ExtraBold)
+            }
+        }
+    }
+}
+
