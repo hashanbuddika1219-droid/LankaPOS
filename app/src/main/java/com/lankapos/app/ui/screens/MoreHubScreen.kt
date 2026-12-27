@@ -202,39 +202,59 @@ fun MoreHubScreen(
             }
         }
 
-        item {
-            PosCard {
-                Column {
-                    HubRow(
-                        Icons.AutoMirrored.Filled.ReceiptLong,
-                        if (businessProfile.mode == com.lankapos.app.core.BusinessWorkspaceMode.RETAIL) s.invoices else terms.billsLabel,
-                        BrandBlue,
-                        BrandBlueSoft
-                    ) { onNavigate(MoreRoute.BILLS) }
-                    if (terms.showSuppliers) {
-                        HubRow(Icons.Default.LocalShipping, s.suppliers, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.SUPPLIERS) }
+        if (terms.showPosBilling || terms.showCashDrawer || terms.showSuppliers) {
+            item {
+                PosCard {
+                    Column {
+                        if (terms.showPosBilling) {
+                            HubRow(
+                                Icons.AutoMirrored.Filled.ReceiptLong,
+                                if (businessProfile.mode == com.lankapos.app.core.BusinessWorkspaceMode.RETAIL) s.invoices else terms.billsLabel,
+                                BrandBlue,
+                                BrandBlueSoft
+                            ) { onNavigate(MoreRoute.BILLS) }
+                        }
+                        if (terms.showSuppliers) {
+                            HubRow(Icons.Default.LocalShipping, s.suppliers, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.SUPPLIERS) }
+                        }
+                        if (terms.showCashDrawer) {
+                            HubRow(Icons.Default.AccountBalanceWallet, s.cashDrawer, if (openShiftActive) EmeraldPay else BrandBlue, if (openShiftActive) EmeraldBg else BrandBlueSoft) { onNavigate(MoreRoute.DRAWER) }
+                        }
+                        HubRow(Icons.Default.Assessment, s.reports, BrandBlue, BrandBlueSoft, showDivider = false) { onNavigate(MoreRoute.REPORTS) }
                     }
-                    HubRow(Icons.Default.AccountBalanceWallet, s.cashDrawer, if (openShiftActive) EmeraldPay else BrandBlue, if (openShiftActive) EmeraldBg else BrandBlueSoft) { onNavigate(MoreRoute.DRAWER) }
-                    HubRow(Icons.Default.Assessment, s.reports, BrandBlue, BrandBlueSoft, showDivider = false) { onNavigate(MoreRoute.REPORTS) }
                 }
             }
         }
         item {
             PosCard {
                 Column {
-                    HubRow(Icons.Default.Store, s.branches, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.BRANCHES) }
+                    HubRow(
+                        Icons.Default.Store,
+                        if (businessProfile.isCompanyAttendanceMode) "Branches / Locations" else s.branches,
+                        BrandBlue,
+                        BrandBlueSoft
+                    ) { onNavigate(MoreRoute.BRANCHES) }
                     if (terms.showBatchesExpiry) {
                         HubRow(Icons.Default.EventAvailable, s.batches, AmberWarn, AmberBg) { onNavigate(MoreRoute.BATCHES) }
                     }
+                    if (terms.showBarcodeSystem) {
+                        HubRow(
+                            Icons.Default.QrCode2,
+                            if (businessProfile.isTuitionMode) terms.barcodeMenuLabel else s.barcodeLabels,
+                            EmeraldPay,
+                            EmeraldBg
+                        ) { onNavigate(MoreRoute.BARCODE_PRINT) }
+                    }
+                    if (terms.showReceiptPrinter) {
+                        HubRow(Icons.Default.Palette, s.receiptDesign, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.RECEIPT_DESIGN) }
+                        HubRow(Icons.Default.Print, s.printerSetup, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.PRINTER) }
+                    }
                     HubRow(
-                        Icons.Default.QrCode2,
-                        if (businessProfile.isTuitionMode) terms.barcodeMenuLabel else s.barcodeLabels,
-                        EmeraldPay,
-                        EmeraldBg
-                    ) { onNavigate(MoreRoute.BARCODE_PRINT) }
-                    HubRow(Icons.Default.Palette, s.receiptDesign, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.RECEIPT_DESIGN) }
-                    HubRow(Icons.Default.Print, s.printerSetup, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.PRINTER) }
-                    HubRow(Icons.Default.Group, s.staffRoles, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.STAFF) }
+                        Icons.Default.Group,
+                        if (businessProfile.isCompanyAttendanceMode) "App Users & Admin PIN Roles" else s.staffRoles,
+                        BrandBlue,
+                        BrandBlueSoft
+                    ) { onNavigate(MoreRoute.STAFF) }
                     HubRow(Icons.Default.Business, "${s.businessProfiles} (${businessProfile.iconEmoji})", BrandBlue, BrandBlueSoft, showDivider = false) { onNavigate(MoreRoute.BUSINESSES) }
                 }
             }
@@ -250,7 +270,13 @@ fun MoreHubScreen(
             }
         }
         item {
-            Text("ZELVO v${BuildConfig.VERSION_NAME} • Smart POS & Billing", style = MaterialTheme.typography.labelSmall, color = InkSubtle, modifier = Modifier.padding(4.dp))
+            Text(
+                if (businessProfile.isCompanyAttendanceMode) "ZELVO v${BuildConfig.VERSION_NAME} • Company Attendance"
+                else "ZELVO v${BuildConfig.VERSION_NAME} • Smart POS & Billing",
+                style = MaterialTheme.typography.labelSmall,
+                color = InkSubtle,
+                modifier = Modifier.padding(4.dp)
+            )
         }
     }
 

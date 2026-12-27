@@ -231,6 +231,136 @@ object ReceiptAndReportExporter {
         )
     }
 
+    fun downloadExcelEmployeeTemplate(context: Context, departmentNames: List<String>): Result<Boolean> {
+        val bytes = com.lankapos.app.core.SpreadsheetCodec.buildExcelEmployeeTemplateXlsx(departmentNames)
+        return saveAndShareBytes(
+            context = context,
+            fileName = "ZELVO-Employee-Import-Template.xlsx",
+            bytes = bytes,
+            mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            chooserTitle = "Save / Open Employee Excel Template"
+        )
+    }
+
+    fun exportEmployeesExcelXlsx(
+        context: Context,
+        employees: List<TuitionStudentEntity>,
+        departments: List<TuitionClassEntity>
+    ): Result<Boolean> {
+        val deptMap = departments.associateBy { it.id }
+        val headers = listOf("Emp No", "Employee Name", "Department", "Designation", "Phone", "NIC", "Emergency Contact", "Emergency Phone", "Notes")
+        val rows = employees.map { emp ->
+            val deptNames = com.lankapos.app.core.TuitionHelpers.parseEnrolledClassIds(emp.enrolledClassIds)
+                .mapNotNull { deptMap[it]?.name }
+                .joinToString(", ")
+            listOf(
+                emp.studentCode,
+                emp.name,
+                deptNames,
+                emp.grade,
+                emp.phone,
+                emp.schoolName,
+                emp.parentName,
+                emp.parentPhone,
+                emp.notes
+            )
+        }
+        val bytes = com.lankapos.app.core.SpreadsheetCodec.writeSingleSheetXlsx(
+            sheetName = "Employees",
+            headers = headers,
+            rows = rows
+        )
+        return saveAndShareBytes(
+            context = context,
+            fileName = "ZELVO-Employees-${employees.size}.xlsx",
+            bytes = bytes,
+            mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            chooserTitle = "Save / Share Employees Excel (.xlsx)"
+        )
+    }
+
+    fun exportCompanyMonthlyAttendanceXlsx(
+        context: Context,
+        companyName: String,
+        monthKey: String,
+        departments: List<TuitionClassEntity>,
+        employees: List<TuitionStudentEntity>,
+        attendance: List<TuitionAttendanceEntity>
+    ): Result<Boolean> {
+        val deptMap = departments.associateBy { it.id }
+        val monthAtt = attendance.filter { it.dateKey.startsWith(monthKey) }
+        val byEmp = monthAtt.groupBy { it.studentId }
+        val monthDates = monthAtt.map { it.dateKey }.distinct().sorted()
+
+        val summaryHeaders = listOf(
+            "Emp No", "Employee Name", "Department", "Designation",
+            "Present", "Late", "Half Day", "Leave", "Absent",
+            "Payable Days", "OT Hours", "Attendance %"
+        ) + monthDates.map { it.takeLast(2) }
+
+        val summaryRows = employees.map { emp ->
+            val empRecords = byEmp[emp.id].orEmpty()
+            val summary = com.lankapos.app.core.CompanyAttendanceHelpers.summarizeRecords(
+                empRecords.map { it.status to it.note }
+            )
+            val deptName = com.lankapos.app.core.TuitionHelpers.parseEnrolledClassIds(emp.enrolledClassIds)
+                .mapNotNull { deptMap[it]?.name }
+                .joinToString(", ")
+                .ifBlank { empRecords.firstOrNull()?.className.orEmpty() }
+            val byDate = empRecords.associateBy { it.dateKey }
+            listOf(
+                emp.studentCode,
+                emp.name,
+                deptName,
+                emp.grade,
+                summary.presentDays.toString(),
+                summary.lateDays.toString(),
+                summary.halfDays.toString(),
+                summary.leaveDays.toString(),
+                summary.absentDays.toString(),
+                com.lankapos.app.core.CompanyAttendanceHelpers.formatDays(summary.payableDays),
+                com.lankapos.app.core.CompanyAttendanceHelpers.formatHours(summary.totalOtHours),
+                "${summary.attendancePercent}%"
+            ) + monthDates.map { dk ->
+                val rec = byDate[dk]
+                if (rec == null) "" else com.lankapos.app.core.CompanyAttendanceHelpers.statusCellCode(rec.status)
+            }
+        }
+
+        val dailyHeaders = listOf("Date", "Emp No", "Employee Name", "Department", "Status", "Check-In", "Check-Out", "OT Hours", "Remarks")
+        val dailyRows = monthAtt
+            .sortedWith(compareBy<TuitionAttendanceEntity> { it.dateKey }.thenBy { it.studentName })
+            .map { rec ->
+                val meta = com.lankapos.app.core.CompanyAttendanceHelpers.parseMeta(rec.note)
+                listOf(
+                    rec.dateKey,
+                    rec.studentCode,
+                    rec.studentName,
+                    rec.className,
+                    com.lankapos.app.core.CompanyAttendanceHelpers.statusShortLabel(rec.status),
+                    meta.checkIn,
+                    meta.checkOut,
+                    if (meta.otHours > 0.0) com.lankapos.app.core.CompanyAttendanceHelpers.formatHours(meta.otHours) else "",
+                    meta.remark
+                )
+            }
+
+        val bytes = com.lankapos.app.core.SpreadsheetCodec.writeMultiSheetXlsx(
+            listOf(
+                com.lankapos.app.core.XlsxSheet("Monthly Summary", summaryHeaders, summaryRows),
+                com.lankapos.app.core.XlsxSheet("Daily Log", dailyHeaders, dailyRows)
+            )
+        )
+        val safeComp = companyName.replace(Regex("[^A-Za-z0-9_-]"), "_").take(24).ifBlank { "Company" }
+        return saveAndShareBytes(
+            context = context,
+            fileName = "ZELVO-Attendance-$safeComp-$monthKey.xlsx",
+            bytes = bytes,
+            mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            chooserTitle = "Save / Share Monthly Attendance Excel (.xlsx)"
+        )
+    }
+
     fun downloadPhoneEasyFillStudentsForm(
         context: Context,
         shopName: String,

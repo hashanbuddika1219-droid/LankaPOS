@@ -7,6 +7,7 @@ enum class BusinessWorkspaceMode {
     RETAIL,
     FOOD_BEVERAGE,
     TUITION_EDUCATION,
+    COMPANY_ATTENDANCE,
     SERVICES,
     HEALTHCARE,
     HOSPITALITY
@@ -33,7 +34,11 @@ data class BusinessTerminology(
     val showSuppliers: Boolean = true,
     val showBatchesExpiry: Boolean = true,
     val showStockAlerts: Boolean = true,
-    val trackPhysicalStock: Boolean = true
+    val trackPhysicalStock: Boolean = true,
+    val showBarcodeSystem: Boolean = true,
+    val showPosBilling: Boolean = true,
+    val showCashDrawer: Boolean = true,
+    val showReceiptPrinter: Boolean = true
 )
 
 /**
@@ -55,11 +60,13 @@ data class BusinessTypeProfile(
     val terminology: BusinessTerminology
 ) {
     val isTuitionMode: Boolean get() = mode == BusinessWorkspaceMode.TUITION_EDUCATION
+    val isCompanyAttendanceMode: Boolean get() = mode == BusinessWorkspaceMode.COMPANY_ATTENDANCE
 }
 
 /**
- * Universal multi-industry Business Type catalog covering 36+ real-world Sri Lankan & global
- * business types across Retail, Food & Beverage, Education/Tuition, Services, Healthcare, and Hospitality.
+ * Universal multi-industry Business Type catalog covering 39+ real-world Sri Lankan & global
+ * business types across Retail, Food & Beverage, Education/Tuition, Company Attendance,
+ * Services, Healthcare, and Hospitality.
  * Pure Kotlin (no Android deps) so it is 100% JVM unit-testable.
  */
 object BusinessProfileCatalog {
@@ -117,6 +124,30 @@ object BusinessProfileCatalog {
         showBatchesExpiry = false,
         showStockAlerts = false,
         trackPhysicalStock = false
+    )
+
+    private val COMPANY_ATTENDANCE_TERMS = BusinessTerminology(
+        navHome = "Dashboard",
+        navPrimary = "Attendance",
+        navCatalog = "Departments",
+        navPeople = "Employees",
+        navMore = "More",
+        primaryActionLabel = "Mark Attendance",
+        secondaryActionLabel = "Monthly Report",
+        itemSingular = "Department",
+        itemPlural = "Departments",
+        partySingular = "Employee",
+        partyPlural = "Employees",
+        billsLabel = "Attendance Sheet",
+        barcodeMenuLabel = "",
+        showSuppliers = false,
+        showBatchesExpiry = false,
+        showStockAlerts = false,
+        trackPhysicalStock = false,
+        showBarcodeSystem = false,
+        showPosBilling = false,
+        showCashDrawer = false,
+        showReceiptPrinter = false
     )
 
     private val SERVICE_TERMS = BusinessTerminology(
@@ -570,6 +601,77 @@ object BusinessProfileCatalog {
             terminology = TUITION_TERMS
         ),
 
+        // ==================== COMPANY & WORKFORCE ATTENDANCE (DEDICATED CLEAN MODE — NO BARCODE/POS!) ====================
+        BusinessTypeProfile(
+            id = "COMPANY_ATTENDANCE",
+            displayName = "Company / Office Attendance",
+            group = "Company & Workforce Attendance",
+            subtitle = "ආයතන සේවක පැමිණීම • 1-Tap Present/Late/Half/Leave, In/Out, OT & Monthly Excel (Barcode නොමැතිව)",
+            iconEmoji = "🏢",
+            mode = BusinessWorkspaceMode.COMPANY_ATTENDANCE,
+            defaultCategories = listOf(
+                "Administration", "Accounts & Finance", "Sales & Marketing", "Operations",
+                "IT & Support", "Human Resources", "Logistics & Delivery", "Security & Maintenance"
+            ),
+            defaultUnits = listOf("day", "hr", "shift", "month"),
+            defaultInvoicePrefix = "ATT",
+            defaultReceiptFooter = "Monthly Employee Attendance Summary",
+            keywords = listOf(
+                "company", "company attendance", "company attandance", "attendance", "attandance",
+                "office", "staff attendance", "employee", "workforce", "hr", "payroll",
+                "ආයතන", "කම්පැනි", "කාර්යාල", "සේවක", "පැමිණීම"
+            ),
+            featureSummary = "Clean Attendance-Only Workspace (No Barcode, No POS): 1-Tap Present/Late/Half-Day/Leave/Absent, In & Out Time, OT Hours, Departments/Shifts, Bulk Employee Import & Monthly Excel Sheet.",
+            terminology = COMPANY_ATTENDANCE_TERMS
+        ),
+        BusinessTypeProfile(
+            id = "FACTORY_WORKFORCE",
+            displayName = "Factory / Garment Attendance",
+            group = "Company & Workforce Attendance",
+            subtitle = "කර්මාන්තශාලා / ඇඟලුම් • Shift Roster, Line Attendance, OT Hours & Payroll Sheet",
+            iconEmoji = "🏭",
+            mode = BusinessWorkspaceMode.COMPANY_ATTENDANCE,
+            defaultCategories = listOf(
+                "Production Line A", "Production Line B", "Cutting", "Sewing",
+                "Quality Control (QC)", "Packing & Dispatch", "Stores", "Maintenance"
+            ),
+            defaultUnits = listOf("shift", "hr", "day", "month"),
+            defaultInvoicePrefix = "FAC",
+            defaultReceiptFooter = "Factory Shift Attendance & OT Register",
+            keywords = listOf("factory", "garment", "manufacturing", "plant", "shift roster", "කර්මාන්තශාලා", "ගාමන්ට්"),
+            featureSummary = "Production line & shift attendance without barcode clutter: Mark All Present, Half-Day, Leave, OT hours tracking & Excel payroll export.",
+            terminology = COMPANY_ATTENDANCE_TERMS.copy(
+                navCatalog = "Shifts",
+                itemSingular = "Line / Shift",
+                itemPlural = "Lines & Shifts"
+            )
+        ),
+        BusinessTypeProfile(
+            id = "SITE_CONTRACTOR_ATTENDANCE",
+            displayName = "Construction / Site Attendance",
+            group = "Company & Workforce Attendance",
+            subtitle = "ඉදිකිරීම් / වැඩබිම් සේවක පැමිණීම • Site Teams, Daily Roll-Call, Half-Day & OT",
+            iconEmoji = "👷",
+            mode = BusinessWorkspaceMode.COMPANY_ATTENDANCE,
+            defaultCategories = listOf(
+                "Main Site Team", "Masonry", "Carpentry", "Electrical",
+                "Plumbing", "Helpers & Labour", "Transport & Machinery", "Site Supervisors"
+            ),
+            defaultUnits = listOf("day", "hr", "shift"),
+            defaultInvoicePrefix = "SIT",
+            defaultReceiptFooter = "Daily Site Attendance Register",
+            keywords = listOf("construction", "site attendance", "contractor", "labour", "labor", "estate", "plantation", "වැඩබිම්", "ඉදිකිරීම්"),
+            featureSummary = "Fast mobile roll-call for site workers (no barcode/POS): Site teams, Present/Late/Half-Day/Absent, OT hours & WhatsApp/Excel daily & monthly reports.",
+            terminology = COMPANY_ATTENDANCE_TERMS.copy(
+                navCatalog = "Sites",
+                navPeople = "Workers",
+                itemSingular = "Site / Team",
+                itemPlural = "Sites & Teams",
+                partySingular = "Worker",
+                partyPlural = "Workers"
+            )
+        ),
+
         // ==================== FOOD & BEVERAGE ====================
         BusinessTypeProfile(
             id = "RESTAURANT",
@@ -950,11 +1052,26 @@ object BusinessProfileCatalog {
             it.id.equals(raw, ignoreCase = true) || it.displayName.equals(raw, ignoreCase = true)
         }?.let { return it }
 
-        // 2. Smart keyword match across all global categories
+        // 2. Smart keyword match across all global categories (prefer whole-word & longest keyword so
+        //    short substrings like "dance" inside "attendance" never hijack the right profile)
         val lower = raw.lowercase()
-        val matched = ALL_PROFILES.firstOrNull { profile ->
-            profile.keywords.any { kw -> lower.contains(kw) }
-        }
+        val words = lower.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }.toSet()
+        val matched = ALL_PROFILES
+            .mapNotNull { profile ->
+                val bestScore = profile.keywords.maxOfOrNull { kw ->
+                    val k = kw.lowercase()
+                    when {
+                        lower == k -> 10_000 + k.length
+                        k in words -> 1_000 + k.length
+                        k.contains(' ') && lower.contains(k) -> 2_000 + k.length
+                        lower.contains(k) -> k.length
+                        else -> 0
+                    }
+                } ?: 0
+                if (bestScore > 0) profile to bestScore else null
+            }
+            .maxByOrNull { it.second }
+            ?.first
         if (matched != null) {
             return matched.copy(displayName = raw)
         }
@@ -983,6 +1100,27 @@ object BusinessProfileCatalog {
         "Preschool", "Grade 1", "Grade 2", "Grade 3", "Grade 4", "Grade 5 (Scholarship)",
         "Grade 6", "Grade 7", "Grade 8", "Grade 9", "Grade 10 (O/L)", "Grade 11 (O/L)",
         "2026 A/L", "2027 A/L", "2028 A/L", "Revision", "Diploma / Adult", "All Grades"
+    )
+
+    /** Common employee designations / roles for Company Attendance dropdowns. */
+    val COMPANY_DESIGNATIONS: List<String> = listOf(
+        "Staff", "Manager", "Assistant Manager", "Supervisor", "Team Leader",
+        "Executive", "Accountant", "Accounts Clerk", "Office Clerk", "Receptionist",
+        "Sales Executive", "Sales Rep", "Technician", "Machine Operator", "Quality Inspector",
+        "Store Keeper", "Driver", "Delivery Rider", "Helper", "Security Officer", "Cleaner", "Intern"
+    )
+
+    /** Common office / factory / site shift schedules for dropdown selection. */
+    val COMPANY_SHIFTS: List<String> = listOf(
+        "08:30 AM - 05:00 PM",
+        "08:00 AM - 05:00 PM",
+        "09:00 AM - 06:00 PM",
+        "08:00 AM - 04:30 PM",
+        "Day Shift (07:00 AM - 07:00 PM)",
+        "Night Shift (07:00 PM - 07:00 AM)",
+        "Morning Shift (06:00 AM - 02:00 PM)",
+        "Evening Shift (02:00 PM - 10:00 PM)",
+        "Flexible / Field Work"
     )
 }
 
@@ -1048,3 +1186,159 @@ object TuitionHelpers {
         else -> "Full Fee"
     }
 }
+
+/**
+ * Structured time/OT/remark metadata stored safely inside TuitionAttendanceEntity.note
+ * for Company Attendance Mode (zero database migration required).
+ */
+data class CompanyAttendanceMeta(
+    val checkIn: String = "",
+    val checkOut: String = "",
+    val otHours: Double = 0.0,
+    val remark: String = ""
+)
+
+data class EmployeeMonthlyAttendanceSummary(
+    val presentDays: Int = 0,
+    val lateDays: Int = 0,
+    val halfDays: Int = 0,
+    val leaveDays: Int = 0,
+    val absentDays: Int = 0,
+    val totalOtHours: Double = 0.0
+) {
+    val totalMarkedDays: Int get() = presentDays + lateDays + halfDays + leaveDays + absentDays
+    /** Standard Sri Lanka HR payable days: Present + Late = 1.0, Half-Day = 0.5. */
+    val payableDays: Double get() = presentDays + lateDays + (halfDays * 0.5)
+    val attendancePercent: Int
+        get() = if (totalMarkedDays <= 0) 0 else kotlin.math.round((payableDays / totalMarkedDays.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+}
+
+/** Pure Kotlin utilities for Company / Workforce Attendance Mode (100% JVM unit-testable). */
+object CompanyAttendanceHelpers {
+    const val STATUS_PRESENT = "PRESENT"
+    const val STATUS_LATE = "LATE"
+    const val STATUS_HALF_DAY = "HALF_DAY"
+    const val STATUS_LEAVE = "LEAVE"
+    const val STATUS_ABSENT = "ABSENT"
+
+    private const val META_PREFIX = "CA|"
+
+    fun formatClockHHmm(epochMillis: Long = System.currentTimeMillis()): String {
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = epochMillis }
+        return "%02d:%02d".format(cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE))
+    }
+
+    fun encodeMeta(meta: CompanyAttendanceMeta): String {
+        val cleanIn = meta.checkIn.trim().replace("|", "")
+        val cleanOut = meta.checkOut.trim().replace("|", "")
+        val cleanOt = if (meta.otHours > 0.0) ((kotlin.math.round(meta.otHours * 10.0)) / 10.0) else 0.0
+        val cleanRemark = meta.remark.trim().replace("|", " ").take(140)
+        if (cleanIn.isEmpty() && cleanOut.isEmpty() && cleanOt <= 0.0 && cleanRemark.isEmpty()) return ""
+        val parts = mutableListOf<String>()
+        if (cleanIn.isNotEmpty()) parts += "IN=$cleanIn"
+        if (cleanOut.isNotEmpty()) parts += "OUT=$cleanOut"
+        if (cleanOt > 0.0) parts += "OT=${formatHours(cleanOt)}"
+        if (cleanRemark.isNotEmpty()) parts += "NOTE=$cleanRemark"
+        return META_PREFIX + parts.joinToString("|")
+    }
+
+    fun parseMeta(rawNote: String?): CompanyAttendanceMeta {
+        val raw = rawNote?.trim().orEmpty()
+        if (raw.isEmpty()) return CompanyAttendanceMeta()
+        if (!raw.startsWith(META_PREFIX)) {
+            return CompanyAttendanceMeta(remark = raw)
+        }
+        var checkIn = ""
+        var checkOut = ""
+        var ot = 0.0
+        var remark = ""
+        raw.removePrefix(META_PREFIX).split("|").forEach { token ->
+            val eq = token.indexOf('=')
+            if (eq > 0) {
+                val k = token.substring(0, eq).trim().uppercase()
+                val v = token.substring(eq + 1).trim()
+                when (k) {
+                    "IN" -> checkIn = v
+                    "OUT" -> checkOut = v
+                    "OT" -> ot = v.toDoubleOrNull()?.coerceIn(0.0, 24.0) ?: 0.0
+                    "NOTE" -> remark = v
+                }
+            }
+        }
+        return CompanyAttendanceMeta(checkIn = checkIn, checkOut = checkOut, otHours = ot, remark = remark)
+    }
+
+    fun formatHours(hours: Double): String {
+        val r = kotlin.math.round(hours * 10.0) / 10.0
+        return if (r == kotlin.math.floor(r)) r.toInt().toString() else "%.1f".format(r)
+    }
+
+    fun formatDays(days: Double): String {
+        val r = kotlin.math.round(days * 10.0) / 10.0
+        return if (r == kotlin.math.floor(r)) r.toInt().toString() else "%.1f".format(r)
+    }
+
+    fun statusShortLabel(status: String): String = when (status.uppercase()) {
+        STATUS_PRESENT -> "Present"
+        STATUS_LATE -> "Late"
+        STATUS_HALF_DAY -> "Half Day"
+        STATUS_LEAVE -> "Leave"
+        STATUS_ABSENT -> "Absent"
+        else -> status
+    }
+
+    fun statusCellCode(status: String): String = when (status.uppercase()) {
+        STATUS_PRESENT -> "P"
+        STATUS_LATE -> "L"
+        STATUS_HALF_DAY -> "H"
+        STATUS_LEAVE -> "LV"
+        STATUS_ABSENT -> "A"
+        else -> "-"
+    }
+
+    fun summarizeRecords(records: List<Pair<String, String>>): EmployeeMonthlyAttendanceSummary {
+        var present = 0
+        var late = 0
+        var half = 0
+        var leave = 0
+        var absent = 0
+        var ot = 0.0
+        records.forEach { (status, note) ->
+            when (status.uppercase()) {
+                STATUS_PRESENT -> present++
+                STATUS_LATE -> late++
+                STATUS_HALF_DAY -> half++
+                STATUS_LEAVE -> leave++
+                STATUS_ABSENT -> absent++
+            }
+            ot += parseMeta(note).otHours
+        }
+        return EmployeeMonthlyAttendanceSummary(
+            presentDays = present,
+            lateDays = late,
+            halfDays = half,
+            leaveDays = leave,
+            absentDays = absent,
+            totalOtHours = kotlin.math.round(ot * 10.0) / 10.0
+        )
+    }
+
+    fun shiftDateKey(dateKey: String, deltaDays: Int): String {
+        val parts = dateKey.split("-")
+        val y = parts.getOrNull(0)?.toIntOrNull() ?: return TuitionHelpers.todayDateKey()
+        val m = (parts.getOrNull(1)?.toIntOrNull() ?: 1) - 1
+        val d = parts.getOrNull(2)?.toIntOrNull() ?: 1
+        val cal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.YEAR, y)
+            set(java.util.Calendar.MONTH, m)
+            set(java.util.Calendar.DAY_OF_MONTH, d)
+            add(java.util.Calendar.DAY_OF_MONTH, deltaDays)
+        }
+        return "%04d-%02d-%02d".format(
+            cal.get(java.util.Calendar.YEAR),
+            cal.get(java.util.Calendar.MONTH) + 1,
+            cal.get(java.util.Calendar.DAY_OF_MONTH)
+        )
+    }
+}
+

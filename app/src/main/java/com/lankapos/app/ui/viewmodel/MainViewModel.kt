@@ -15,6 +15,8 @@ import com.lankapos.app.core.AppUpdateManager
 import com.lankapos.app.core.AppUpdateUtils
 import com.lankapos.app.core.BusinessProfileCatalog
 import com.lankapos.app.core.BusinessTypeProfile
+import com.lankapos.app.core.CompanyAttendanceHelpers
+import com.lankapos.app.core.CompanyAttendanceMeta
 import com.lankapos.app.core.CsvCodec
 import com.lankapos.app.core.Money
 import com.lankapos.app.core.PinCrypto
@@ -1965,6 +1967,335 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             db.tuitionDao().archiveStudent(studentId, System.currentTimeMillis())
             notify("Student removed")
+        }
+    }
+
+    // ==================== COMPANY ATTENDANCE WORKSPACE ACTIONS ====================
+
+    fun seedDefaultCompanyDepartments() {
+        val sid = activeShopId.value
+        val profile = businessProfile.value
+        val defaults = profile.defaultCategories.take(5)
+        if (defaults.isEmpty()) return
+        val now = System.currentTimeMillis()
+        viewModelScope.launch {
+            val existingNames = tuitionClasses.value.map { it.name.trim().lowercase() }.toSet()
+            var added = 0
+            defaults.forEach { deptName ->
+                if (deptName.trim().lowercase() !in existingNames) {
+                    db.tuitionDao().upsertClass(
+                        TuitionClassEntity(
+                            id = "dept_${UUID.randomUUID().toString().take(10)}",
+                            shopId = sid,
+                            name = deptName.trim(),
+                            subject = profile.terminology.itemSingular,
+                            grade = "Active",
+                            schedule = BusinessProfileCatalog.COMPANY_SHIFTS.first(),
+                            monthlyFeeCents = 0L,
+                            active = true,
+                            updatedAt = now,
+                            syncStatus = SyncStatus.PENDING
+                        )
+                    )
+                    added++
+                }
+            }
+            if (added > 0) notify("Added $added ${profile.terminology.itemPlural} ✓")
+            else notify("${profile.terminology.itemPlural} already exist")
+        }
+    }
+
+    fun saveCompanyDepartment(dept: TuitionClassEntity) {
+        val sid = activeShopId.value
+        val now = System.currentTimeMillis()
+        val label = businessProfile.value.terminology.itemSingular
+        viewModelScope.launch {
+            db.tuitionDao().upsertClass(
+                dept.copy(
+                    id = dept.id.ifBlank { "dept_${UUID.randomUUID().toString().take(10)}" },
+                    shopId = sid,
+                    name = dept.name.trim(),
+                    subject = label,
+                    grade = "Active",
+                    teacherName = dept.teacherName.trim(),
+                    schedule = dept.schedule.trim(),
+                    monthlyFeeCents = 0L,
+                    active = true,
+                    updatedAt = now,
+                    syncStatus = SyncStatus.PENDING
+                )
+            )
+            notify("Saved $label: ${dept.name.trim()} ✓")
+        }
+    }
+
+    fun archiveCompanyDepartment(deptId: String) {
+        val label = businessProfile.value.terminology.itemSingular
+        viewModelScope.launch {
+            db.tuitionDao().archiveClass(deptId, System.currentTimeMillis())
+            notify("$label removed")
+        }
+    }
+
+    fun saveCompanyEmployee(employee: TuitionStudentEntity) {
+        val sid = activeShopId.value
+        val now = System.currentTimeMillis()
+        viewModelScope.launch {
+            val id = employee.id.ifBlank { "emp_${UUID.randomUUID().toString().take(10)}" }
+            val code = employee.studentCode.trim().uppercase().ifBlank {
+                val count = db.tuitionDao().countAllStudents(sid)
+                "EMP${1001 + count}"
+            }
+            db.tuitionDao().upsertStudent(
+                employee.copy(
+                    id = id,
+                    shopId = sid,
+                    studentCode = code,
+                    name = employee.name.trim(),
+                    grade = employee.grade.trim(),
+                    phone = employee.phone.trim(),
+                    parentName = employee.parentName.trim(),
+                    parentPhone = employee.parentPhone.trim(),
+                    schoolName = employee.schoolName.trim(),
+                    feeConcessionPercent = 0.0,
+                    notes = employee.notes.trim(),
+                    active = true,
+                    createdAt = if (employee.createdAt > 0L) employee.createdAt else now,
+                    updatedAt = now,
+                    syncStatus = SyncStatus.PENDING
+                )
+            )
+            notify("Saved ${employee.name.trim()} ($code) ✓")
+        }
+    }
+
+    fun saveCompanyEmployeesBatch(employees: List<TuitionStudentEntity>) {
+        val valid = employees.filter { it.name.isNotBlank() }
+        if (valid.isEmpty()) return
+        val sid = activeShopId.value
+        val now = System.currentTimeMillis()
+        val partyPlural = businessProfile.value.terminology.partyPlural.lowercase()
+        viewModelScope.launch {
+            var nextNum = 1001 + db.tuitionDao().countAllStudents(sid)
+            val usedCodes = tuitionStudents.value.map { it.studentCode.uppercase() }.toMutableSet()
+            val prepared = valid.map { emp ->
+                val rawCode = emp.studentCode.trim().uppercase()
+                val finalCode = if (rawCode.isNotBlank()) {
+                    usedCodes.add(rawCode)
+                    rawCode
+                } else {
+                    var candidate = "EMP$nextNum"
+                    while (candidate in usedCodes) {
+                        nextNum++
+                        candidate = "EMP$nextNum"
+                    }
+                    nextNum++
+                    usedCodes.add(candidate)
+                    candidate
+                }
+                emp.copy(
+                    id = emp.id.ifBlank { "emp_${UUID.randomUUID().toString().take(10)}" },
+                    shopId = sid,
+                    studentCode = finalCode,
+                    name = emp.name.trim(),
+                    grade = emp.grade.trim(),
+                    phone = emp.phone.trim(),
+                    parentName = emp.parentName.trim(),
+                    parentPhone = emp.parentPhone.trim(),
+                    schoolName = emp.schoolName.trim(),
+                    feeConcessionPercent = 0.0,
+                    notes = emp.notes.trim(),
+                    active = true,
+                    createdAt = if (emp.createdAt > 0L) emp.createdAt else now,
+                    updatedAt = now,
+                    syncStatus = SyncStatus.PENDING
+                )
+            }
+            db.tuitionDao().upsertStudentsBatch(prepared)
+            notify(
+                if (prepared.size == 1) "Saved ${prepared.first().name} (${prepared.first().studentCode}) ✓"
+                else "Saved ${prepared.size} $partyPlural ✓"
+            )
+        }
+    }
+
+    fun importCompanyEmployeesSpreadsheet(bytes: ByteArray, fileName: String, fallbackDeptId: String = "") {
+        val sid = activeShopId.value
+        val terms = businessProfile.value.terminology
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                com.lankapos.app.core.SpreadsheetCodec.parseStudentsFromBytes(bytes, fileName)
+            }
+            if (result.errors.isNotEmpty() && result.rows.isEmpty()) {
+                notify(result.errors.first())
+                return@launch
+            }
+            if (result.rows.isEmpty()) {
+                notify("No ${terms.partySingular.lowercase()} rows found in file")
+                return@launch
+            }
+
+            val now = System.currentTimeMillis()
+            val deptByLowerName = tuitionClasses.value.associateBy { it.name.trim().lowercase() }.toMutableMap()
+            var createdDepts = 0
+
+            suspend fun resolveDeptId(deptName: String): String {
+                val key = deptName.trim().lowercase()
+                deptByLowerName[key]?.let { return it.id }
+                val newId = "dept_${UUID.randomUUID().toString().take(10)}"
+                val created = TuitionClassEntity(
+                    id = newId,
+                    shopId = sid,
+                    name = deptName.trim(),
+                    subject = terms.itemSingular,
+                    grade = "Active",
+                    schedule = BusinessProfileCatalog.COMPANY_SHIFTS.first(),
+                    monthlyFeeCents = 0L,
+                    active = true,
+                    updatedAt = now,
+                    syncStatus = SyncStatus.PENDING
+                )
+                db.tuitionDao().upsertClass(created)
+                deptByLowerName[key] = created
+                createdDepts++
+                return newId
+            }
+
+            var nextNum = 1001 + db.tuitionDao().countAllStudents(sid)
+            val existingByCode = tuitionStudents.value.associateBy { it.studentCode.trim().uppercase() }.toMutableMap()
+            val entities = mutableListOf<TuitionStudentEntity>()
+
+            for (row in result.rows) {
+                val deptIds = mutableListOf<String>()
+                row.classNames.forEach { dname -> deptIds += resolveDeptId(dname) }
+                if (deptIds.isEmpty() && fallbackDeptId.isNotBlank()) {
+                    deptIds += fallbackDeptId
+                } else if (deptIds.isEmpty() && tuitionClasses.value.size == 1) {
+                    deptIds += tuitionClasses.value.first().id
+                }
+
+                val existing = row.studentCode.trim().takeIf { it.isNotBlank() }?.let { existingByCode[it.uppercase()] }
+                val finalCode = when {
+                    row.studentCode.isNotBlank() -> row.studentCode.trim().uppercase()
+                    existing != null -> existing.studentCode
+                    else -> {
+                        var candidate = "EMP$nextNum"
+                        while (candidate in existingByCode) {
+                            nextNum++
+                            candidate = "EMP$nextNum"
+                        }
+                        nextNum++
+                        candidate
+                    }
+                }
+                val mergedDepts = TuitionHelpers.formatEnrolledClassIds(
+                    TuitionHelpers.parseEnrolledClassIds(existing?.enrolledClassIds.orEmpty()) + deptIds
+                )
+                val ent = TuitionStudentEntity(
+                    id = existing?.id ?: "emp_${UUID.randomUUID().toString().take(10)}",
+                    shopId = sid,
+                    studentCode = finalCode,
+                    name = row.name,
+                    grade = row.grade.ifBlank { existing?.grade.orEmpty() },
+                    phone = row.phone.ifBlank { existing?.phone.orEmpty() },
+                    parentName = row.parentName.ifBlank { existing?.parentName.orEmpty() },
+                    parentPhone = row.parentPhone.ifBlank { existing?.parentPhone.orEmpty() },
+                    schoolName = row.schoolName.ifBlank { existing?.schoolName.orEmpty() },
+                    enrolledClassIds = mergedDepts,
+                    feeConcessionPercent = 0.0,
+                    notes = row.notes.ifBlank { existing?.notes.orEmpty() },
+                    active = true,
+                    createdAt = existing?.createdAt ?: now,
+                    updatedAt = now,
+                    syncStatus = SyncStatus.PENDING
+                )
+                existingByCode[finalCode] = ent
+                entities += ent
+            }
+            db.tuitionDao().upsertStudentsBatch(entities)
+            val dNote = if (createdDepts > 0) " (+$createdDepts new ${terms.itemPlural.lowercase()})" else ""
+            notify("Imported ${entities.size} ${terms.partyPlural.lowercase()}$dNote ✓")
+        }
+    }
+
+    fun archiveCompanyEmployee(employeeId: String) {
+        val label = businessProfile.value.terminology.partySingular
+        viewModelScope.launch {
+            db.tuitionDao().archiveStudent(employeeId, System.currentTimeMillis())
+            notify("$label removed")
+        }
+    }
+
+    fun markCompanyAttendance(
+        dept: TuitionClassEntity?,
+        employee: TuitionStudentEntity,
+        dateKey: String,
+        status: String,
+        meta: CompanyAttendanceMeta
+    ) {
+        val sid = activeShopId.value
+        val now = System.currentTimeMillis()
+        val detId = "${sid}_emp_${employee.id}_$dateKey"
+        viewModelScope.launch {
+            db.tuitionDao().upsertAttendance(
+                TuitionAttendanceEntity(
+                    id = detId,
+                    shopId = sid,
+                    classId = dept?.id ?: "general",
+                    className = dept?.name ?: "General",
+                    studentId = employee.id,
+                    studentCode = employee.studentCode,
+                    studentName = employee.name,
+                    dateKey = dateKey,
+                    status = status,
+                    markedAt = now,
+                    note = CompanyAttendanceHelpers.encodeMeta(meta),
+                    syncStatus = SyncStatus.PENDING
+                )
+            )
+        }
+    }
+
+    fun bulkMarkCompanyAttendance(
+        dept: TuitionClassEntity?,
+        employees: List<TuitionStudentEntity>,
+        alreadyMarkedIds: Set<String>,
+        dateKey: String,
+        status: String
+    ) {
+        val sid = activeShopId.value
+        val now = System.currentTimeMillis()
+        val pending = employees.filter { it.id !in alreadyMarkedIds }
+        if (pending.isEmpty()) {
+            notify("Everyone is already marked ✓")
+            return
+        }
+        val deptMap = tuitionClasses.value.associateBy { it.id }
+        val inTime = if (status == CompanyAttendanceHelpers.STATUS_PRESENT || status == CompanyAttendanceHelpers.STATUS_LATE) {
+            CompanyAttendanceHelpers.formatClockHHmm(now)
+        } else ""
+        val encodedMeta = CompanyAttendanceHelpers.encodeMeta(CompanyAttendanceMeta(checkIn = inTime))
+        viewModelScope.launch {
+            val batch = pending.map { emp ->
+                val resolvedDept = dept ?: TuitionHelpers.parseEnrolledClassIds(emp.enrolledClassIds)
+                    .firstOrNull()?.let { deptMap[it] }
+                TuitionAttendanceEntity(
+                    id = "${sid}_emp_${emp.id}_$dateKey",
+                    shopId = sid,
+                    classId = resolvedDept?.id ?: "general",
+                    className = resolvedDept?.name ?: "General",
+                    studentId = emp.id,
+                    studentCode = emp.studentCode,
+                    studentName = emp.name,
+                    dateKey = dateKey,
+                    status = status,
+                    markedAt = now,
+                    note = encodedMeta,
+                    syncStatus = SyncStatus.PENDING
+                )
+            }
+            db.tuitionDao().upsertAttendanceBatch(batch)
+            notify("Marked ${batch.size} as ${CompanyAttendanceHelpers.statusShortLabel(status)} ✓")
         }
     }
 

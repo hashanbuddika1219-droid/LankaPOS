@@ -108,4 +108,77 @@ class BusinessProfileAndTuitionTest {
         assertTrue(html.contains("Grade 11 Maths"))
         assertTrue(html.contains("ZELVO-Phone-Students-"))
     }
+
+    @Test
+    fun companyAttendanceProfile_disablesBarcodeAndPosAndResolvesKeywords() {
+        val office = BusinessProfileCatalog.resolve("Company / Office Attendance")
+        assertTrue(office.isCompanyAttendanceMode)
+        assertFalse(office.isTuitionMode)
+        assertEquals(BusinessWorkspaceMode.COMPANY_ATTENDANCE, office.mode)
+        assertFalse("Company Attendance must hide barcode system", office.terminology.showBarcodeSystem)
+        assertFalse("Company Attendance must hide POS billing", office.terminology.showPosBilling)
+        assertFalse("Company Attendance must hide cash drawer", office.terminology.showCashDrawer)
+        assertFalse("Company Attendance must hide receipt printer", office.terminology.showReceiptPrinter)
+        assertFalse(office.terminology.showSuppliers)
+        assertFalse(office.terminology.showBatchesExpiry)
+        assertEquals("Departments", office.terminology.navCatalog)
+        assertEquals("Employees", office.terminology.navPeople)
+
+        // Common spelling typos & Sinhala keywords resolve into clean Company Attendance mode
+        assertTrue(BusinessProfileCatalog.resolve("company attandance").isCompanyAttendanceMode)
+        assertTrue(BusinessProfileCatalog.resolve("සේවක පැමිණීම").isCompanyAttendanceMode)
+        assertTrue(BusinessProfileCatalog.resolve("Factory / Garment Attendance").isCompanyAttendanceMode)
+        assertTrue(BusinessProfileCatalog.resolve("Construction / Site Attendance").isCompanyAttendanceMode)
+        assertEquals("Workers", BusinessProfileCatalog.resolve("Construction / Site Attendance").terminology.navPeople)
+    }
+
+    @Test
+    fun companyAttendanceHelpers_roundTripsMetaAndCalculatesPayableDaysAndOt() {
+        val encoded = com.lankapos.app.core.CompanyAttendanceHelpers.encodeMeta(
+            com.lankapos.app.core.CompanyAttendanceMeta(
+                checkIn = "08:25",
+                checkOut = "18:30",
+                otHours = 1.5,
+                remark = "Client | site"
+            )
+        )
+        val parsed = com.lankapos.app.core.CompanyAttendanceHelpers.parseMeta(encoded)
+        assertEquals("08:25", parsed.checkIn)
+        assertEquals("18:30", parsed.checkOut)
+        assertEquals(1.5, parsed.otHours, 0.01)
+        assertEquals("Client   site", parsed.remark)
+
+        val summary = com.lankapos.app.core.CompanyAttendanceHelpers.summarizeRecords(
+            listOf(
+                "PRESENT" to encoded,
+                "LATE" to com.lankapos.app.core.CompanyAttendanceHelpers.encodeMeta(com.lankapos.app.core.CompanyAttendanceMeta(checkIn = "09:10", otHours = 1.0)),
+                "HALF_DAY" to "",
+                "LEAVE" to "",
+                "ABSENT" to ""
+            )
+        )
+        assertEquals(1, summary.presentDays)
+        assertEquals(1, summary.lateDays)
+        assertEquals(1, summary.halfDays)
+        assertEquals(1, summary.leaveDays)
+        assertEquals(1, summary.absentDays)
+        assertEquals(2.5, summary.payableDays, 0.01)
+        assertEquals(2.5, summary.totalOtHours, 0.01)
+        assertEquals(50, summary.attendancePercent)
+    }
+
+    @Test
+    fun employeeSpreadsheetCodec_roundTripsEmployeeTemplate() {
+        val bytes = com.lankapos.app.core.SpreadsheetCodec.buildExcelEmployeeTemplateXlsx(listOf("Administration", "Operations"))
+        assertTrue(com.lankapos.app.core.SpreadsheetCodec.isZipBytes(bytes))
+        val parsed = com.lankapos.app.core.SpreadsheetCodec.parseStudentsFromBytes(bytes, "employees.xlsx")
+        assertTrue("Unexpected errors: ${parsed.errors}", parsed.errors.isEmpty())
+        assertEquals(4, parsed.rows.size)
+        assertEquals("Kasun Perera", parsed.rows[0].name)
+        assertEquals("EMP001", parsed.rows[0].studentCode)
+        assertEquals("Manager", parsed.rows[0].grade)
+        assertEquals(listOf("Administration"), parsed.rows[0].classNames)
+        assertEquals("901234567V", parsed.rows[0].schoolName)
+    }
 }
+

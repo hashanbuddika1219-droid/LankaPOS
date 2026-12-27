@@ -663,8 +663,9 @@ render();
         val headerRowIdx = records.indexOfFirst { row ->
             val lower = row.map { it.trim().lowercase() }
             lower.any { cell ->
-                cell == "student name" || cell == "member name" || cell == "name" ||
-                    cell == "full name" || cell.contains("student name") || cell.contains("ළමයා") || cell == "නම"
+                cell == "student name" || cell == "member name" || cell == "employee name" || cell == "staff name" || cell == "worker name" ||
+                    cell == "name" || cell == "full name" || cell.contains("student name") || cell.contains("employee name") ||
+                    cell.contains("ළමයා") || cell.contains("සේවක") || cell == "නම"
             }
         }.let { if (it >= 0) it else 0 }
 
@@ -682,21 +683,21 @@ render();
             return -1
         }
 
-        val iName = col("student name", "member name", "full name", "name", "ළමයාගේ නම", "සිසුවාගේ නම", "නම")
+        val iName = col("employee name", "staff name", "worker name", "student name", "member name", "full name", "name", "සේවක නම", "ළමයාගේ නම", "සිසුවාගේ නම", "නම")
         if (iName < 0) {
             return StudentImportParseResult(
                 emptyList(),
                 (records.size - 1).coerceAtLeast(0),
-                listOf("Missing 'Student Name' / 'Name' column. Please use the ZELVO Student sample template.")
+                listOf("Missing 'Name' column (e.g. Employee Name / Student Name). Please use the ZELVO sample template.")
             )
         }
-        val iCode = col("student id", "student code", "member id", "id code", "barcode", "index no", "admission no", "code", "id")
-        val iGrade = col("grade", "batch", "year", "ශ්‍රේණිය")
-        val iClass = col("class name", "classes", "class", "subject", "plan", "enrolled", "පන්තිය")
-        val iParentName = col("parent name", "guardian name", "parent", "guardian", "දෙමාපිය නම")
-        val iParentPhone = col("parent phone", "parent whatsapp", "guardian phone", "whatsapp", "දෙමාපිය දුරකථන")
-        val iPhone = col("student phone", "phone", "mobile", "tel", "contact", "දුරකථන")
-        val iSchool = col("school name", "school", "institute", "පාසල")
+        val iCode = col("emp no", "emp id", "employee id", "employee no", "epf no", "epf", "staff id", "student id", "student code", "member id", "id code", "barcode", "index no", "admission no", "code", "id")
+        val iGrade = col("designation", "role", "job title", "position", "grade", "batch", "year", "තනතුර", "ශ්‍රේණිය")
+        val iClass = col("department", "dept", "shift", "team", "site", "line", "class name", "classes", "class", "subject", "plan", "enrolled", "අංශය", "පන්තිය")
+        val iParentName = col("emergency contact", "emergency name", "parent name", "guardian name", "parent", "guardian", "දෙමාපිය නම")
+        val iParentPhone = col("emergency phone", "parent phone", "parent whatsapp", "guardian phone", "whatsapp", "දෙමාපිය දුරකථන")
+        val iPhone = col("phone", "mobile", "student phone", "tel", "contact", "දුරකථන")
+        val iSchool = col("nic", "nic no", "id number", "school name", "school", "institute", "පාසල")
         val iCard = col("fee card", "card type", "concession", "discount", "කාඩ්")
         val iNotes = col("notes", "note", "remarks", "address", "සටහන්")
 
@@ -775,6 +776,42 @@ render();
         return writeMultiSheetXlsx(
             listOf(
                 XlsxSheet("Students", headers, sampleRows),
+                XlsxSheet("Guide (උපදෙස්)", listOf("Column", "Status", "Instructions (සිංහල උපදෙස්)"), guideRows)
+            )
+        )
+    }
+
+    fun buildExcelEmployeeTemplateXlsx(departmentNames: List<String> = emptyList()): ByteArray {
+        val d1 = departmentNames.getOrNull(0)?.takeIf { it.isNotBlank() } ?: "Administration"
+        val d2 = departmentNames.getOrNull(1)?.takeIf { it.isNotBlank() } ?: "Operations"
+        val headers = listOf(
+            "Employee Name",
+            "Emp No",
+            "Department",
+            "Designation",
+            "Phone",
+            "NIC",
+            "Emergency Contact",
+            "Emergency Phone",
+            "Notes"
+        )
+        val sampleRows = listOf(
+            listOf("Kasun Perera", "EMP001", d1, "Manager", "0771234567", "901234567V", "Mrs. Perera", "0777654321", ""),
+            listOf("Nimali Silva", "EMP002", d1, "Accounts Clerk", "0712345678", "956781234V", "", "", ""),
+            listOf("Ruwan Bandara", "", d2, "Supervisor", "0763456789", "199212345678", "", "", "Day Shift"),
+            listOf("Saman Kumara", "", d2, "Operator", "0784567890", "", "", "", "")
+        )
+        val guideRows = listOf(
+            listOf("Employee Name*", "Required (අනිවාර්යයි)", "සේවකයාගේ නම English හෝ සිංහලෙන් ලියන්න."),
+            listOf("Emp No", "Optional", "EPF / සේවක අංකය. හිස්ව තැබුවොත් EMP1001, EMP1002... ඉබේම සාදයි."),
+            listOf("Department", "Recommended", "අංශය / Shift නම. නැති Departments ZELVO මගින් auto සාදයි!"),
+            listOf("Designation", "Optional", "තනතුර (උදා: Manager, Supervisor, Operator, Clerk, Driver)."),
+            listOf("Phone", "Recommended", "සේවකයාගේ දුරකථන / WhatsApp අංකය."),
+            listOf("NIC", "Optional", "ජාතික හැඳුනුම්පත් අංකය (NIC).")
+        )
+        return writeMultiSheetXlsx(
+            listOf(
+                XlsxSheet("Employees", headers, sampleRows),
                 XlsxSheet("Guide (උපදෙස්)", listOf("Column", "Status", "Instructions (සිංහල උපදෙස්)"), guideRows)
             )
         )

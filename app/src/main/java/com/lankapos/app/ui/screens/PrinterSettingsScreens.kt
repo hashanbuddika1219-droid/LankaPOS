@@ -577,8 +577,18 @@ fun AppSettingsScreen(
             item {
                 PosCard {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Shop Profile & Sri Lanka Receipt Details", fontWeight = FontWeight.Bold)
-                        OutlinedTextField(value = shopName, onValueChange = { shopName = it }, label = { Text("Business Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Text(
+                            if (selectedBusinessProfile.isCompanyAttendanceMode) "Company Profile & Registration Details"
+                            else "Shop Profile & Sri Lanka Receipt Details",
+                            fontWeight = FontWeight.Bold
+                        )
+                        OutlinedTextField(
+                            value = shopName,
+                            onValueChange = { shopName = it },
+                            label = { Text(if (selectedBusinessProfile.isCompanyAttendanceMode) "Company / Organization Name" else "Business Name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                         com.lankapos.app.ui.components.PosDropdownField(
                             label = "Business Type (▼ Auto-Customize)",
                             selectedLabel = "${selectedBusinessProfile.iconEmoji} ${selectedBusinessProfile.displayName}",
@@ -592,15 +602,16 @@ fun AppSettingsScreen(
                                 if (footer == oldProf.defaultReceiptFooter || footer == "Thank you! Come again.") footer = newProf.defaultReceiptFooter
                             }
                         )
+                        val isSpecialSettingMode = selectedBusinessProfile.isTuitionMode || selectedBusinessProfile.isCompanyAttendanceMode
                         Surface(
-                            color = if (selectedBusinessProfile.isTuitionMode) EmeraldBg else BrandBlueSoft,
+                            color = if (isSpecialSettingMode) EmeraldBg else BrandBlueSoft,
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
                                 "${selectedBusinessProfile.iconEmoji} ${selectedBusinessProfile.featureSummary}",
                                 fontSize = 11.5.sp,
-                                color = if (selectedBusinessProfile.isTuitionMode) EmeraldPay else BrandBlueDark,
+                                color = if (isSpecialSettingMode) EmeraldPay else BrandBlueDark,
                                 modifier = Modifier.padding(10.dp)
                             )
                         }
@@ -610,19 +621,21 @@ fun AppSettingsScreen(
                             OutlinedTextField(value = brn, onValueChange = { brn = it }, label = { Text("BRN") }, singleLine = true, modifier = Modifier.weight(1f))
                             OutlinedTextField(value = tin, onValueChange = { tin = it }, label = { Text("TIN") }, singleLine = true, modifier = Modifier.weight(1f))
                         }
-                        OutlinedTextField(value = prefix, onValueChange = { prefix = it }, label = { Text("Invoice Prefix (e.g. INV)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Enable Tax (Disabled by default)")
-                            Switch(checked = taxEnabled, onCheckedChange = { taxEnabled = it })
-                        }
-                        if (taxEnabled) {
-                            OutlinedTextField(value = taxRate, onValueChange = { taxRate = it }, label = { Text("Tax Rate (%)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-                        }
-                        OutlinedTextField(value = footer, onValueChange = { footer = it }, label = { Text("Receipt Footer") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedButton(onClick = onOpenReceiptDesigner, modifier = Modifier.fillMaxWidth()) {
-                            Icon(Icons.Default.Palette, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Customize Receipt & Shop Logo")
+                        if (!selectedBusinessProfile.isCompanyAttendanceMode) {
+                            OutlinedTextField(value = prefix, onValueChange = { prefix = it }, label = { Text("Invoice Prefix (e.g. INV)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("Enable Tax (Disabled by default)")
+                                Switch(checked = taxEnabled, onCheckedChange = { taxEnabled = it })
+                            }
+                            if (taxEnabled) {
+                                OutlinedTextField(value = taxRate, onValueChange = { taxRate = it }, label = { Text("Tax Rate (%)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                            }
+                            OutlinedTextField(value = footer, onValueChange = { footer = it }, label = { Text("Receipt Footer") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedButton(onClick = onOpenReceiptDesigner, modifier = Modifier.fillMaxWidth()) {
+                                Icon(Icons.Default.Palette, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Customize Receipt & Shop Logo")
+                            }
                         }
                         Button(onClick = {
                             onSaveShop(

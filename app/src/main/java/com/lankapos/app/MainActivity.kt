@@ -138,6 +138,8 @@ private fun ZelvoRoot(vm: MainViewModel) {
     var posScanMode by remember { mutableStateOf(true) }
     var tuitionSubTab by remember { mutableIntStateOf(0) } // 0=Attendance, 1=Fees
     var tuitionFocusClassId by remember { mutableStateOf("") }
+    var companySubTab by remember { mutableIntStateOf(0) } // 0=Daily Roll-Call, 1=Monthly Sheet
+    var companyFocusDeptId by remember { mutableStateOf("") }
     var moreRoute by remember { mutableStateOf(MoreRoute.HUB) }
     var drawerInitialTab by remember { mutableIntStateOf(0) }
     var showScanner by remember { mutableStateOf(false) }
@@ -220,7 +222,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
 
         if (tab == 4 && moreRoute != MoreRoute.HUB) {
             BackHandler { moreRoute = MoreRoute.HUB }
-        } else if (!businessProfile.isTuitionMode && tab == 1 && !posScanMode) {
+        } else if (!businessProfile.isTuitionMode && !businessProfile.isCompanyAttendanceMode && tab == 1 && !posScanMode) {
             BackHandler { posScanMode = true }
         } else if (tab != 0) {
             BackHandler { tab = 0 }
@@ -249,25 +251,33 @@ private fun ZelvoRoot(vm: MainViewModel) {
         }
 
         val terms = businessProfile.terminology
-        val navItems = if (businessProfile.isTuitionMode) {
-            listOf(
+        val navItems = when {
+            businessProfile.isCompanyAttendanceMode -> listOf(
+                Triple(s.navDashboard, Icons.Filled.Home, Icons.Outlined.Home),
+                Triple(terms.navPrimary, Icons.Filled.FactCheck, Icons.Outlined.FactCheck),
+                Triple(terms.navCatalog, Icons.Filled.Apartment, Icons.Outlined.Apartment),
+                Triple(terms.navPeople, Icons.Filled.People, Icons.Outlined.People),
+                Triple(s.navMore, Icons.Filled.MoreHoriz, Icons.Outlined.MoreHoriz)
+            )
+            businessProfile.isTuitionMode -> listOf(
                 Triple(s.navDashboard, Icons.Filled.Home, Icons.Outlined.Home),
                 Triple(terms.navPrimary, Icons.Filled.FactCheck, Icons.Outlined.FactCheck),
                 Triple(terms.navCatalog, Icons.Filled.School, Icons.Outlined.School),
                 Triple(terms.navPeople, Icons.Filled.People, Icons.Outlined.People),
                 Triple(s.navMore, Icons.Filled.MoreHoriz, Icons.Outlined.MoreHoriz)
             )
-        } else {
-            val tab1Label = if (businessProfile.mode == com.lankapos.app.core.BusinessWorkspaceMode.RETAIL) s.navPos else terms.navPrimary
-            val tab2Label = if (terms.navCatalog == "Inventory") s.navInventory else terms.navCatalog
-            val tab3Label = if (terms.navPeople == "Customers") s.navCustomers else terms.navPeople
-            listOf(
-                Triple(s.navDashboard, Icons.Filled.Home, Icons.Outlined.Home),
-                Triple(tab1Label, Icons.Filled.PointOfSale, Icons.Outlined.PointOfSale),
-                Triple(tab2Label, Icons.Filled.Inventory2, Icons.Outlined.Inventory2),
-                Triple(tab3Label, Icons.Filled.People, Icons.Outlined.People),
-                Triple(s.navMore, Icons.Filled.MoreHoriz, Icons.Outlined.MoreHoriz)
-            )
+            else -> {
+                val tab1Label = if (businessProfile.mode == com.lankapos.app.core.BusinessWorkspaceMode.RETAIL) s.navPos else terms.navPrimary
+                val tab2Label = if (terms.navCatalog == "Inventory") s.navInventory else terms.navCatalog
+                val tab3Label = if (terms.navPeople == "Customers") s.navCustomers else terms.navPeople
+                listOf(
+                    Triple(s.navDashboard, Icons.Filled.Home, Icons.Outlined.Home),
+                    Triple(tab1Label, Icons.Filled.PointOfSale, Icons.Outlined.PointOfSale),
+                    Triple(tab2Label, Icons.Filled.Inventory2, Icons.Outlined.Inventory2),
+                    Triple(tab3Label, Icons.Filled.People, Icons.Outlined.People),
+                    Triple(s.navMore, Icons.Filled.MoreHoriz, Icons.Outlined.MoreHoriz)
+                )
+            }
         }
 
         Scaffold(
@@ -300,8 +310,45 @@ private fun ZelvoRoot(vm: MainViewModel) {
         ) { pad ->
             Box(Modifier.fillMaxSize().padding(pad)) {
                 when (tab) {
-                    0 -> if (businessProfile.isTuitionMode) {
-                        TuitionDashboardScreen(
+                    0 -> when {
+                        businessProfile.isCompanyAttendanceMode -> CompanyAttendanceDashboardScreen(
+                            shop = curShop,
+                            profile = businessProfile,
+                            departments = tuitionClasses,
+                            employees = tuitionStudents,
+                            attendance = tuitionAttendance,
+                            activeUserLabel = activeCashier,
+                            currentUser = currentUser,
+                            isSuperAdmin = isSuperAdmin,
+                            activeRepCode = activeRepCode,
+                            globalBanner = globalConfig.globalBanner,
+                            adminNotice = shopAccess.adminNotice,
+                            availableUpdate = (appUpdateState as? AppUpdateUiState.Available)?.info,
+                            syncState = syncState,
+                            pendingSyncCount = pendingSync,
+                            onOpenDailyAttendance = { deptId ->
+                                companyFocusDeptId = deptId
+                                companySubTab = 0
+                                tab = 1
+                            },
+                            onOpenMonthlyReport = {
+                                companySubTab = 1
+                                tab = 1
+                            },
+                            onOpenDepartments = { tab = 2 },
+                            onOpenEmployees = { tab = 3 },
+                            onQuickSeedDepartments = vm::seedDefaultCompanyDepartments,
+                            onOpenBusinessProfiles = { navigateMore(MoreRoute.BUSINESSES) },
+                            onOpenLock = vm::lockNow,
+                            onOpenSignIn = vm::openLoginGate,
+                            onOpenAdminPanel = { navigateMore(MoreRoute.ADMIN_PANEL) },
+                            onOpenRepPortal = { navigateMore(MoreRoute.REP_PORTAL) },
+                            onOpenUpdate = vm::openUpdateDialog,
+                            onSyncNow = { vm.syncCloudNow(silent = false) },
+                            onSignOut = { vm.signOut(context, openWelcomeAfter = true) },
+                            onNotify = vm::notify
+                        )
+                        businessProfile.isTuitionMode -> TuitionDashboardScreen(
                             shop = curShop,
                             profile = businessProfile,
                             summary = summary,
@@ -336,8 +383,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             onSyncNow = { vm.syncCloudNow(silent = false) },
                             onSignOut = { vm.signOut(context, openWelcomeAfter = true) }
                         )
-                    } else {
-                        DashboardScreen(
+                        else -> DashboardScreen(
                             shop = curShop,
                             businessProfile = businessProfile,
                             summary = summary,
@@ -372,8 +418,22 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             onSignOut = { vm.signOut(context, openWelcomeAfter = true) }
                         )
                     }
-                    1 -> if (businessProfile.isTuitionMode) {
-                        TuitionAttendanceAndFeesScreen(
+                    1 -> when {
+                        businessProfile.isCompanyAttendanceMode -> CompanyDailyAttendanceScreen(
+                            shop = curShop,
+                            profile = businessProfile,
+                            departments = tuitionClasses,
+                            employees = tuitionStudents,
+                            attendance = tuitionAttendance,
+                            initialSubTab = companySubTab,
+                            initialDeptId = companyFocusDeptId,
+                            onOpenDepartments = { tab = 2 },
+                            onOpenEmployees = { tab = 3 },
+                            onMarkAttendance = vm::markCompanyAttendance,
+                            onBulkMarkStatus = vm::bulkMarkCompanyAttendance,
+                            onNotify = vm::notify
+                        )
+                        businessProfile.isTuitionMode -> TuitionAttendanceAndFeesScreen(
                             shop = curShop,
                             profile = businessProfile,
                             classes = tuitionClasses,
@@ -391,70 +451,86 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             onOpenScannerDialog = { cb -> scanTarget = cb; showScanner = true },
                             onNotify = vm::notify
                         )
-                    } else {
-                        val posProducts by vm.posProducts.collectAsStateWithLifecycle()
-                        val pinnedProds by vm.pinnedProducts.collectAsStateWithLifecycle()
-                        val posTotal by vm.posTotalMatches.collectAsStateWithLifecycle()
-                        val posSearch by vm.posSearch.collectAsStateWithLifecycle()
-                        val posCat by vm.posCategory.collectAsStateWithLifecycle()
-                        PosScreen(
-                            shop = curShop,
-                            products = posProducts,
-                            pinnedProducts = pinnedProds,
-                            totalMatches = posTotal,
-                            totalCatalogCount = productStats.totalCount,
-                            search = posSearch,
-                            selectedCat = posCat,
-                            categories = categories,
-                            customers = customers,
-                            heldBills = heldBills,
-                            cart = cart,
-                            isGridMode = gridMode,
-                            scanMode = posScanMode,
-                            lastScanFeedback = lastScanFeedback,
-                            isCheckingOut = checkingOut,
-                            canApplyDiscount = vm.canApplyDiscount,
-                            printerWorkMode = printerWorkMode,
-                            onTogglePrinterMode = {
-                                val next = vm.togglePrinterWorkMode(curShop)
-                                vm.notify(
-                                    if (next == com.lankapos.app.hardware.PrinterWorkMode.LABEL_TSPL)
-                                        "Switched → Label Mode (TSPL • GAP 0 Bill) ✓"
-                                    else
-                                        "Switched → Receipt Mode (ESC/POS) ✓"
-                                )
-                            },
-                            onSetScanMode = { posScanMode = it },
-                            onSearchChange = vm::setPosSearch,
-                            onCategoryChange = vm::setPosCategory,
-                            onLoadMore = vm::loadMorePosProducts,
-                            onFindByBarcode = vm::findProductByBarcodeAsync,
-                            onToggleGrid = vm::togglePosGridMode,
-                            onToggleFavorite = vm::toggleProductFavorite,
-                            onBarcodeScannedLive = { code -> vm.handleBarcodeScan(code, showUnknownDialog = false) },
-                            onBarcodeEntered = { code -> vm.handleBarcodeScan(code, showUnknownDialog = true) },
-                            onAddUnknownBarcode = { code ->
-                                vm.clearLastScanFeedback()
-                                prefillBarcode = code
-                                tab = 2
-                            },
-                            onAddProduct = { p, q -> vm.addProductToCart(p, q) },
-                            onAddManualItem = vm::addManualItem,
-                            onUpdateQty = vm::updateCartQty,
-                            onUpdateLine = vm::updateCartLine,
-                            onSetCustomer = vm::setCartCustomer,
-                            onToggleWholesale = vm::toggleWholesale,
-                            onSetBillDiscount = vm::setBillDiscount,
-                            onHoldBill = vm::holdCurrentBill,
-                            onResumeBill = vm::resumeHeldBill,
-                            onDeleteHeldBill = vm::deleteHeldBill,
-                            onClearCart = { vm.clearCart(); vm.clearLastScanFeedback() },
-                            onCompleteSale = vm::completeSale,
-                            onNotify = vm::notify
-                        )
+                        else -> {
+                            val posProducts by vm.posProducts.collectAsStateWithLifecycle()
+                            val pinnedProds by vm.pinnedProducts.collectAsStateWithLifecycle()
+                            val posTotal by vm.posTotalMatches.collectAsStateWithLifecycle()
+                            val posSearch by vm.posSearch.collectAsStateWithLifecycle()
+                            val posCat by vm.posCategory.collectAsStateWithLifecycle()
+                            PosScreen(
+                                shop = curShop,
+                                products = posProducts,
+                                pinnedProducts = pinnedProds,
+                                totalMatches = posTotal,
+                                totalCatalogCount = productStats.totalCount,
+                                search = posSearch,
+                                selectedCat = posCat,
+                                categories = categories,
+                                customers = customers,
+                                heldBills = heldBills,
+                                cart = cart,
+                                isGridMode = gridMode,
+                                scanMode = posScanMode,
+                                lastScanFeedback = lastScanFeedback,
+                                isCheckingOut = checkingOut,
+                                canApplyDiscount = vm.canApplyDiscount,
+                                printerWorkMode = printerWorkMode,
+                                onTogglePrinterMode = {
+                                    val next = vm.togglePrinterWorkMode(curShop)
+                                    vm.notify(
+                                        if (next == com.lankapos.app.hardware.PrinterWorkMode.LABEL_TSPL)
+                                            "Switched → Label Mode (TSPL • GAP 0 Bill) ✓"
+                                        else
+                                            "Switched → Receipt Mode (ESC/POS) ✓"
+                                    )
+                                },
+                                onSetScanMode = { posScanMode = it },
+                                onSearchChange = vm::setPosSearch,
+                                onCategoryChange = vm::setPosCategory,
+                                onLoadMore = vm::loadMorePosProducts,
+                                onFindByBarcode = vm::findProductByBarcodeAsync,
+                                onToggleGrid = vm::togglePosGridMode,
+                                onToggleFavorite = vm::toggleProductFavorite,
+                                onBarcodeScannedLive = { code -> vm.handleBarcodeScan(code, showUnknownDialog = false) },
+                                onBarcodeEntered = { code -> vm.handleBarcodeScan(code, showUnknownDialog = true) },
+                                onAddUnknownBarcode = { code ->
+                                    vm.clearLastScanFeedback()
+                                    prefillBarcode = code
+                                    tab = 2
+                                },
+                                onAddProduct = { p, q -> vm.addProductToCart(p, q) },
+                                onAddManualItem = vm::addManualItem,
+                                onUpdateQty = vm::updateCartQty,
+                                onUpdateLine = vm::updateCartLine,
+                                onSetCustomer = vm::setCartCustomer,
+                                onToggleWholesale = vm::toggleWholesale,
+                                onSetBillDiscount = vm::setBillDiscount,
+                                onHoldBill = vm::holdCurrentBill,
+                                onResumeBill = vm::resumeHeldBill,
+                                onDeleteHeldBill = vm::deleteHeldBill,
+                                onClearCart = { vm.clearCart(); vm.clearLastScanFeedback() },
+                                onCompleteSale = vm::completeSale,
+                                onNotify = vm::notify
+                            )
+                        }
                     }
-                    2 -> if (businessProfile.isTuitionMode) {
-                        TuitionClassesScreen(
+                    2 -> when {
+                        businessProfile.isCompanyAttendanceMode -> CompanyDepartmentsScreen(
+                            shop = curShop,
+                            profile = businessProfile,
+                            departments = tuitionClasses,
+                            employees = tuitionStudents,
+                            attendance = tuitionAttendance,
+                            onSaveDepartment = vm::saveCompanyDepartment,
+                            onDeleteDepartment = vm::archiveCompanyDepartment,
+                            onQuickSeedDepartments = vm::seedDefaultCompanyDepartments,
+                            onOpenDeptAttendance = { deptId ->
+                                companyFocusDeptId = deptId
+                                companySubTab = 0
+                                tab = 1
+                            }
+                        )
+                        businessProfile.isTuitionMode -> TuitionClassesScreen(
                             shop = curShop,
                             profile = businessProfile,
                             classes = tuitionClasses,
@@ -474,45 +550,57 @@ private fun ZelvoRoot(vm: MainViewModel) {
                                 tab = 1
                             }
                         )
-                    } else {
-                        val invProducts by vm.inventoryProducts.collectAsStateWithLifecycle()
-                        val invTotal by vm.inventoryTotalMatches.collectAsStateWithLifecycle()
-                        val invSearch by vm.invSearch.collectAsStateWithLifecycle()
-                        val invTab by vm.invTab.collectAsStateWithLifecycle()
-                        InventoryScreen(
+                        else -> {
+                            val invProducts by vm.inventoryProducts.collectAsStateWithLifecycle()
+                            val invTotal by vm.inventoryTotalMatches.collectAsStateWithLifecycle()
+                            val invSearch by vm.invSearch.collectAsStateWithLifecycle()
+                            val invTab by vm.invTab.collectAsStateWithLifecycle()
+                            InventoryScreen(
+                                shop = curShop,
+                                businessProfile = businessProfile,
+                                products = invProducts,
+                                totalMatches = invTotal,
+                                stats = productStats,
+                                search = invSearch,
+                                tab = invTab,
+                                categories = categories,
+                                suppliers = suppliers,
+                                movements = movements,
+                                prefillBarcode = prefillBarcode,
+                                barcodeLabelConfig = barcodeLabelConfig,
+                                onSaveBarcodeLabelConfig = vm::saveBarcodeLabelConfig,
+                                onConsumePrefill = { prefillBarcode = null },
+                                onSearchChange = vm::setInvSearch,
+                                onTabChange = vm::setInvTab,
+                                onLoadMore = vm::loadMoreInventoryProducts,
+                                onFindByBarcode = vm::findProductByBarcodeAsync,
+                                onExportAllProducts = vm::getAllProductsForExport,
+                                onOpenScannerForBarcode = { cb -> scanTarget = cb; showScanner = true },
+                                onSaveProduct = vm::saveProduct,
+                                onSaveProductsBatch = vm::saveProductsBatch,
+                                onDeleteProduct = vm::deleteProduct,
+                                onAdjustStock = vm::adjustStock,
+                                onImportCsv = vm::importCsv,
+                                onImportSpreadsheet = vm::importSpreadsheetBytes,
+                                onToggleFavorite = vm::toggleProductFavorite,
+                                onOpenBarcodeStudio = { navigateMore(MoreRoute.BARCODE_PRINT) },
+                                onNotify = vm::notify
+                            )
+                        }
+                    }
+                    3 -> when {
+                        businessProfile.isCompanyAttendanceMode -> CompanyEmployeesScreen(
                             shop = curShop,
-                            businessProfile = businessProfile,
-                            products = invProducts,
-                            totalMatches = invTotal,
-                            stats = productStats,
-                            search = invSearch,
-                            tab = invTab,
-                            categories = categories,
-                            suppliers = suppliers,
-                            movements = movements,
-                            prefillBarcode = prefillBarcode,
-                            barcodeLabelConfig = barcodeLabelConfig,
-                            onSaveBarcodeLabelConfig = vm::saveBarcodeLabelConfig,
-                            onConsumePrefill = { prefillBarcode = null },
-                            onSearchChange = vm::setInvSearch,
-                            onTabChange = vm::setInvTab,
-                            onLoadMore = vm::loadMoreInventoryProducts,
-                            onFindByBarcode = vm::findProductByBarcodeAsync,
-                            onExportAllProducts = vm::getAllProductsForExport,
-                            onOpenScannerForBarcode = { cb -> scanTarget = cb; showScanner = true },
-                            onSaveProduct = vm::saveProduct,
-                            onSaveProductsBatch = vm::saveProductsBatch,
-                            onDeleteProduct = vm::deleteProduct,
-                            onAdjustStock = vm::adjustStock,
-                            onImportCsv = vm::importCsv,
-                            onImportSpreadsheet = vm::importSpreadsheetBytes,
-                            onToggleFavorite = vm::toggleProductFavorite,
-                            onOpenBarcodeStudio = { navigateMore(MoreRoute.BARCODE_PRINT) },
+                            profile = businessProfile,
+                            departments = tuitionClasses,
+                            employees = tuitionStudents,
+                            onSaveEmployee = vm::saveCompanyEmployee,
+                            onSaveEmployeesBatch = vm::saveCompanyEmployeesBatch,
+                            onImportEmployeesSpreadsheet = vm::importCompanyEmployeesSpreadsheet,
+                            onDeleteEmployee = vm::archiveCompanyEmployee,
                             onNotify = vm::notify
                         )
-                    }
-                    3 -> if (businessProfile.isTuitionMode) {
-                        TuitionStudentsScreen(
+                        businessProfile.isTuitionMode -> TuitionStudentsScreen(
                             shop = curShop,
                             profile = businessProfile,
                             classes = tuitionClasses,
@@ -531,8 +619,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             },
                             onNotify = vm::notify
                         )
-                    } else {
-                        CustomersScreen(
+                        else -> CustomersScreen(
                             shop = curShop,
                             businessProfile = businessProfile,
                             customers = customers,

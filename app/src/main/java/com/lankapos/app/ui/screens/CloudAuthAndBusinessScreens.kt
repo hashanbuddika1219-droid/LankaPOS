@@ -1060,9 +1060,13 @@ fun BusinessProfilesScreen(
                                 color = InkSubtle
                             )
                             Text(
-                                prof.group + if (prof.isTuitionMode) " • Dedicated Attendance & Fees Mode" else "",
+                                prof.group + when {
+                                    prof.isCompanyAttendanceMode -> " • Clean Attendance Mode (No Barcode/POS)"
+                                    prof.isTuitionMode -> " • Dedicated Attendance & Fees Mode"
+                                    else -> ""
+                                },
                                 fontSize = 10.5.sp,
-                                color = BrandBlue,
+                                color = if (prof.isCompanyAttendanceMode) Color(0xFF0369A1) else BrandBlue,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -1103,7 +1107,15 @@ fun BusinessProfilesScreen(
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
-                        label = { Text(if (selectedProfile.isTuitionMode) "Institute / Class Name*" else "Business / Shop Name*") },
+                        label = {
+                            Text(
+                                when {
+                                    selectedProfile.isCompanyAttendanceMode -> "Company / Organization Name*"
+                                    selectedProfile.isTuitionMode -> "Institute / Class Name*"
+                                    else -> "Business / Shop Name*"
+                                }
+                            )
+                        },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1115,10 +1127,11 @@ fun BusinessProfilesScreen(
                         onSelect = { opt -> type = opt.value }
                     )
                     // Live Auto-Customization Preview Card
+                    val isSpecialMode = selectedProfile.isTuitionMode || selectedProfile.isCompanyAttendanceMode
                     Surface(
-                        color = if (selectedProfile.isTuitionMode) EmeraldBg else BrandBlueSoft,
+                        color = if (isSpecialMode) EmeraldBg else BrandBlueSoft,
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, if (selectedProfile.isTuitionMode) EmeraldPay.copy(alpha = 0.4f) else BrandBlueTint),
+                        border = BorderStroke(1.dp, if (isSpecialMode) EmeraldPay.copy(alpha = 0.4f) else BrandBlueTint),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1126,7 +1139,7 @@ fun BusinessProfilesScreen(
                                 "${selectedProfile.iconEmoji} ${selectedProfile.group} — Auto-Customized!",
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 12.sp,
-                                color = if (selectedProfile.isTuitionMode) EmeraldPay else BrandBlueDark
+                                color = if (isSpecialMode) EmeraldPay else BrandBlueDark
                             )
                             Text(
                                 selectedProfile.featureSummary,
@@ -1134,7 +1147,7 @@ fun BusinessProfilesScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                "Categories: ${selectedProfile.defaultCategories.take(5).joinToString(", ")}...",
+                                "${if (selectedProfile.isCompanyAttendanceMode) "Default ${selectedProfile.terminology.itemPlural}" else "Categories"}: ${selectedProfile.defaultCategories.take(5).joinToString(", ")}...",
                                 fontSize = 10.5.sp,
                                 color = InkSubtle,
                                 maxLines = 2,
@@ -1166,6 +1179,7 @@ fun BusinessProfilesScreen(
     editTypeShop?.let { sh ->
         var type by remember(sh.id) { mutableStateOf(sh.businessType) }
         val selectedProfile = remember(type) { com.lankapos.app.core.BusinessProfileCatalog.resolve(type) }
+        val isSpecialEdit = selectedProfile.isTuitionMode || selectedProfile.isCompanyAttendanceMode
         AlertDialog(
             onDismissRequest = { editTypeShop = null },
             title = { Text("Change Business Type", fontWeight = FontWeight.ExtraBold) },
@@ -1180,7 +1194,7 @@ fun BusinessProfilesScreen(
                         onSelect = { opt -> type = opt.value }
                     )
                     Surface(
-                        color = if (selectedProfile.isTuitionMode) EmeraldBg else BrandBlueSoft,
+                        color = if (isSpecialEdit) EmeraldBg else BrandBlueSoft,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1189,7 +1203,7 @@ fun BusinessProfilesScreen(
                                 "${selectedProfile.iconEmoji} ${selectedProfile.group}",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp,
-                                color = if (selectedProfile.isTuitionMode) EmeraldPay else BrandBlueDark
+                                color = if (isSpecialEdit) EmeraldPay else BrandBlueDark
                             )
                             Text(selectedProfile.featureSummary, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
