@@ -788,8 +788,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun pushHeartbeatOnce(user: CloudUserInfo, isOnline: Boolean) {
-        var shop = activeShop.value ?: db.shopDao().getShop(activeShopId.value) ?: return
+    private suspend fun pushHeartbeatOnce(
+        user: CloudUserInfo,
+        isOnline: Boolean,
+        shopOverride: ShopEntity? = null
+    ) {
+        var shop = shopOverride ?: db.shopDao().getShop(activeShopId.value) ?: activeShop.value ?: return
         // Placeholder shop name -> use the signed-in registrant's own name (never the admin's).
         if (shop.name.isBlank() || shop.name.trim() == "My ZELVO Shop") {
             val ownName = user.displayName.trim()
@@ -1684,10 +1688,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateShop(updated: ShopEntity) {
         viewModelScope.launch {
-            db.shopDao().upsert(updated.copy(updatedAt = System.currentTimeMillis(), syncStatus = SyncStatus.PENDING))
+            val saved = updated.copy(updatedAt = System.currentTimeMillis(), syncStatus = SyncStatus.PENDING)
+            db.shopDao().upsert(saved)
             notify("Saved")
             scheduleAutoSync()
-            _currentUser.value?.let { pushHeartbeatOnce(it, isOnline = isInForeground) }
+            _currentUser.value?.let { pushHeartbeatOnce(it, isOnline = isInForeground, shopOverride = saved) }
         }
     }
 
@@ -1697,23 +1702,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val cleanType = type.trim().ifBlank { BusinessProfileCatalog.DEFAULT_PROFILE.displayName }
         val profile = BusinessProfileCatalog.resolve(cleanType)
         viewModelScope.launch {
-            db.shopDao().upsert(
-                ShopEntity(
-                    id = newId,
-                    name = name.trim(),
-                    businessType = profile.displayName,
-                    phone = phone.trim(),
-                    invoicePrefix = profile.defaultInvoicePrefix,
-                    receiptFooter = profile.defaultReceiptFooter,
-                    updatedAt = now
-                )
+            val createdShop = ShopEntity(
+                id = newId,
+                name = name.trim(),
+                businessType = profile.displayName,
+                phone = phone.trim(),
+                invoicePrefix = profile.defaultInvoicePrefix,
+                receiptFooter = profile.defaultReceiptFooter,
+                updatedAt = now
             )
+            db.shopDao().upsert(createdShop)
             db.branchDao().upsert(BranchEntity("main_$newId", newId, "Main Branch", isDefault = true, updatedAt = now))
             prefs.setActiveShopId(newId)
             _cart.value = CartState()
             notify("${profile.iconEmoji} Created ${name.trim()} (${profile.displayName})")
             scheduleAutoSync()
-            _currentUser.value?.let { pushHeartbeatOnce(it, isOnline = isInForeground) }
+            _currentUser.value?.let { pushHeartbeatOnce(it, isOnline = isInForeground, shopOverride = createdShop) }
         }
     }
 
@@ -1728,19 +1732,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             newProfile.defaultReceiptFooter
         } else shop.receiptFooter
         viewModelScope.launch {
-            db.shopDao().upsert(
-                shop.copy(
-                    businessType = newProfile.displayName,
-                    invoicePrefix = updatedPrefix,
-                    receiptFooter = updatedFooter,
-                    updatedAt = System.currentTimeMillis(),
-                    syncStatus = SyncStatus.PENDING
-                )
+            val updatedShop = shop.copy(
+                businessType = newProfile.displayName,
+                invoicePrefix = updatedPrefix,
+                receiptFooter = updatedFooter,
+                updatedAt = System.currentTimeMillis(),
+                syncStatus = SyncStatus.PENDING
             )
+            db.shopDao().upsert(updatedShop)
             _cart.value = CartState()
             notify("${newProfile.iconEmoji} Customized for ${newProfile.displayName} ✓")
             scheduleAutoSync()
-            _currentUser.value?.let { pushHeartbeatOnce(it, isOnline = isInForeground) }
+            _currentUser.value?.let { pushHeartbeatOnce(it, isOnline = isInForeground, shopOverride = updatedShop) }
         }
     }
 
@@ -1748,6 +1751,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             prefs.setActiveShopId(shopId)
             _cart.value = CartState()
+            val switched = db.shopDao().getShop(shopId)
+            if (switched != null) {
+                _currentUser.value?.let { pushHeartbeatOnce(it, isOnline = isInForeground, shopOverride = switched) }
+            }
         }
     }
 

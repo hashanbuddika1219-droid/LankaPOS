@@ -1,9 +1,9 @@
 {
   "app": "ZELVO",
-  "version": "1.14.0",
-  "versionCode": 26,
-  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.14.0/ZELVO.apk",
+  "version": "1.14.1",
+  "versionCode": 27,
+  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.14.1/ZELVO.apk",
   "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
-  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.14.0",
-  "notes": "Company Attendance Business Profile: clean attendance-only workspace without barcode/POS, 1-tap Present/Late/Half-Day/Leave/Absent, In-Out time, OT hours, Departments/Shifts, Bulk Employee Import & Monthly Excel Sheet"
+  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.14.1",
+  "notes": "Owner Admin Panel: show Business Category badge & owner name on every user card, category filter dropdown, and instant category sync"
 }

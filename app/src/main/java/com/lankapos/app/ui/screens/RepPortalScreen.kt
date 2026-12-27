@@ -396,8 +396,11 @@ fun RepPortalScreen(
                                         .background(if (online) EmeraldPay else Color(0xFF94A3B8), CircleShape)
                                 )
                                 Column(Modifier.weight(1f)) {
+                                    val repDisplayTitle = (if (sh.shopName.isBlank() || sh.shopName.trim() == "My ZELVO Shop")
+                                        sh.displayName.ifBlank { sh.email.substringBefore('@') }
+                                    else sh.shopName).ifBlank { "Unnamed ZELVO Shop" }
                                     Text(
-                                        sh.shopName.ifBlank { "Unnamed ZELVO Shop" },
+                                        repDisplayTitle,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 15.5.sp,
                                         maxLines = 1,

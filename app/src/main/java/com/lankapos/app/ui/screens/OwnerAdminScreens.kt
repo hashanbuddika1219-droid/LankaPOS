@@ -283,6 +283,7 @@ fun OwnerAdminPanelScreen(
     var sectionTab by remember { mutableIntStateOf(0) } // 0=Shops, 1=Reps, 2=Controls
     var filterTab by remember { mutableIntStateOf(0) } // 0=All, 1=Online, 2=Active, 3=Pending, 4=Suspended, 5=Expired, 6=Outdated
     var selectedRepFilter by remember { mutableStateOf("ALL") } // "ALL", "DIRECT", or 4-digit repCode
+    var selectedCategoryFilter by remember { mutableStateOf("ALL") } // "ALL" or resolved category displayName
     var search by remember { mutableStateOf("") }
     var repSearch by remember { mutableStateOf("") }
     var manageTarget by remember { mutableStateOf<RegisteredShopInfo?>(null) }
@@ -341,14 +342,36 @@ fun OwnerAdminPanelScreen(
         repFilterOptions.firstOrNull { it.value == selectedRepFilter }?.label ?: "All Shops (${shops.size})"
     }
 
-    val filteredShops = remember(shops, search, filterTab, selectedRepFilter, nowMs) {
+    val categoryFilterOptions = remember(shops) {
+        val grouped = shops.groupBy { sh ->
+            val prof = com.lankapos.app.core.BusinessProfileCatalog.resolve(sh.businessType)
+            sh.businessType.trim().ifBlank { prof.displayName }
+        }
+        buildList {
+            add(PosDropdownOption("ALL", "All Categories (${shops.size})", "Every business category"))
+            grouped.entries
+                .sortedByDescending { it.value.size }
+                .forEach { (catName, list) ->
+                    val prof = com.lankapos.app.core.BusinessProfileCatalog.resolve(catName)
+                    add(PosDropdownOption(catName, "${prof.iconEmoji} $catName (${list.size})", prof.group))
+                }
+        }
+    }
+    val selectedCategoryFilterLabel = remember(selectedCategoryFilter, categoryFilterOptions) {
+        categoryFilterOptions.firstOrNull { it.value == selectedCategoryFilter }?.label ?: "All Categories (${shops.size})"
+    }
+
+    val filteredShops = remember(shops, search, filterTab, selectedRepFilter, selectedCategoryFilter, nowMs) {
         val q = search.trim()
         shops.filter { sh ->
+            val prof = com.lankapos.app.core.BusinessProfileCatalog.resolve(sh.businessType)
+            val resolvedCat = sh.businessType.trim().ifBlank { prof.displayName }
             val repOk = when (selectedRepFilter) {
                 "ALL" -> true
                 "DIRECT" -> sh.repCode.isBlank()
                 else -> sh.repCode == selectedRepFilter
             }
+            val catOk = selectedCategoryFilter == "ALL" || resolvedCat.equals(selectedCategoryFilter, ignoreCase = true)
             val fOk = when (filterTab) {
                 1 -> sh.isCurrentlyOnline(nowMs)
                 2 -> sh.status == "ACTIVE" && !sh.isExpired(nowMs)
@@ -360,6 +383,9 @@ fun OwnerAdminPanelScreen(
             }
             val qOk = q.isEmpty() ||
                 sh.shopName.contains(q, true) ||
+                sh.businessType.contains(q, true) ||
+                prof.displayName.contains(q, true) ||
+                prof.group.contains(q, true) ||
                 sh.email.contains(q, true) ||
                 sh.phone.contains(q, true) ||
                 sh.displayName.contains(q, true) ||
@@ -367,7 +393,7 @@ fun OwnerAdminPanelScreen(
                 sh.appVersion.contains(q, true) ||
                 sh.repCode.contains(q, true) ||
                 sh.repName.contains(q, true)
-            repOk && fOk && qOk
+            repOk && catOk && fOk && qOk
         }
     }
 
@@ -479,7 +505,7 @@ fun OwnerAdminPanelScreen(
                         OutlinedTextField(
                             value = search,
                             onValueChange = { search = it },
-                            placeholder = { Text("Search shop, email, phone, Rep name or #code...") },
+                            placeholder = { Text("Search name, business category, email, phone or Rep...") },
                             leadingIcon = { Icon(Icons.Default.Search, null, tint = BrandBlue) },
                             trailingIcon = if (search.isNotEmpty()) {
                                 { IconButton(onClick = { search = "" }) { Icon(Icons.Default.Close, "Clear") } }
@@ -502,6 +528,25 @@ fun OwnerAdminPanelScreen(
                                     modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(Icons.Default.FilterAltOff, "Clear Rep Filter", tint = BrandBlue)
+                                }
+                            }
+                        }
+                        if (categoryFilterOptions.size > 2) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                PosDropdownField(
+                                    label = "Filter by Business Category (ව්‍යාපාර වර්ගය)",
+                                    selectedLabel = selectedCategoryFilterLabel,
+                                    options = categoryFilterOptions,
+                                    onSelect = { selectedCategoryFilter = it.value },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (selectedCategoryFilter != "ALL") {
+                                    FilledTonalIconButton(
+                                        onClick = { selectedCategoryFilter = "ALL" },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(Icons.Default.FilterAltOff, "Clear Category Filter", tint = BrandBlue)
+                                    }
                                 }
                             }
                         }
@@ -533,7 +578,7 @@ fun OwnerAdminPanelScreen(
                         EmptyBox(
                             icon = Icons.Default.Storefront,
                             title = "No matching shops",
-                            subtitle = if (shops.isEmpty()) "When shops sign in to ZELVO, they appear here live." else "Try another search, Rep filter, or status tab."
+                            subtitle = if (shops.isEmpty()) "When shops sign in to ZELVO, they appear here live." else "Try another search, category, Rep filter, or status tab."
                         )
                     }
                 } else {
@@ -542,6 +587,16 @@ fun OwnerAdminPanelScreen(
                         val expired = sh.isExpired(nowMs)
                         val outdated = isShopOutdated(sh)
                         val isSelf = sh.uid == currentUser?.uid
+                        val bProfile = remember(sh.businessType) { com.lankapos.app.core.BusinessProfileCatalog.resolve(sh.businessType) }
+                        val categoryLabel = sh.businessType.trim().ifBlank { bProfile.displayName }
+                        val resolvedShopTitle = (if (sh.shopName.isBlank() || sh.shopName.trim() == "My ZELVO Shop")
+                            sh.displayName.ifBlank { sh.email.substringBefore('@') }
+                        else sh.shopName).ifBlank { "Unnamed Shop" }
+                        val (catFg, catBg) = when {
+                            bProfile.isCompanyAttendanceMode -> Color(0xFF0369A1) to Color(0xFFE0F2FE)
+                            bProfile.isTuitionMode -> EmeraldPay to EmeraldBg
+                            else -> BrandBlueDark to BrandBlueSoft
+                        }
                         val (stLabel, stFg, stBg) = when {
                             sh.status == "SUSPENDED" -> Triple("SUSPENDED", RoseDanger, RoseBg)
                             sh.status == "PENDING" -> Triple("PENDING", AmberWarn, AmberBg)
@@ -557,19 +612,17 @@ fun OwnerAdminPanelScreen(
                             }
                         ) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                // Row 1: Online dot + Shop Name + Version & Status Badges
+                                // Row 1: Online dot + Shop/Owner Name + Version & Status Badges
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Box(
                                         Modifier
                                             .size(11.dp)
                                             .background(if (online) EmeraldPay else Color(0xFF94A3B8), CircleShape)
                                     )
-                                    Column(Modifier.weight(1f)) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Text(
-                                                (if (sh.shopName.isBlank() || sh.shopName.trim() == "My ZELVO Shop")
-                                                    sh.displayName.ifBlank { sh.email.substringBefore('@') }
-                                                else sh.shopName).ifBlank { "Unnamed Shop" },
+                                                resolvedShopTitle,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 fontSize = 15.5.sp,
                                                 maxLines = 1,
@@ -579,6 +632,24 @@ fun OwnerAdminPanelScreen(
                                             if (isSelf) {
                                                 StatusBadge("OWNER", BrandBlue, BrandBlueSoft)
                                             }
+                                        }
+                                        // Business Category pill directly with the user/shop name
+                                        Surface(
+                                            onClick = {
+                                                selectedCategoryFilter = if (selectedCategoryFilter.equals(categoryLabel, ignoreCase = true)) "ALL" else categoryLabel
+                                            },
+                                            color = catBg,
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Text(
+                                                "${bProfile.iconEmoji} $categoryLabel",
+                                                color = catFg,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
                                         }
                                         Text(
                                             buildString {
@@ -603,10 +674,16 @@ fun OwnerAdminPanelScreen(
                                     }
                                 }
 
-                                // Row 2: Owner Email & Phone
+                                // Row 2: Owner Name, Email & Phone
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    val ownerInfo = buildString {
+                                        if (sh.displayName.isNotBlank() && !sh.displayName.trim().equals(resolvedShopTitle.trim(), ignoreCase = true)) {
+                                            append("👤 ${sh.displayName.trim()} • ")
+                                        }
+                                        append(sh.email.ifBlank { sh.uid })
+                                    }
                                     Text(
-                                        sh.email.ifBlank { sh.uid },
+                                        ownerInfo,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = InkMuted,
                                         maxLines = 1,
@@ -1369,9 +1446,33 @@ private fun ShopControlBottomSheet(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(shop.shopName.ifBlank { "Shop Control" }, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold))
+            val sheetProfile = remember(shop.businessType) { com.lankapos.app.core.BusinessProfileCatalog.resolve(shop.businessType) }
+            val sheetCategory = shop.businessType.trim().ifBlank { sheetProfile.displayName }
+            val sheetTitle = (if (shop.shopName.isBlank() || shop.shopName.trim() == "My ZELVO Shop")
+                shop.displayName.ifBlank { shop.email.substringBefore('@') }
+            else shop.shopName).ifBlank { "Shop Control" }
+            val (sheetCatFg, sheetCatBg) = when {
+                sheetProfile.isCompanyAttendanceMode -> Color(0xFF0369A1) to Color(0xFFE0F2FE)
+                sheetProfile.isTuitionMode -> EmeraldPay to EmeraldBg
+                else -> BrandBlueDark to BrandBlueSoft
+            }
+            Text(sheetTitle, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold))
+            Surface(color = sheetCatBg, shape = RoundedCornerShape(8.dp)) {
+                Text(
+                    "${sheetProfile.iconEmoji} $sheetCategory",
+                    color = sheetCatFg,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                )
+            }
             Text(
-                "${shop.email} • Joined ${Money.formatDate(shop.createdAt)}",
+                buildString {
+                    if (shop.displayName.isNotBlank() && !shop.displayName.trim().equals(sheetTitle.trim(), ignoreCase = true)) {
+                        append("👤 ${shop.displayName.trim()} • ")
+                    }
+                    append("${shop.email} • Joined ${Money.formatDate(shop.createdAt)}")
+                },
                 style = MaterialTheme.typography.labelMedium,
                 color = InkSubtle
             )
