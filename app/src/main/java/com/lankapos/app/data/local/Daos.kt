@@ -24,6 +24,12 @@ interface ShopDao {
     @Query("UPDATE shops SET ownerUid = :ownerUid, syncStatus = 'PENDING' WHERE ownerUid = ''")
     suspend fun claimUnownedShops(ownerUid: String)
 
+    @Query("UPDATE shops SET ownerUid = :ownerUid, syncStatus = 'PENDING' WHERE id = :shopId")
+    suspend fun reassignShopOwner(shopId: String, ownerUid: String)
+
+    @Query("DELETE FROM shops WHERE id = :shopId")
+    suspend fun deleteShopById(shopId: String)
+
     @Query("SELECT * FROM shops WHERE id = :shopId LIMIT 1")
     suspend fun getShop(shopId: String): ShopEntity?
 

@@ -186,7 +186,7 @@ class CloudSyncEngine(
                 val safePaper = if (com.lankapos.app.hardware.ThermalPrinter.resolveEffectiveReceiptWidthMm(shop) >= 80) 80 else 58
                 shopRef.set(
                     mapOf(
-                        "id" to shop.id, "name" to shop.name.ifBlank { "My BILLQIVA Shop" }.take(160), "businessType" to shop.businessType.take(100),
+                        "id" to remoteShopDocId, "name" to shop.name.ifBlank { "My BILLQIVA Shop" }.take(160), "businessType" to shop.businessType.take(100),
                         "address" to shop.address.take(400), "phone" to shop.phone.take(40), "brn" to shop.brn.take(80), "tin" to shop.tin.take(80),
                         "currency" to shop.currency.ifBlank { "LKR" }.take(10), "timeZone" to shop.timeZone.ifBlank { "Asia/Colombo" }.take(64),
                         "invoicePrefix" to shop.invoicePrefix.ifBlank { "INV" }.take(20),
@@ -216,7 +216,7 @@ class CloudSyncEngine(
                     batch.set(
                         shopRef.collection("products").document(p.id),
                         mapOf(
-                            "id" to p.id, "shopId" to p.shopId, "ownerUid" to uid,
+                            "id" to p.id, "shopId" to remoteShopDocId, "ownerUid" to uid,
                             "name" to p.name.ifBlank { "Item" }.take(200), "barcode" to p.barcode.take(128), "extraBarcodes" to p.extraBarcodes.take(1000),
                             "sku" to p.sku.take(128), "category" to p.category.take(100), "brand" to p.brand.take(100), "unit" to p.unit.take(40),
                             "purchasePriceCents" to p.purchasePriceCents.coerceAtLeast(0L), "sellingPriceCents" to p.sellingPriceCents.coerceAtLeast(0L),
@@ -241,7 +241,7 @@ class CloudSyncEngine(
                     batch.set(
                         shopRef.collection("customers").document(c.id),
                         mapOf(
-                            "id" to c.id, "shopId" to c.shopId, "ownerUid" to uid,
+                            "id" to c.id, "shopId" to remoteShopDocId, "ownerUid" to uid,
                             "name" to c.name.ifBlank { "Customer" }.take(160), "phone" to c.phone.take(40), "address" to c.address.take(400),
                             "creditLimitCents" to c.creditLimitCents.coerceAtLeast(0L), "discountPercent" to c.discountPercent.coerceIn(0.0, 100.0),
                             "totalPurchasesCents" to c.totalPurchasesCents.coerceAtLeast(0L), "totalPaidCents" to c.totalPaidCents.coerceAtLeast(0L),
@@ -264,7 +264,7 @@ class CloudSyncEngine(
                     batch.set(
                         shopRef.collection("sales").document(s.id),
                         mapOf(
-                            "id" to s.id, "shopId" to s.shopId, "ownerUid" to uid,
+                            "id" to s.id, "shopId" to remoteShopDocId, "ownerUid" to uid,
                             "invoiceNumber" to s.invoiceNumber.ifBlank { s.id }.take(64), "status" to s.status,
                             "customerId" to s.customerId.take(128), "customerName" to s.customerName.take(160),
                             "cashierName" to s.cashierName.take(120), "branchName" to s.branchName.take(120),
@@ -294,7 +294,7 @@ class CloudSyncEngine(
                     batch.set(
                         shopRef.collection("expenses").document(e.id),
                         mapOf(
-                            "id" to e.id, "shopId" to e.shopId, "ownerUid" to uid,
+                            "id" to e.id, "shopId" to remoteShopDocId, "ownerUid" to uid,
                             "category" to if (e.category in allowedExpCats) e.category else "OTHER", "description" to e.description.take(500),
                             "amountCents" to e.amountCents.coerceAtLeast(0L), "deductFromDrawer" to e.deductFromDrawer,
                             "actorName" to e.actorName.take(120), "createdAt" to e.createdAt.coerceAtLeast(0L)

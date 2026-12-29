@@ -54,6 +54,10 @@ object AccountIsolation {
         return u == o
     }
 
+    /** Returns true for collision-prefixed cloud shadow shop IDs created by v1.16.1 (`u_<prefix>_...`). */
+    fun isShadowCloudShopId(shopId: String): Boolean =
+        Regex("^u_[A-Za-z0-9]{1,10}_.+$").matches(shopId.trim())
+
     /**
      * Decides which shop workspace should be active for [targetUid] (blank = offline guest),
      * given all local [allLocalShops], the previous account [lastSignedInUid], and this
@@ -80,28 +84,32 @@ object AccountIsolation {
             return WorkspaceResolution.CreateIsolatedShop(newShopId = guestId, ownerUid = "")
         }
 
-        // 2. Signed-in Gmail user: check shops already owned by THIS uid
         val ownedShops = allLocalShops.filter { it.ownerUid == uid }
-        if (ownedShops.isNotEmpty()) {
-            val pick = ownedShops.firstOrNull { it.id == remembered } ?: ownedShops.first()
-            return WorkspaceResolution.UseExistingShop(pick.id, claimUnownedForUid = false)
-        }
-
-        // 3. Upgrade / First-time sign-in migration:
-        //    ONLY claim legacy unowned shops (ownerUid == "") when NO OTHER Gmail account has
-        //    previously used this device (prevUid.isEmpty() || prevUid == uid) AND no other
-        //    account already owns shops on this device!
         val unownedShops = allLocalShops.filter { it.ownerUid.isBlank() }
         val otherAccountOwnsShops = allLocalShops.any { it.ownerUid.isNotBlank() && it.ownerUid != uid }
+
+        // 2. Automatic recovery from v1.16.1 upgrade bug:
+        //    If v1.16.1 created only shadow shop(s) (`u_<prefix>_default_shop`) while legacy unowned
+        //    shops (holding the user's real data!) are still sitting unowned on this device and no
+        //    other account owns shops -> immediately reclaim all unowned shops & reactivate them!
+        val onlyHasShadowShops = ownedShops.isNotEmpty() && ownedShops.all { isShadowCloudShopId(it.id) }
         val safeToClaimLegacy = unownedShops.isNotEmpty() &&
             !otherAccountOwnsShops &&
             (prevUid.isEmpty() || prevUid == uid)
 
-        if (safeToClaimLegacy) {
-            val pick = unownedShops.firstOrNull { it.id == remembered }
+        if (safeToClaimLegacy && (ownedShops.isEmpty() || onlyHasShadowShops)) {
+            val pick = unownedShops.firstOrNull { it.id == remembered && !isShadowCloudShopId(it.id) }
                 ?: unownedShops.firstOrNull { it.id == "default_shop" }
                 ?: unownedShops.first()
             return WorkspaceResolution.UseExistingShop(pick.id, claimUnownedForUid = true)
+        }
+
+        // 3. Normal signed-in Gmail user: use shops already owned by THIS uid
+        if (ownedShops.isNotEmpty()) {
+            val pick = ownedShops.firstOrNull { it.id == remembered }
+                ?: ownedShops.firstOrNull { !isShadowCloudShopId(it.id) }
+                ?: ownedShops.first()
+            return WorkspaceResolution.UseExistingShop(pick.id, claimUnownedForUid = false)
         }
 
         // 4. Different Gmail account signing in on a device that already has another account's data:
@@ -118,11 +126,11 @@ object AccountIsolation {
         uid: String,
         existingOwnerOfRemoteId: String?
     ): String {
-        // If nobody owns that ID locally, or THIS user owns it -> keep exact remote ID!
-        if (existingOwnerOfRemoteId == null || existingOwnerOfRemoteId == uid) {
+        // If nobody owns that ID locally (null or legacy unowned ""), or THIS user owns it -> keep exact remote ID!
+        if (existingOwnerOfRemoteId.isNullOrBlank() || existingOwnerOfRemoteId == uid) {
             return remoteShopId
         }
-        // Collision with another local account's legacy "default_shop" -> isolate safely!
+        // Collision with another local account's shop -> isolate safely!
         val prefix = uid.trim().replace(Regex("[^A-Za-z0-9]"), "").take(10)
         return "u_${prefix}_$remoteShopId"
     }

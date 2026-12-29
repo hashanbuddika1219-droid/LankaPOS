@@ -994,6 +994,8 @@ private fun SalesRepLinkCard(
 fun BusinessProfilesScreen(
     shops: List<ShopEntity>,
     activeShopId: String,
+    recoverableDeviceShops: List<ShopEntity> = emptyList(),
+    onReclaimShop: (String) -> Unit = {},
     onSelect: (String) -> Unit,
     onCreate: (String, String, String) -> Unit,
     onUpdateBusinessType: (ShopEntity, String) -> Unit = { _, _ -> },
@@ -1075,6 +1077,43 @@ fun BusinessProfilesScreen(
                                 Icon(Icons.Default.Tune, "Change Business Type", tint = BrandBlue, modifier = Modifier.size(18.dp))
                             }
                             if (sh.id == activeShopId) StatusBadge("Active", EmeraldPay, EmeraldBg)
+                        }
+                    }
+                }
+            }
+            if (recoverableDeviceShops.isNotEmpty()) {
+                item {
+                    Surface(
+                        color = AmberBg,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.Restore, null, tint = AmberWarn, modifier = Modifier.size(20.dp))
+                                Text("Recover Other Local Shops on This Device", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = InkDark)
+                            }
+                            recoverableDeviceShops.forEach { legacy ->
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(legacy.name, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${legacy.businessType} • ${legacy.id}", fontSize = 11.sp, color = InkSubtle)
+                                    }
+                                    Button(
+                                        onClick = { onReclaimShop(legacy.id); onBack() },
+                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPay, contentColor = Color.White),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                        modifier = Modifier.height(34.dp)
+                                    ) {
+                                        Text("Recover", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
                         }
                     }
                 }

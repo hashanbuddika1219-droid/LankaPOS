@@ -829,14 +829,19 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             onNotify = vm::notify
                         )
                         MoreRoute.STAFF -> StaffAndRolesScreen(curShop, staff, auditLogs, { moreRoute = MoreRoute.HUB }, vm::saveStaff, vm::deleteStaff)
-                        MoreRoute.BUSINESSES -> BusinessProfilesScreen(
-                            shops = allShops,
-                            activeShopId = curShop.id,
-                            onSelect = vm::switchShop,
-                            onCreate = vm::createNewShop,
-                            onUpdateBusinessType = vm::updateShopBusinessType,
-                            onBack = { moreRoute = MoreRoute.HUB }
-                        )
+                        MoreRoute.BUSINESSES -> {
+                            val recoverableShops by vm.recoverableDeviceShops.collectAsStateWithLifecycle()
+                            BusinessProfilesScreen(
+                                shops = allShops,
+                                activeShopId = curShop.id,
+                                recoverableDeviceShops = recoverableShops,
+                                onReclaimShop = vm::reclaimShopToMyAccount,
+                                onSelect = vm::switchShop,
+                                onCreate = vm::createNewShop,
+                                onUpdateBusinessType = vm::updateShopBusinessType,
+                                onBack = { moreRoute = MoreRoute.HUB }
+                            )
+                        }
                         MoreRoute.CLOUD -> CloudSyncScreen(
                             isFirebaseConfigured = vm.isFirebaseConfigured,
                             currentUser = currentUser,

@@ -1,9 +1,9 @@
 {
   "app": "ZELVO",
-  "version": "1.16.1",
-  "versionCode": 31,
-  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.16.1/ZELVO.apk",
+  "version": "1.16.2",
+  "versionCode": 32,
+  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.16.2/ZELVO.apk",
   "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
-  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.16.1",
-  "notes": "v1.16.1: Strict Per-Gmail Account Data Isolation (each Gmail account has its own private shops, inventory, bills, POs & attendance; zero cross-account data leaks; zero data loss on app updates & multi-device cloud restore)."
+  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.16.2",
+  "notes": "v1.16.2: Instant automatic recovery of all pre-v1.16.1 saved local shops & data + fixed cloud restore order while preserving strict per-Gmail account isolation."
 }

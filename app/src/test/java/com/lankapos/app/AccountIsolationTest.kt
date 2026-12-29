@@ -104,12 +104,41 @@ class AccountIsolationTest {
         assertFalse("Restoring uid_B remote default_shop must NOT overwrite uid_A's local default_shop", safeIdForB == "default_shop")
         assertTrue(safeIdForB.endsWith("_default_shop"))
 
-        // Same user restoring own shop keeps exact ID
+        // Same user restoring own shop or unowned legacy shop keeps exact ID
         val sameUserId = AccountIsolation.resolveRemoteShopLocalId(
             remoteShopId = "default_shop",
             uid = "uid_A",
             existingOwnerOfRemoteId = "uid_A"
         )
         assertEquals("default_shop", sameUserId)
+
+        val unownedLegacyId = AccountIsolation.resolveRemoteShopLocalId(
+            remoteShopId = "default_shop",
+            uid = "uid_A",
+            existingOwnerOfRemoteId = ""
+        )
+        assertEquals("default_shop", unownedLegacyId)
+    }
+
+    @Test
+    fun recoversAutomaticallyFromV1161ShadowShopBugAndRestoresDefaultShop() {
+        // Exact state left on a user's phone by v1.16.1:
+        // Real data is sitting untouched in unowned "default_shop" & "shop_att1",
+        // while v1.16.1 accidentally created an empty shadow shop "u_uidA123456_default_shop".
+        val phoneState = listOf(
+            ShopOwnershipSummary(id = "default_shop", ownerUid = ""),
+            ShopOwnershipSummary(id = "shop_att1", ownerUid = ""),
+            ShopOwnershipSummary(id = "u_uidA123456_default_shop", ownerUid = "uid_A_123456")
+        )
+        val res = AccountIsolation.resolveWorkspace(
+            targetUid = "uid_A_123456",
+            allLocalShops = phoneState,
+            lastSignedInUid = "uid_A_123456",
+            rememberedShopIdForTarget = "u_uidA123456_default_shop"
+        )
+        assertTrue(res is WorkspaceResolution.UseExistingShop)
+        val recovered = res as WorkspaceResolution.UseExistingShop
+        assertEquals("default_shop", recovered.shopId)
+        assertTrue("Must reclaim unowned legacy shops automatically", recovered.claimUnownedForUid)
     }
 }

@@ -315,6 +315,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    // Super-Admin-only visibility of any other local shops on this device (for 1-tap recovery if a test Gmail claimed default_shop)
+    val recoverableDeviceShops: StateFlow<List<ShopEntity>> = combine(
+        currentUser,
+        db.shopDao().observeShops()
+    ) { user, all ->
+        if (user == null || !user.isSuperAdmin) emptyList()
+        else all.filter { it.ownerUid != user.uid && !AccountIsolation.isShadowCloudShopId(it.id) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private val _faceProfiles = MutableStateFlow<List<FaceProfileRecord>>(emptyList())
     val faceProfiles: StateFlow<List<FaceProfileRecord>> = _faceProfiles.asStateFlow()
     private val faceIdCooldownGuard = FaceIdCooldownGuard(cooldownMs = 60_000L)
@@ -1037,26 +1046,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ): ShopEntity {
         val uid = user?.uid.orEmpty()
         val lastUid = prefs.getLastSignedInUid()
-        var rememberedShop = prefs.getLastActiveShopForUid(uid)
+        val rememberedShop = prefs.getLastActiveShopForUid(uid)
 
-        // If a signed-in Gmail user has no local shops yet, check Firestore first so multi-device restore works!
-        if (uid.isNotBlank() && tryCloudRestore) {
-            val localOwned = db.shopDao().getShopsForOwner(uid)
-            if (localOwned.isEmpty()) {
-                val restoredId = runCatching { sync.restoreAccountShopsFromCloud(uid) }.getOrNull()
-                if (!restoredId.isNullOrBlank()) {
-                    rememberedShop = restoredId
-                }
-            }
-        }
-
-        val resolved = repo.ensureWorkspaceForAccount(
+        // STEP 1 (CRITICAL): ALWAYS resolve/reclaim local workspace FIRST so legacy unowned shops
+        // (and any data hidden behind a v1.16.1 shadow shop) are reclaimed BEFORE cloud restore runs!
+        var resolved = repo.ensureWorkspaceForAccount(
             targetUid = uid,
             displayName = user?.displayName.orEmpty(),
             email = user?.email.orEmpty(),
             lastSignedInUid = lastUid,
             rememberedShopIdForTarget = rememberedShop
         )
+
+        // STEP 2: ONLY if this account's active shop is brand-new / completely empty locally (e.g. new phone
+        // or fresh install), check Firestore for existing remote shops owned by this exact UID!
+        if (uid.isNotBlank() && tryCloudRestore && repo.isShopLocallyEmptyNow(resolved.id)) {
+            val restoredId = runCatching { sync.restoreAccountShopsFromCloud(uid) }.getOrNull()
+            if (!restoredId.isNullOrBlank() && restoredId != resolved.id) {
+                val restoredShop = db.shopDao().getShop(restoredId)
+                if (restoredShop != null && AccountIsolation.canAccessShop(uid, restoredShop.ownerUid)) {
+                    val emptyPlaceholderId = resolved.id
+                    resolved = restoredShop
+                    if (emptyPlaceholderId == AccountIsolation.primaryShopIdForUid(uid)) {
+                        repo.deleteEmptyShopIfUnused(emptyPlaceholderId)
+                    }
+                }
+            }
+        }
 
         prefs.setActiveShopId(resolved.id)
         prefs.setLastActiveShopForUid(uid, resolved.id)
@@ -1075,6 +1091,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _unknownBarcode.value = null
         _lastScanFeedback.value = null
         return resolved
+    }
+
+    /** Super-Admin-only 1-tap device recovery if a test Gmail accidentally claimed a local legacy shop. */
+    fun reclaimShopToMyAccount(shopId: String) {
+        val user = _currentUser.value ?: return
+        if (!user.isSuperAdmin) return
+        viewModelScope.launch {
+            val reclaimed = repo.reclaimShopForOwner(shopId, user.uid)
+            if (reclaimed != null) {
+                prefs.setActiveShopId(reclaimed.id)
+                prefs.setLastActiveShopForUid(user.uid, reclaimed.id)
+                _cart.value = CartState()
+                notify("Recovered '${reclaimed.name}' to your account ✓")
+                pushHeartbeatOnce(user, isOnline = isInForeground, shopOverride = reclaimed)
+            }
+        }
     }
 
     fun skipAuthOffline() {

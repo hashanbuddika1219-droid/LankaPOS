@@ -80,6 +80,16 @@ class LankaPosRepository(val db: LankaPosDatabase) {
                 is com.lankapos.app.core.AccountIsolation.WorkspaceResolution.UseExistingShop -> {
                     if (decision.claimUnownedForUid && uid.isNotEmpty()) {
                         db.shopDao().claimUnownedShops(uid)
+                        // Remove any empty accidental v1.16.1 shadow shops (`u_<prefix>_...`) so user only sees their real shops
+                        allLocal.filter {
+                            it.ownerUid == uid &&
+                                it.id != decision.shopId &&
+                                com.lankapos.app.core.AccountIsolation.isShadowCloudShopId(it.id)
+                        }.forEach { shadow ->
+                            if (isShopLocallyEmptyNow(shadow.id)) {
+                                db.shopDao().deleteShopById(shadow.id)
+                            }
+                        }
                     }
                     resolvedShop = db.shopDao().getShop(decision.shopId)
                         ?: db.shopDao().getShopsForOwner(uid).first()
@@ -120,6 +130,29 @@ class LankaPosRepository(val db: LankaPosDatabase) {
             }
         }
         return resolvedShop
+    }
+
+    suspend fun isShopLocallyEmptyNow(shopId: String): Boolean {
+        val prods = runCatching { db.productDao().getProductCountNow(shopId) }.getOrDefault(0)
+        if (prods > 0) return false
+        val sales = runCatching { db.saleDao().getSalesCountNow(shopId) }.getOrDefault(0)
+        if (sales > 0) return false
+        val custs = runCatching { db.partyDao().getCustomerCountNow(shopId) }.getOrDefault(0)
+        if (custs > 0) return false
+        val students = runCatching { db.tuitionDao().countAllStudents(shopId) }.getOrDefault(0)
+        return students == 0
+    }
+
+    suspend fun deleteEmptyShopIfUnused(shopId: String) {
+        if (isShopLocallyEmptyNow(shopId)) {
+            db.shopDao().deleteShopById(shopId)
+        }
+    }
+
+    suspend fun reclaimShopForOwner(shopId: String, newOwnerUid: String): ShopEntity? {
+        if (shopId.isBlank() || newOwnerUid.isBlank()) return null
+        db.shopDao().reassignShopOwner(shopId, newOwnerUid)
+        return db.shopDao().getShop(shopId)
     }
 
     suspend fun findProductByBarcode(shopId: String, code: String): ProductEntity? {
