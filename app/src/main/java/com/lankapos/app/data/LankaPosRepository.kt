@@ -408,6 +408,24 @@ class LankaPosRepository(val db: LankaPosDatabase) {
         val now = System.currentTimeMillis()
         db.withTransaction {
             db.partyDao().updateSupplierTotals(supplier.id, 0L, amountCents, -amountCents, now)
+            // FIFO-settle open Purchase Order balances so PO Balance Due stays 100% synced with Supplier Due!
+            var remaining = amountCents
+            val unpaidPos = db.purchaseDao().getUnpaidPurchasesForSupplier(shop.id, supplier.id)
+            for (po in unpaidPos) {
+                if (remaining <= 0L) break
+                val apply = remaining.coerceAtMost(po.outstandingCents)
+                if (apply > 0L) {
+                    db.purchaseDao().upsert(
+                        po.copy(
+                            paidCents = po.paidCents + apply,
+                            outstandingCents = (po.outstandingCents - apply).coerceAtLeast(0L),
+                            updatedAt = now,
+                            syncStatus = SyncStatus.PENDING
+                        )
+                    )
+                    remaining -= apply
+                }
+            }
             val newBal = (supplier.outstandingCents - amountCents).coerceAtLeast(0L)
             db.partyDao().insertLedger(
                 LedgerEntryEntity(id("led"), shop.id, "SUPPLIER", supplier.id, supplier.name, "PAYMENT", amountCents, newBal, method, notes, now)
@@ -422,6 +440,41 @@ class LankaPosRepository(val db: LankaPosDatabase) {
             }
             db.auditAndSyncDao().insertAudit(
                 AuditLogEntity(id("aud"), shop.id, actorName, "SUPPLIER_PAY", "${supplier.name} • ${Money.format(amountCents, shop.currency)} ($method)", now)
+            )
+        }
+    }
+
+    suspend fun payPurchaseOrderAtomic(shop: ShopEntity, po: PurchaseEntity, amountCents: Long, method: String, notes: String, actorName: String) {
+        val payAmt = amountCents.coerceIn(0L, po.outstandingCents)
+        if (payAmt <= 0L) return
+        val now = System.currentTimeMillis()
+        db.withTransaction {
+            db.purchaseDao().upsert(
+                po.copy(
+                    paidCents = po.paidCents + payAmt,
+                    outstandingCents = (po.outstandingCents - payAmt).coerceAtLeast(0L),
+                    updatedAt = now,
+                    syncStatus = SyncStatus.PENDING
+                )
+            )
+            val sup = db.partyDao().getSupplier(po.supplierId)
+            if (sup != null) {
+                db.partyDao().updateSupplierTotals(sup.id, 0L, payAmt, -payAmt, now)
+                val newBal = (sup.outstandingCents - payAmt).coerceAtLeast(0L)
+                db.partyDao().insertLedger(
+                    LedgerEntryEntity(id("led"), shop.id, "SUPPLIER", sup.id, sup.name, "PAYMENT", payAmt, newBal, po.purchaseNumber, notes.ifBlank { "Paid ${po.purchaseNumber}" }, now)
+                )
+            }
+            db.saleDao().insertPayment(PaymentEntity(id("pay"), shop.id, po.id, "SUPPLIER", po.supplierId, method, payAmt, notes.ifBlank { po.purchaseNumber }, actorName, now))
+            if (method == "CASH") {
+                val openShift = db.expenseAndDrawerDao().getOpenSession(shop.id)
+                if (openShift != null) {
+                    db.expenseAndDrawerDao().upsertSession(openShift.copy(cashOutCents = openShift.cashOutCents + payAmt))
+                    db.expenseAndDrawerDao().insertEntry(CashDrawerEntryEntity(id("cde"), shop.id, openShift.id, "CASH_OUT", payAmt, "Paid ${po.purchaseNumber} (${po.supplierName})", actorName, now))
+                }
+            }
+            db.auditAndSyncDao().insertAudit(
+                AuditLogEntity(id("aud"), shop.id, actorName, "PO_PAY", "${po.purchaseNumber} • ${Money.format(payAmt, shop.currency)} ($method)", now)
             )
         }
     }
@@ -510,11 +563,21 @@ class LankaPosRepository(val db: LankaPosDatabase) {
             if (receiveImmediately) {
                 items.forEach { (p, qAndC) ->
                     db.productDao().adjustStock(p.id, qAndC.first, 0.0, now)
+                    if (qAndC.second > 0L && qAndC.second != p.purchasePriceCents) {
+                        db.productDao().updatePurchasePrice(p.id, qAndC.second, now)
+                    }
                     db.stockDao().insertMovement(
                         StockMovementEntity(id("mov"), shop.id, shop.activeBranchId, p.id, p.name, "PURCHASE", qAndC.first, poNum, poId, actorName, now)
                     )
                 }
                 db.partyDao().updateSupplierTotals(supplier.id, total, safePaid, due, now)
+                if (safePaid > 0L) {
+                    val openShift = db.expenseAndDrawerDao().getOpenSession(shop.id)
+                    if (openShift != null) {
+                        db.expenseAndDrawerDao().upsertSession(openShift.copy(cashOutCents = openShift.cashOutCents + safePaid))
+                        db.expenseAndDrawerDao().insertEntry(CashDrawerEntryEntity(id("cde"), shop.id, openShift.id, "CASH_OUT", safePaid, "Purchase $poNum (${supplier.name})", actorName, now))
+                    }
+                }
             }
             db.auditAndSyncDao().insertAudit(
                 AuditLogEntity(id("aud"), shop.id, actorName, if (receiveImmediately) "PURCHASE_RECEIVED" else "PO_CREATED", "$poNum • ${supplier.name} • ${Money.format(total, shop.currency)}", now)
@@ -523,12 +586,15 @@ class LankaPosRepository(val db: LankaPosDatabase) {
     }
 
     suspend fun receivePurchaseOrderAtomic(shop: ShopEntity, po: PurchaseEntity, actorName: String) {
-        if (po.status == "CONFIRMED" || po.status == "RETURNED") return
+        if (po.status == "CONFIRMED" || po.status == "RETURNED" || po.status == "CANCELLED") return
         val now = System.currentTimeMillis()
         db.withTransaction {
             val items = db.purchaseDao().getItems(po.id)
             items.forEach { item ->
                 db.productDao().adjustStock(item.productId, item.qty, 0.0, now)
+                if (item.unitCostCents > 0L) {
+                    db.productDao().updatePurchasePrice(item.productId, item.unitCostCents, now)
+                }
                 db.stockDao().insertMovement(
                     StockMovementEntity(id("mov"), shop.id, po.branchId, item.productId, item.productName, "PURCHASE", item.qty, "Received ${po.purchaseNumber}", po.id, actorName, now)
                 )
@@ -536,6 +602,47 @@ class LankaPosRepository(val db: LankaPosDatabase) {
             db.purchaseDao().upsert(po.copy(status = "CONFIRMED", updatedAt = now, syncStatus = SyncStatus.PENDING))
             db.partyDao().updateSupplierTotals(po.supplierId, po.totalCents, po.paidCents, po.outstandingCents, now)
             db.auditAndSyncDao().insertAudit(AuditLogEntity(id("aud"), shop.id, actorName, "PO_RECEIVED", po.purchaseNumber, now))
+        }
+    }
+
+    suspend fun returnOrCancelPurchaseAtomic(shop: ShopEntity, po: PurchaseEntity, reason: String, actorName: String) {
+        if (po.status == "RETURNED" || po.status == "CANCELLED") return
+        val now = System.currentTimeMillis()
+        val wasConfirmed = po.status == "CONFIRMED"
+        val nextStatus = if (wasConfirmed) "RETURNED" else "CANCELLED"
+        db.withTransaction {
+            if (wasConfirmed) {
+                val items = db.purchaseDao().getItems(po.id)
+                items.forEach { item ->
+                    if (item.productId.isNotBlank() && item.qty > 0.0) {
+                        db.productDao().adjustStock(item.productId, -item.qty, 0.0, now)
+                        db.stockDao().insertMovement(
+                            StockMovementEntity(id("mov"), shop.id, po.branchId, item.productId, item.productName, "RETURN", -item.qty, "PO Return ${po.purchaseNumber}: $reason", po.id, actorName, now)
+                        )
+                    }
+                }
+                if (po.outstandingCents > 0L) {
+                    val sup = db.partyDao().getSupplier(po.supplierId)
+                    if (sup != null) {
+                        db.partyDao().updateSupplierTotals(sup.id, 0L, 0L, -po.outstandingCents, now)
+                        db.partyDao().insertLedger(
+                            LedgerEntryEntity(id("led"), shop.id, "SUPPLIER", sup.id, sup.name, "RETURN", po.outstandingCents, (sup.outstandingCents - po.outstandingCents).coerceAtLeast(0L), po.purchaseNumber, reason, now)
+                        )
+                    }
+                }
+            }
+            db.purchaseDao().upsert(
+                po.copy(
+                    status = nextStatus,
+                    outstandingCents = 0L,
+                    notes = listOf(po.notes, "$nextStatus: $reason").filter { it.isNotBlank() }.joinToString(" • "),
+                    updatedAt = now,
+                    syncStatus = SyncStatus.PENDING
+                )
+            )
+            db.auditAndSyncDao().insertAudit(
+                AuditLogEntity(id("aud"), shop.id, actorName, "PO_$nextStatus", "${po.purchaseNumber} • ${po.supplierName} • $reason", now)
+            )
         }
     }
 

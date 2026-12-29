@@ -1188,7 +1188,7 @@ object TuitionHelpers {
 }
 
 /**
- * Structured time/OT/shift/remark metadata stored safely inside TuitionAttendanceEntity.note
+ * Structured time/OT/shift/auto-calculation metadata stored safely inside TuitionAttendanceEntity.note
  * for Company Attendance Mode (zero database migration required).
  */
 data class CompanyAttendanceMeta(
@@ -1197,7 +1197,11 @@ data class CompanyAttendanceMeta(
     val otHours: Double = 0.0,
     val remark: String = "",
     val shiftNo: Int = 1,
-    val shiftLabel: String = ""
+    val shiftLabel: String = "",
+    val lateMinutes: Int = 0,
+    val workedMinutes: Int = 0,
+    val earlyOutMinutes: Int = 0,
+    val autoCalculated: Boolean = false
 )
 
 data class EmployeeMonthlyAttendanceSummary(
@@ -1207,7 +1211,9 @@ data class EmployeeMonthlyAttendanceSummary(
     val leaveDays: Int = 0,
     val absentDays: Int = 0,
     val totalOtHours: Double = 0.0,
-    val totalShiftsWorked: Int = 0
+    val totalShiftsWorked: Int = 0,
+    val totalLateMinutes: Int = 0,
+    val totalWorkedMinutes: Int = 0
 ) {
     val totalMarkedDays: Int get() = presentDays + lateDays + halfDays + leaveDays + absentDays
     /** Standard Sri Lanka HR payable days: Present + Late = 1.0, Half-Day = 0.5 (supports multi-shift). */
@@ -1257,8 +1263,14 @@ object CompanyAttendanceHelpers {
         val cleanOt = if (meta.otHours > 0.0) ((kotlin.math.round(meta.otHours * 10.0)) / 10.0) else 0.0
         val cleanRemark = meta.remark.trim().replace("|", " ").take(140)
         val cleanShiftNo = meta.shiftNo.coerceIn(1, 9)
-        val cleanShiftLabel = meta.shiftLabel.trim().replace("|", " ").take(60)
-        if (cleanIn.isEmpty() && cleanOut.isEmpty() && cleanOt <= 0.0 && cleanRemark.isEmpty() && cleanShiftNo <= 1 && cleanShiftLabel.isEmpty()) {
+        val cleanShiftLabel = meta.shiftLabel.trim().replace("|", " ").take(72)
+        val cleanLate = meta.lateMinutes.coerceIn(0, 1440)
+        val cleanWorked = meta.workedMinutes.coerceIn(0, 1440)
+        val cleanEarlyOut = meta.earlyOutMinutes.coerceIn(0, 1440)
+        if (cleanIn.isEmpty() && cleanOut.isEmpty() && cleanOt <= 0.0 && cleanRemark.isEmpty() &&
+            cleanShiftNo <= 1 && cleanShiftLabel.isEmpty() && cleanLate == 0 && cleanWorked == 0 &&
+            cleanEarlyOut == 0 && !meta.autoCalculated
+        ) {
             return ""
         }
         val parts = mutableListOf<String>()
@@ -1267,6 +1279,10 @@ object CompanyAttendanceHelpers {
         if (cleanIn.isNotEmpty()) parts += "IN=$cleanIn"
         if (cleanOut.isNotEmpty()) parts += "OUT=$cleanOut"
         if (cleanOt > 0.0) parts += "OT=${formatHours(cleanOt)}"
+        if (cleanLate > 0) parts += "LM=$cleanLate"
+        if (cleanWorked > 0) parts += "WM=$cleanWorked"
+        if (cleanEarlyOut > 0) parts += "EO=$cleanEarlyOut"
+        if (meta.autoCalculated) parts += "AC=1"
         if (cleanRemark.isNotEmpty()) parts += "NOTE=$cleanRemark"
         return META_PREFIX + parts.joinToString("|")
     }
@@ -1283,6 +1299,10 @@ object CompanyAttendanceHelpers {
         var remark = ""
         var shiftNo = 1
         var shiftLabel = ""
+        var lateMin = 0
+        var workedMin = 0
+        var earlyOutMin = 0
+        var autoCalc = false
         raw.removePrefix(META_PREFIX).split("|").forEach { token ->
             val eq = token.indexOf('=')
             if (eq > 0) {
@@ -1295,6 +1315,10 @@ object CompanyAttendanceHelpers {
                     "NOTE" -> remark = v
                     "SH" -> shiftNo = v.toIntOrNull()?.coerceIn(1, 9) ?: 1
                     "SL" -> shiftLabel = v
+                    "LM" -> lateMin = v.toIntOrNull()?.coerceIn(0, 1440) ?: 0
+                    "WM" -> workedMin = v.toIntOrNull()?.coerceIn(0, 1440) ?: 0
+                    "EO" -> earlyOutMin = v.toIntOrNull()?.coerceIn(0, 1440) ?: 0
+                    "AC" -> autoCalc = (v == "1" || v.equals("true", ignoreCase = true))
                 }
             }
         }
@@ -1304,7 +1328,11 @@ object CompanyAttendanceHelpers {
             otHours = ot,
             remark = remark,
             shiftNo = shiftNo,
-            shiftLabel = shiftLabel
+            shiftLabel = shiftLabel,
+            lateMinutes = lateMin,
+            workedMinutes = workedMin,
+            earlyOutMinutes = earlyOutMin,
+            autoCalculated = autoCalc
         )
     }
 
@@ -1356,6 +1384,8 @@ object CompanyAttendanceHelpers {
         var absent = 0
         var ot = 0.0
         var shiftsWorked = 0
+        var lateMins = 0
+        var workedMins = 0
         records.forEach { (status, note) ->
             when (status.uppercase()) {
                 STATUS_PRESENT -> { present++; shiftsWorked++ }
@@ -1364,7 +1394,10 @@ object CompanyAttendanceHelpers {
                 STATUS_LEAVE -> leave++
                 STATUS_ABSENT -> absent++
             }
-            ot += parseMeta(note).otHours
+            val meta = parseMeta(note)
+            ot += meta.otHours
+            lateMins += meta.lateMinutes
+            workedMins += meta.workedMinutes
         }
         return EmployeeMonthlyAttendanceSummary(
             presentDays = present,
@@ -1373,7 +1406,9 @@ object CompanyAttendanceHelpers {
             leaveDays = leave,
             absentDays = absent,
             totalOtHours = kotlin.math.round(ot * 10.0) / 10.0,
-            totalShiftsWorked = shiftsWorked
+            totalShiftsWorked = shiftsWorked,
+            totalLateMinutes = lateMins,
+            totalWorkedMinutes = workedMins
         )
     }
 

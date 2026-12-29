@@ -13,6 +13,8 @@ import com.lankapos.app.LankaPosApp
 import com.lankapos.app.core.AppUpdateInfo
 import com.lankapos.app.core.AppUpdateManager
 import com.lankapos.app.core.AppUpdateUtils
+import com.lankapos.app.core.AttendanceAutoCalculator
+import com.lankapos.app.core.AttendanceAutoRules
 import com.lankapos.app.core.BusinessProfileCatalog
 import com.lankapos.app.core.BusinessTypeProfile
 import com.lankapos.app.core.CompanyAttendanceHelpers
@@ -278,6 +280,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val customDesignations: StateFlow<List<String>> = prefs.customDesignationsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val attendanceAutoRules: StateFlow<AttendanceAutoRules> = prefs.attendanceAutoRulesFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AttendanceAutoRules())
     val language = prefs.languageFlow.stateIn(viewModelScope, SharingStarted.Eagerly, AppLanguage.ENGLISH)
     val darkMode = prefs.darkModeFlow.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val posGridMode = prefs.posGridModeFlow.stateIn(viewModelScope, SharingStarted.Eagerly, true)
@@ -461,6 +465,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val heldBills = activeShopId.flatMapLatest { db.saleDao().observeHeldBills(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val purchases = activeShopId.flatMapLatest { db.purchaseDao().observePurchases(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val purchaseItems = activeShopId.flatMapLatest { db.purchaseDao().observeAllPurchaseItems(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val expenses = activeShopId.flatMapLatest { db.expenseAndDrawerDao().observeExpenses(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -1547,7 +1553,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val shop = activeShop.value ?: return
         viewModelScope.launch {
             repo.receivePurchaseOrderAtomic(shop, po, activeCashierName.value)
-            notify("${po.purchaseNumber} received into stock")
+            notify("${po.purchaseNumber} received into stock ✓")
+            scheduleAutoSync()
+        }
+    }
+
+    fun payPurchaseOrder(po: PurchaseEntity, amountCents: Long, method: String, notes: String) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repo.payPurchaseOrderAtomic(shop, po, amountCents, method, notes, activeCashierName.value)
+            notify("Payment recorded for ${po.purchaseNumber} ✓")
+            scheduleAutoSync()
+        }
+    }
+
+    fun returnOrCancelPurchase(po: PurchaseEntity, reason: String) {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            repo.returnOrCancelPurchaseAtomic(shop, po, reason, activeCashierName.value)
+            notify(if (po.status == "CONFIRMED") "${po.purchaseNumber} returned & stock reversed" else "${po.purchaseNumber} cancelled")
             scheduleAutoSync()
         }
     }
@@ -2387,11 +2411,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun saveAttendanceAutoRules(rules: AttendanceAutoRules) {
+        viewModelScope.launch {
+            prefs.saveAttendanceAutoRules(rules)
+            notify("Attendance auto-calculation rules saved ✓")
+        }
+    }
+
     /**
-     * Marks attendance via QR scan or Face ID with strict cooldown duplicate prevention.
-     * - If the employee has no record today for the active shift, marks Present + Check-In now.
-     * - If already checked in without Check-Out (after cooldown), records Check-Out now!
-     * - If already checked in AND checked out (after cooldown), starts the next shift (Shift 2, 3...)!
+     * Marks attendance via QR scan or Face ID with strict cooldown duplicate prevention AND full
+     * automatic shift detection + Present / Late / Half-Day + Worked Hours + OT calculation!
      */
     fun markAttendanceByQrOrFace(
         rawCodeOrEmployeeId: String,
@@ -2418,10 +2447,97 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        val deptMap = tuitionClasses.value.associateBy { it.id }
-        val empDept = TuitionHelpers.parseEnrolledClassIds(emp.enrolledClassIds)
-            .firstOrNull()?.let { deptMap[it] }
+        val feedbackMsg = executeAutoAttendancePunch(
+            emp = emp,
+            sourceTag = sourceTag,
+            dateKey = dateKey,
+            explicitShiftHint = shiftLabel,
+            nowMillis = now
+        )
+        faceIdCooldownGuard.recordMarked(emp.id, now)
+        onFeedback(feedbackMsg, false)
+    }
+
+    /**
+     * 1-tap Auto Punch In / Out directly from the Daily Roll-Call list (auto-detects active shift,
+     * marks Present / Late / Half-Day, and calculates Worked Hours + OT on Check-Out).
+     */
+    fun autoPunchEmployee(
+        emp: TuitionStudentEntity,
+        dateKey: String,
+        explicitShiftHint: String = ""
+    ) {
+        val msg = executeAutoAttendancePunch(
+            emp = emp,
+            sourceTag = "Auto",
+            dateKey = dateKey,
+            explicitShiftHint = explicitShiftHint,
+            nowMillis = System.currentTimeMillis()
+        )
+        notify(msg)
+    }
+
+    /**
+     * Auto-calculates Check-Out for an existing open shift record (Worked Hours, Early-Out, Half-Day & OT).
+     */
+    fun autoCheckoutAttendanceRecord(
+        emp: TuitionStudentEntity,
+        rec: TuitionAttendanceEntity
+    ) {
+        val now = System.currentTimeMillis()
         val nowClock = CompanyAttendanceHelpers.formatClockHHmm(now)
+        val meta = CompanyAttendanceHelpers.parseMeta(rec.note)
+        val deptMap = tuitionClasses.value.associateBy { it.id }
+        val existingDept = deptMap[rec.classId]
+        val candidates = AttendanceAutoCalculator.buildCandidateShifts(
+            departments = tuitionClasses.value,
+            customShifts = customShifts.value,
+            preferredDeptIds = TuitionHelpers.parseEnrolledClassIds(emp.enrolledClassIds)
+        )
+        val explicitShift = AttendanceAutoCalculator.parseShiftSchedule(
+            schedule = meta.shiftLabel.ifBlank { existingDept?.schedule },
+            deptId = existingDept?.id ?: rec.classId,
+            shiftName = existingDept?.name.orEmpty()
+        )
+        val eval = AttendanceAutoCalculator.evaluate(
+            checkInHHmm = meta.checkIn.ifBlank { nowClock },
+            checkOutHHmm = nowClock,
+            explicitShift = explicitShift,
+            candidateShifts = candidates,
+            rules = attendanceAutoRules.value
+        )
+        val resolvedDept = eval.matchedShift?.deptId?.takeIf { it.isNotBlank() }?.let { deptMap[it] } ?: existingDept
+        val resolvedShiftLabel = eval.matchedShift?.displayLabel?.takeIf { it.isNotBlank() } ?: meta.shiftLabel
+        val updatedMeta = meta.copy(
+            checkOut = nowClock,
+            shiftLabel = resolvedShiftLabel,
+            lateMinutes = eval.lateMinutes,
+            workedMinutes = eval.workedMinutes,
+            earlyOutMinutes = eval.earlyOutMinutes,
+            otHours = eval.otHours,
+            autoCalculated = true
+        )
+        markCompanyAttendance(resolvedDept, emp, rec.dateKey, eval.status, updatedMeta)
+        val statusText = CompanyAttendanceHelpers.statusShortLabel(eval.status)
+        notify("${emp.name} — Out $nowClock • $statusText (${eval.summaryReason})")
+    }
+
+    private fun executeAutoAttendancePunch(
+        emp: TuitionStudentEntity,
+        sourceTag: String,
+        dateKey: String,
+        explicitShiftHint: String,
+        nowMillis: Long
+    ): String {
+        val deptMap = tuitionClasses.value.associateBy { it.id }
+        val preferredDeptIds = TuitionHelpers.parseEnrolledClassIds(emp.enrolledClassIds)
+        val candidates = AttendanceAutoCalculator.buildCandidateShifts(
+            departments = tuitionClasses.value,
+            customShifts = customShifts.value,
+            preferredDeptIds = preferredDeptIds
+        )
+        val rules = attendanceAutoRules.value
+        val nowClock = CompanyAttendanceHelpers.formatClockHHmm(nowMillis)
         val todayRecs = tuitionAttendance.value
             .filter { it.studentId == emp.id && it.dateKey == dateKey }
             .sortedBy { CompanyAttendanceHelpers.parseMeta(it.note).shiftNo }
@@ -2429,42 +2545,81 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val lastRec = todayRecs.lastOrNull()
         val lastMeta = lastRec?.let { CompanyAttendanceHelpers.parseMeta(it.note) }
 
-        val targetMeta: CompanyAttendanceMeta
-        val targetStatus: String
-        val msg: String
-
-        if (lastRec == null) {
-            targetStatus = CompanyAttendanceHelpers.STATUS_PRESENT
-            targetMeta = CompanyAttendanceMeta(
-                checkIn = nowClock,
-                shiftNo = 1,
-                shiftLabel = shiftLabel.ifBlank { empDept?.schedule.orEmpty() },
-                remark = sourceTag
-            )
-            msg = "${emp.name} (${emp.studentCode}) — Checked In $nowClock ($sourceTag) ✓"
-        } else if (lastMeta != null && lastMeta.checkOut.isBlank() &&
+        // If employee has an open shift today without Check-Out -> auto Check-Out & compute Worked Hours / OT / Half-Day
+        if (lastRec != null && lastMeta != null && lastMeta.checkOut.isBlank() &&
             (lastRec.status == CompanyAttendanceHelpers.STATUS_PRESENT ||
                 lastRec.status == CompanyAttendanceHelpers.STATUS_LATE ||
                 lastRec.status == CompanyAttendanceHelpers.STATUS_HALF_DAY)
         ) {
-            targetStatus = lastRec.status
-            targetMeta = lastMeta.copy(checkOut = nowClock)
-            msg = "${emp.name} (${emp.studentCode}) — Shift #${lastMeta.shiftNo} Checked Out $nowClock ✓"
-        } else {
-            val nextShiftNo = ((lastMeta?.shiftNo ?: 1) + 1).coerceAtMost(9)
-            targetStatus = CompanyAttendanceHelpers.STATUS_PRESENT
-            targetMeta = CompanyAttendanceMeta(
-                checkIn = nowClock,
-                shiftNo = nextShiftNo,
-                shiftLabel = shiftLabel.ifBlank { empDept?.schedule.orEmpty() },
-                remark = sourceTag
+            val existingDept = deptMap[lastRec.classId]
+            val explicitShift = AttendanceAutoCalculator.parseShiftSchedule(
+                schedule = lastMeta.shiftLabel.ifBlank { existingDept?.schedule },
+                deptId = existingDept?.id ?: lastRec.classId,
+                shiftName = existingDept?.name.orEmpty()
             )
-            msg = "${emp.name} (${emp.studentCode}) — Shift #$nextShiftNo Checked In $nowClock ✓"
+            val eval = AttendanceAutoCalculator.evaluate(
+                checkInHHmm = lastMeta.checkIn.ifBlank { nowClock },
+                checkOutHHmm = nowClock,
+                explicitShift = explicitShift,
+                candidateShifts = candidates,
+                rules = rules
+            )
+            val resolvedDept = eval.matchedShift?.deptId?.takeIf { it.isNotBlank() }?.let { deptMap[it] } ?: existingDept
+            val resolvedShiftLabel = eval.matchedShift?.displayLabel?.takeIf { it.isNotBlank() } ?: lastMeta.shiftLabel
+            val outMeta = lastMeta.copy(
+                checkOut = nowClock,
+                shiftLabel = resolvedShiftLabel,
+                lateMinutes = eval.lateMinutes,
+                workedMinutes = eval.workedMinutes,
+                earlyOutMinutes = eval.earlyOutMinutes,
+                otHours = eval.otHours,
+                autoCalculated = true
+            )
+            markCompanyAttendance(resolvedDept, emp, dateKey, eval.status, outMeta)
+            val statusTxt = CompanyAttendanceHelpers.statusShortLabel(eval.status)
+            return "${emp.name} — Out $nowClock • $statusTxt (${eval.summaryReason})"
         }
 
-        faceIdCooldownGuard.recordMarked(emp.id, now)
-        markCompanyAttendance(empDept, emp, dateKey, targetStatus, targetMeta)
-        onFeedback(msg, false)
+        // New Check-In (Shift 1 or next Shift #2/#3...) -> auto-detect shift & compute Present / Late / Half-Day!
+        val nextShiftNo = if (lastRec == null) 1 else ((lastMeta?.shiftNo ?: 1) + 1).coerceAtMost(9)
+        val explicitShift = explicitShiftHint.takeIf { it.isNotBlank() }?.let { hint ->
+            val matchedDept = tuitionClasses.value.firstOrNull {
+                it.schedule.equals(hint, ignoreCase = true) || it.name.equals(hint, ignoreCase = true)
+            }
+            AttendanceAutoCalculator.parseShiftSchedule(
+                schedule = matchedDept?.schedule ?: hint,
+                deptId = matchedDept?.id.orEmpty(),
+                shiftName = matchedDept?.name.orEmpty()
+            )
+        }
+        val eval = AttendanceAutoCalculator.evaluate(
+            checkInHHmm = nowClock,
+            checkOutHHmm = "",
+            explicitShift = explicitShift,
+            candidateShifts = candidates,
+            rules = rules
+        )
+        val resolvedDept = eval.matchedShift?.deptId?.takeIf { it.isNotBlank() }?.let { deptMap[it] }
+            ?: preferredDeptIds.firstOrNull()?.let { deptMap[it] }
+        val resolvedShiftLabel = eval.matchedShift?.displayLabel?.takeIf { it.isNotBlank() }
+            ?: resolvedDept?.let { d -> if (d.schedule.isNotBlank()) "${d.name} (${d.schedule})" else d.name }
+            ?: explicitShiftHint
+
+        val inMeta = CompanyAttendanceMeta(
+            checkIn = nowClock,
+            shiftNo = nextShiftNo,
+            shiftLabel = resolvedShiftLabel,
+            remark = sourceTag,
+            lateMinutes = eval.lateMinutes,
+            workedMinutes = 0,
+            earlyOutMinutes = 0,
+            otHours = 0.0,
+            autoCalculated = true
+        )
+        markCompanyAttendance(resolvedDept, emp, dateKey, eval.status, inMeta)
+        val statusTxt = CompanyAttendanceHelpers.statusShortLabel(eval.status)
+        val shiftTag = resolvedShiftLabel.ifBlank { "Shift #$nextShiftNo" }
+        return "${emp.name} — $statusTxt • $shiftTag ($nowClock • ${eval.summaryReason})"
     }
 
     fun importCompanyAttendanceSpreadsheet(bytes: ByteArray, fileName: String) {
@@ -2547,14 +2702,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val deptMap = tuitionClasses.value.associateBy { it.id }
-        val inTime = if (status == CompanyAttendanceHelpers.STATUS_PRESENT || status == CompanyAttendanceHelpers.STATUS_LATE) {
-            CompanyAttendanceHelpers.formatClockHHmm(now)
-        } else ""
-        val encodedMeta = CompanyAttendanceHelpers.encodeMeta(CompanyAttendanceMeta(checkIn = inTime))
+        val rules = attendanceAutoRules.value
+        val isWorkingStatus = status == CompanyAttendanceHelpers.STATUS_PRESENT ||
+            status == CompanyAttendanceHelpers.STATUS_LATE ||
+            status == CompanyAttendanceHelpers.STATUS_HALF_DAY
+        val inTime = if (isWorkingStatus) CompanyAttendanceHelpers.formatClockHHmm(now) else ""
+        val explicitDeptShift = dept?.let { d ->
+            AttendanceAutoCalculator.parseShiftSchedule(d.schedule, deptId = d.id, shiftName = d.name)
+        }
         viewModelScope.launch {
             val batch = pending.map { emp ->
-                val resolvedDept = dept ?: TuitionHelpers.parseEnrolledClassIds(emp.enrolledClassIds)
-                    .firstOrNull()?.let { deptMap[it] }
+                val prefIds = TuitionHelpers.parseEnrolledClassIds(emp.enrolledClassIds)
+                val candidates = AttendanceAutoCalculator.buildCandidateShifts(
+                    departments = tuitionClasses.value,
+                    customShifts = customShifts.value,
+                    preferredDeptIds = prefIds
+                )
+                val eval = if (status == CompanyAttendanceHelpers.STATUS_PRESENT && inTime.isNotBlank()) {
+                    AttendanceAutoCalculator.evaluate(
+                        checkInHHmm = inTime,
+                        checkOutHHmm = "",
+                        explicitShift = explicitDeptShift,
+                        candidateShifts = candidates,
+                        rules = rules
+                    )
+                } else null
+                val resolvedDept = eval?.matchedShift?.deptId?.takeIf { it.isNotBlank() }?.let { deptMap[it] }
+                    ?: dept
+                    ?: prefIds.firstOrNull()?.let { deptMap[it] }
+                val finalStatus = eval?.status ?: status
+                val shiftLabel = eval?.matchedShift?.displayLabel
+                    ?: resolvedDept?.let { d -> if (d.schedule.isNotBlank()) "${d.name} (${d.schedule})" else d.name }
+                    ?: ""
+                val meta = CompanyAttendanceMeta(
+                    checkIn = inTime,
+                    shiftNo = 1,
+                    shiftLabel = shiftLabel,
+                    lateMinutes = eval?.lateMinutes ?: 0,
+                    autoCalculated = eval != null
+                )
                 TuitionAttendanceEntity(
                     id = CompanyAttendanceHelpers.attendanceRecordId(sid, emp.id, dateKey, 1),
                     shopId = sid,
@@ -2564,14 +2750,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     studentCode = emp.studentCode,
                     studentName = emp.name,
                     dateKey = dateKey,
-                    status = status,
+                    status = finalStatus,
                     markedAt = now,
-                    note = encodedMeta,
+                    note = CompanyAttendanceHelpers.encodeMeta(meta),
                     syncStatus = SyncStatus.PENDING
                 )
             }
             db.tuitionDao().upsertAttendanceBatch(batch)
-            notify("Marked ${batch.size} as ${CompanyAttendanceHelpers.statusShortLabel(status)} ✓")
+            if (status == CompanyAttendanceHelpers.STATUS_PRESENT) {
+                val pCnt = batch.count { it.status == CompanyAttendanceHelpers.STATUS_PRESENT }
+                val lCnt = batch.count { it.status == CompanyAttendanceHelpers.STATUS_LATE }
+                val hCnt = batch.count { it.status == CompanyAttendanceHelpers.STATUS_HALF_DAY }
+                val breakdown = buildList {
+                    if (pCnt > 0) add("$pCnt Present")
+                    if (lCnt > 0) add("$lCnt Late")
+                    if (hCnt > 0) add("$hCnt Half-Day")
+                }.joinToString(", ")
+                notify("Auto-marked ${batch.size} ($breakdown) ✓")
+            } else {
+                notify("Marked ${batch.size} as ${CompanyAttendanceHelpers.statusShortLabel(status)} ✓")
+            }
         }
     }
 

@@ -1,9 +1,9 @@
 {
   "app": "ZELVO",
-  "version": "1.15.1",
-  "versionCode": 29,
-  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.15.1/ZELVO.apk",
+  "version": "1.16.0",
+  "versionCode": 30,
+  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.16.0/ZELVO.apk",
   "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
-  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.15.1",
-  "notes": "New App Icon & Brand Name: BILLQIVA — All Business. One System. Smart Delta Patch updates (~3-5 MB) from v1.15.0."
+  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.16.0",
+  "notes": "v1.16.0: Auto-Calculated Attendance (auto Shift detection including 3-shift & overnight, auto Present/Late/Half-Day/Worked Hours/OT & Rules) + Full Itemized Purchase Orders (view items, search by item, Pay PO Due, Return/Cancel PO, PDF/Share, auto cost sync) + Bills item preview & Expenses search."
 }

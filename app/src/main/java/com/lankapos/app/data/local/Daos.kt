@@ -190,6 +190,9 @@ interface ProductDao {
     @Query("UPDATE products SET stockQty = stockQty + :delta, soldCount = soldCount + :soldDelta, updatedAt = :now, syncStatus = 'PENDING' WHERE id = :productId")
     suspend fun adjustStock(productId: String, delta: Double, soldDelta: Double, now: Long)
 
+    @Query("UPDATE products SET purchasePriceCents = :costCents, updatedAt = :now, syncStatus = 'PENDING' WHERE id = :productId")
+    suspend fun updatePurchasePrice(productId: String, costCents: Long, now: Long)
+
     @Query("UPDATE products SET isDeleted = 1, updatedAt = :now, syncStatus = 'PENDING' WHERE id = :id")
     suspend fun softDelete(id: String, now: Long)
 
@@ -339,6 +342,12 @@ interface SaleDao {
 interface PurchaseDao {
     @Query("SELECT * FROM purchases WHERE shopId = :shopId ORDER BY createdAt DESC LIMIT 200")
     fun observePurchases(shopId: String): Flow<List<PurchaseEntity>>
+
+    @Query("SELECT * FROM purchase_items WHERE shopId = :shopId")
+    fun observeAllPurchaseItems(shopId: String): Flow<List<PurchaseItemEntity>>
+
+    @Query("SELECT * FROM purchases WHERE shopId = :shopId AND supplierId = :supplierId AND status = 'CONFIRMED' AND outstandingCents > 0 ORDER BY createdAt ASC")
+    suspend fun getUnpaidPurchasesForSupplier(shopId: String, supplierId: String): List<PurchaseEntity>
 
     @Query("SELECT * FROM purchase_items WHERE purchaseId = :purchaseId")
     suspend fun getItems(purchaseId: String): List<PurchaseItemEntity>

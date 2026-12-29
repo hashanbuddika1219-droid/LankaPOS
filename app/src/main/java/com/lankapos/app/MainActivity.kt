@@ -136,6 +136,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
     val customDepartments by vm.customDepartments.collectAsStateWithLifecycle()
     val customDesignations by vm.customDesignations.collectAsStateWithLifecycle()
     val faceProfiles by vm.faceProfiles.collectAsStateWithLifecycle()
+    val attendanceAutoRules by vm.attendanceAutoRules.collectAsStateWithLifecycle()
 
     val snackbar = remember { SnackbarHostState() }
     var tab by remember { mutableIntStateOf(0) } // 0=Dashboard, 1=POS/Attendance, 2=Inventory/Classes, 3=Customers/Students, 4=More
@@ -431,12 +432,16 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             attendance = tuitionAttendance,
                             customShifts = customShifts,
                             faceProfiles = faceProfiles,
+                            autoRules = attendanceAutoRules,
                             initialSubTab = companySubTab,
                             initialDeptId = companyFocusDeptId,
                             onOpenDepartments = { tab = 2 },
                             onOpenEmployees = { tab = 3 },
                             onAddCustomShift = vm::addCustomShift,
                             onRemoveCustomShift = vm::removeCustomShift,
+                            onSaveAutoRules = vm::saveAttendanceAutoRules,
+                            onAutoPunch = vm::autoPunchEmployee,
+                            onAutoCheckout = vm::autoCheckoutAttendanceRecord,
                             onMarkAttendance = vm::markCompanyAttendance,
                             onBulkMarkStatus = vm::bulkMarkCompanyAttendance,
                             onMarkByQrOrFace = vm::markAttendanceByQrOrFace,
@@ -713,14 +718,22 @@ private fun ZelvoRoot(vm: MainViewModel) {
                         )
                         MoreRoute.SUPPLIERS -> {
                             val pickerProds by vm.pickerProducts.collectAsStateWithLifecycle()
+                            val poItems by vm.purchaseItems.collectAsStateWithLifecycle()
                             SuppliersAndPurchasesScreen(
-                                shop = curShop, suppliers = suppliers, purchases = purchases, products = pickerProds,
+                                shop = curShop,
+                                suppliers = suppliers,
+                                purchases = purchases,
+                                purchaseItems = poItems,
+                                products = pickerProds,
                                 onBack = { moreRoute = MoreRoute.HUB },
                                 onSaveSupplier = vm::saveSupplier,
                                 onDeleteSupplier = vm::deleteSupplier,
                                 onPaySupplier = vm::paySupplierDebt,
+                                onPayPurchase = vm::payPurchaseOrder,
                                 onCreatePurchase = vm::createPurchase,
-                                onReceivePo = vm::receivePo
+                                onReceivePo = vm::receivePo,
+                                onReturnOrCancelPo = vm::returnOrCancelPurchase,
+                                onNotify = vm::notify
                             )
                         }
                         MoreRoute.DRAWER -> ExpensesAndDrawerScreen(

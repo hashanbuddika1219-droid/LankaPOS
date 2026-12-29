@@ -317,7 +317,7 @@ object ReceiptAndReportExporter {
         val summaryHeaders = listOf(
             "Emp No", "Employee Name", "Department", "Designation",
             "Shifts", "Present", "Late", "Half Day", "Leave", "Absent",
-            "Payable Days", "OT Hours", "Attendance %"
+            "Payable Days", "Worked (hrs)", "Late (min)", "OT Hours", "Attendance %"
         ) + dates.map { it.takeLast(5) }
 
         val summaryRows = employees.map { emp ->
@@ -330,6 +330,7 @@ object ReceiptAndReportExporter {
                 .joinToString(", ")
                 .ifBlank { empRecords.firstOrNull()?.className.orEmpty() }
             val byDate = empRecords.groupBy { it.dateKey }
+            val workedHrs = summary.totalWorkedMinutes / 60.0
             listOf(
                 emp.studentCode,
                 emp.name,
@@ -342,6 +343,8 @@ object ReceiptAndReportExporter {
                 summary.leaveDays.toString(),
                 summary.absentDays.toString(),
                 com.lankapos.app.core.CompanyAttendanceHelpers.formatDays(summary.payableDays),
+                if (workedHrs > 0.0) com.lankapos.app.core.CompanyAttendanceHelpers.formatHours(workedHrs) else "0",
+                summary.totalLateMinutes.toString(),
                 com.lankapos.app.core.CompanyAttendanceHelpers.formatHours(summary.totalOtHours),
                 "${summary.attendancePercent}%"
             ) + dates.map { dk ->
@@ -354,7 +357,7 @@ object ReceiptAndReportExporter {
             }
         }
 
-        val dailyHeaders = listOf("Date", "Emp No", "Employee Name", "Department", "Shift No", "Shift", "Status", "Check-In", "Check-Out", "OT Hours", "Remarks")
+        val dailyHeaders = listOf("Date", "Emp No", "Employee Name", "Department", "Shift No", "Shift", "Status", "Check-In", "Check-Out", "Late (min)", "Worked (hrs)", "OT Hours", "Remarks")
         val dailyRows = rangeAtt
             .sortedWith(compareBy<TuitionAttendanceEntity> { it.dateKey }.thenBy { it.studentName }.thenBy { com.lankapos.app.core.CompanyAttendanceHelpers.parseMeta(it.note).shiftNo })
             .map { rec ->
@@ -369,6 +372,8 @@ object ReceiptAndReportExporter {
                     com.lankapos.app.core.CompanyAttendanceHelpers.statusShortLabel(rec.status),
                     meta.checkIn,
                     meta.checkOut,
+                    if (meta.lateMinutes > 0) meta.lateMinutes.toString() else "",
+                    if (meta.workedMinutes > 0) com.lankapos.app.core.CompanyAttendanceHelpers.formatHours(meta.workedMinutes / 60.0) else "",
                     if (meta.otHours > 0.0) com.lankapos.app.core.CompanyAttendanceHelpers.formatHours(meta.otHours) else "",
                     meta.remark
                 )
@@ -376,8 +381,8 @@ object ReceiptAndReportExporter {
 
         val bytes = com.lankapos.app.core.SpreadsheetCodec.writeMultiSheetXlsx(
             listOf(
-                com.lankapos.app.core.XlsxSheet("Attendance Summary", summaryHeaders, summaryRows, numericColumns = setOf(4, 5, 6, 7, 8, 9, 10, 11)),
-                com.lankapos.app.core.XlsxSheet("Daily Shift Log", dailyHeaders, dailyRows, numericColumns = setOf(4, 9))
+                com.lankapos.app.core.XlsxSheet("Attendance Summary", summaryHeaders, summaryRows, numericColumns = setOf(4, 5, 6, 7, 8, 9, 10, 11, 12, 13)),
+                com.lankapos.app.core.XlsxSheet("Daily Shift Log", dailyHeaders, dailyRows, numericColumns = setOf(4, 9, 10, 11))
             )
         )
         val safeComp = companyName.replace(Regex("[^A-Za-z0-9_-]"), "_").take(22).ifBlank { "Company" }
@@ -426,13 +431,15 @@ object ReceiptAndReportExporter {
                 listOf("Half Day", summary.halfDays.toString()),
                 listOf("Leave", summary.leaveDays.toString()),
                 listOf("Absent", summary.absentDays.toString()),
+                listOf("Total Worked Hours", com.lankapos.app.core.CompanyAttendanceHelpers.formatHours(summary.totalWorkedMinutes / 60.0)),
+                listOf("Total Late Minutes", summary.totalLateMinutes.toString()),
                 listOf("Total OT Hours", com.lankapos.app.core.CompanyAttendanceHelpers.formatHours(summary.totalOtHours)),
                 listOf("Attendance %", "${summary.attendancePercent}%")
             )
         )
         val detailSheet = com.lankapos.app.core.XlsxSheet(
             name = "Daily Log",
-            headers = listOf("Date", "Shift No", "Shift", "Department", "Status", "Check-In", "Check-Out", "OT Hours", "Remarks"),
+            headers = listOf("Date", "Shift No", "Shift", "Department", "Status", "Check-In", "Check-Out", "Late (min)", "Worked (hrs)", "OT Hours", "Remarks"),
             rows = empRecords.map { rec ->
                 val meta = com.lankapos.app.core.CompanyAttendanceHelpers.parseMeta(rec.note)
                 listOf(
@@ -443,11 +450,13 @@ object ReceiptAndReportExporter {
                     com.lankapos.app.core.CompanyAttendanceHelpers.statusShortLabel(rec.status),
                     meta.checkIn,
                     meta.checkOut,
+                    if (meta.lateMinutes > 0) meta.lateMinutes.toString() else "",
+                    if (meta.workedMinutes > 0) com.lankapos.app.core.CompanyAttendanceHelpers.formatHours(meta.workedMinutes / 60.0) else "",
                     if (meta.otHours > 0.0) com.lankapos.app.core.CompanyAttendanceHelpers.formatHours(meta.otHours) else "",
                     meta.remark
                 )
             },
-            numericColumns = setOf(1, 7)
+            numericColumns = setOf(1, 7, 8, 9)
         )
         val bytes = com.lankapos.app.core.SpreadsheetCodec.writeMultiSheetXlsx(listOf(overviewSheet, detailSheet))
         val safeEmp = "${employee.studentCode}_${employee.name}".replace(Regex("[^A-Za-z0-9_-]"), "_").take(26)
@@ -1318,6 +1327,78 @@ object ReceiptAndReportExporter {
             }
         }
         return exportPdfReport(context, "${shop.name} — Customer Statement", customer.name, rows)
+    }
+
+    fun exportPurchaseOrderPdf(
+        context: Context,
+        shop: ShopEntity,
+        po: PurchaseEntity,
+        items: List<PurchaseItemEntity>
+    ): Result<Boolean> {
+        val cur = shop.currency
+        val kpis = listOf(
+            "PO Number" to po.purchaseNumber,
+            "Status" to po.status,
+            "Total" to Money.format(po.totalCents, cur),
+            "Balance Due" to Money.format(po.outstandingCents, cur)
+        )
+        val itemRows = items.mapIndexed { idx, it ->
+            listOf(
+                (idx + 1).toString(),
+                it.productName,
+                Money.formatQty(it.qty),
+                Money.format(it.unitCostCents, cur),
+                Money.format(it.totalCents, cur)
+            )
+        }
+        val summaryRows = listOfNotNull(
+            listOf("Supplier", po.supplierName),
+            listOf("Date", Money.formatDateTime(po.createdAt, shop.timeZone)),
+            listOf("Total Amount", Money.format(po.totalCents, cur)),
+            listOf("Paid Amount", Money.format(po.paidCents, cur)),
+            listOf("Balance Due", Money.format(po.outstandingCents, cur)),
+            po.notes.takeIf { it.isNotBlank() }?.let { listOf("Notes / Ref", it) }
+        )
+        return exportStructuredReportPdf(
+            context = context,
+            shopName = shop.name,
+            reportTitle = "Purchase Order — ${po.purchaseNumber}",
+            periodLabel = Money.formatDate(po.createdAt),
+            filterSummary = "Supplier: ${po.supplierName}",
+            kpis = kpis,
+            sections = listOf(
+                Triple("Purchased Items (${items.size})", listOf("#", "Item Name", "Qty", "Unit Cost", "Line Total"), itemRows),
+                Triple("Payment & Order Summary", listOf("Field", "Details"), summaryRows)
+            ),
+            fileBaseName = "BILLQIVA-${po.purchaseNumber}-${po.supplierName}"
+        )
+    }
+
+    fun sharePurchaseOrderText(
+        context: Context,
+        shop: ShopEntity,
+        po: PurchaseEntity,
+        items: List<PurchaseItemEntity>
+    ): Result<Unit> {
+        val cur = shop.currency
+        val text = buildString {
+            appendLine("*${shop.name} — Purchase Order*")
+            appendLine("${po.purchaseNumber} • ${po.status}")
+            appendLine("Supplier: ${po.supplierName}")
+            appendLine("Date: ${Money.formatDateTime(po.createdAt, shop.timeZone)}")
+            if (po.notes.isNotBlank()) appendLine("Note: ${po.notes}")
+            appendLine("--------------------------------")
+            items.forEachIndexed { idx, it ->
+                appendLine("${idx + 1}. ${it.productName}")
+                appendLine("   ${Money.formatQty(it.qty)} × ${Money.format(it.unitCostCents, cur)} = ${Money.format(it.totalCents, cur)}")
+            }
+            appendLine("--------------------------------")
+            appendLine("Total: *${Money.format(po.totalCents, cur)}*")
+            appendLine("Paid: ${Money.format(po.paidCents, cur)}")
+            if (po.outstandingCents > 0L) appendLine("Balance Due: *${Money.format(po.outstandingCents, cur)}*")
+            appendLine("Powered by BILLQIVA")
+        }
+        return shareWhatsAppText(context, text, "Share ${po.purchaseNumber}")
     }
 
     private suspend fun buildBackupJson(db: LankaPosDatabase, shopId: String): Pair<JSONObject, String> {

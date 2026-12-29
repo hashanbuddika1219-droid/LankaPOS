@@ -66,6 +66,11 @@ class AppPreferences(private val context: Context) {
         val CUSTOM_SHIFTS = stringSetPreferencesKey("custom_shifts")
         val CUSTOM_DEPARTMENTS = stringSetPreferencesKey("custom_departments")
         val CUSTOM_DESIGNATIONS = stringSetPreferencesKey("custom_designations")
+        // Attendance auto-calculation rules
+        val ATT_GRACE_MIN = stringPreferencesKey("att_grace_min")
+        val ATT_HALF_DAY_LATE_MIN = stringPreferencesKey("att_half_day_late_min")
+        val ATT_MIN_FULL_PCT = stringPreferencesKey("att_min_full_pct")
+        val ATT_OT_GRACE_MIN = stringPreferencesKey("att_ot_grace_min")
     }
 
     val languageFlow: Flow<AppLanguage> = context.lankaDataStore.data.map {
@@ -92,6 +97,14 @@ class AppPreferences(private val context: Context) {
     }
     val customDesignationsFlow: Flow<List<String>> = context.lankaDataStore.data.map {
         (it[Keys.CUSTOM_DESIGNATIONS] ?: emptySet()).filter { s -> s.isNotBlank() }.sorted()
+    }
+    val attendanceAutoRulesFlow: Flow<com.lankapos.app.core.AttendanceAutoRules> = context.lankaDataStore.data.map { p ->
+        com.lankapos.app.core.AttendanceAutoRules(
+            graceMinutes = (p[Keys.ATT_GRACE_MIN]?.toIntOrNull() ?: 15).coerceIn(0, 90),
+            halfDayLateMinutes = (p[Keys.ATT_HALF_DAY_LATE_MIN]?.toIntOrNull() ?: 120).coerceIn(30, 360),
+            minFullDayWorkPercent = (p[Keys.ATT_MIN_FULL_PCT]?.toIntOrNull() ?: 60).coerceIn(30, 90),
+            otGraceMinutes = (p[Keys.ATT_OT_GRACE_MIN]?.toIntOrNull() ?: 15).coerceIn(5, 90)
+        )
     }
 
     val barcodeLabelConfigFlow: Flow<com.lankapos.app.core.BarcodeLabelConfig> = context.lankaDataStore.data.map { p ->
@@ -269,6 +282,15 @@ class AppPreferences(private val context: Context) {
         context.lankaDataStore.edit { prefs ->
             val cur = prefs[Keys.CUSTOM_DESIGNATIONS] ?: emptySet()
             prefs[Keys.CUSTOM_DESIGNATIONS] = cur.filterNot { it.equals(clean, ignoreCase = true) }.toSet()
+        }
+    }
+
+    suspend fun saveAttendanceAutoRules(rules: com.lankapos.app.core.AttendanceAutoRules) {
+        context.lankaDataStore.edit { prefs ->
+            prefs[Keys.ATT_GRACE_MIN] = rules.graceMinutes.coerceIn(0, 90).toString()
+            prefs[Keys.ATT_HALF_DAY_LATE_MIN] = rules.halfDayLateMinutes.coerceIn(30, 360).toString()
+            prefs[Keys.ATT_MIN_FULL_PCT] = rules.minFullDayWorkPercent.coerceIn(30, 90).toString()
+            prefs[Keys.ATT_OT_GRACE_MIN] = rules.otGraceMinutes.coerceIn(5, 90).toString()
         }
     }
 }

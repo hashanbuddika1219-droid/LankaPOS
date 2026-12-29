@@ -587,14 +587,29 @@ fun CompanyAttendanceDashboardScreen(
                 val deptEmps = remember(employees, dept.id) {
                     employees.filter { dept.id in TuitionHelpers.parseEnrolledClassIds(it.enrolledClassIds) }
                 }
-                val deptOnDuty = remember(deptEmps, todayByEmp) {
-                    deptEmps.count { emp ->
-                        todayByEmp[emp.id].orEmpty().any {
-                            it.status == CompanyAttendanceHelpers.STATUS_PRESENT || it.status == CompanyAttendanceHelpers.STATUS_LATE
-                        }
-                    }
+                val shiftCheckedInToday = remember(todayRecs, dept.id) {
+                    todayRecs.filter {
+                        it.classId == dept.id && (
+                            it.status == CompanyAttendanceHelpers.STATUS_PRESENT ||
+                                it.status == CompanyAttendanceHelpers.STATUS_LATE ||
+                                it.status == CompanyAttendanceHelpers.STATUS_HALF_DAY
+                            )
+                    }.map { it.studentId }.distinct().size
                 }
-                val pct = if (deptEmps.isEmpty()) 0f else (deptOnDuty.toFloat() / deptEmps.size.toFloat()).coerceIn(0f, 1f)
+                val deptOnDuty = remember(deptEmps, todayByEmp, shiftCheckedInToday) {
+                    if (deptEmps.isNotEmpty()) {
+                        deptEmps.count { emp ->
+                            todayByEmp[emp.id].orEmpty().any {
+                                it.status == CompanyAttendanceHelpers.STATUS_PRESENT ||
+                                    it.status == CompanyAttendanceHelpers.STATUS_LATE ||
+                                    it.status == CompanyAttendanceHelpers.STATUS_HALF_DAY
+                            }
+                        }
+                    } else shiftCheckedInToday
+                }
+                val isRotatingShift = deptEmps.isEmpty()
+                val denominator = if (isRotatingShift) employees.size.coerceAtLeast(1) else deptEmps.size.coerceAtLeast(1)
+                val pct = (deptOnDuty.toFloat() / denominator.toFloat()).coerceIn(0f, 1f)
                 PosCard(onClick = { onOpenDailyAttendance(dept.id) }) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -610,16 +625,21 @@ fun CompanyAttendanceDashboardScreen(
                                     )
                                 }
                             }
-                            if (deptEmps.isNotEmpty() && deptOnDuty == deptEmps.size) {
-                                StatusBadge("$deptOnDuty / ${deptEmps.size}", EmeraldPay, EmeraldBg)
-                            } else {
-                                NeutralBadge("$deptOnDuty / ${deptEmps.size}")
+                            when {
+                                isRotatingShift && deptOnDuty > 0 ->
+                                    StatusBadge("$deptOnDuty Checked In", EmeraldPay, EmeraldBg)
+                                isRotatingShift ->
+                                    NeutralBadge("Rotating • 0")
+                                deptOnDuty == deptEmps.size ->
+                                    StatusBadge("$deptOnDuty / ${deptEmps.size}", EmeraldPay, EmeraldBg)
+                                else ->
+                                    NeutralBadge("$deptOnDuty / ${deptEmps.size}")
                             }
                         }
                         LinearProgressIndicator(
                             progress = { pct },
                             modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)),
-                            color = if (pct >= 0.8f) EmeraldPay else BrandBlue,
+                            color = if (deptOnDuty > 0 && (isRotatingShift || pct >= 0.8f)) EmeraldPay else BrandBlue,
                             trackColor = MaterialTheme.colorScheme.surfaceVariant
                         )
                     }
@@ -672,12 +692,16 @@ fun CompanyDailyAttendanceScreen(
     attendance: List<TuitionAttendanceEntity>,
     customShifts: List<String>,
     faceProfiles: List<FaceProfileRecord>,
+    autoRules: AttendanceAutoRules = AttendanceAutoRules(),
     initialSubTab: Int = 0,
     initialDeptId: String = "",
     onOpenDepartments: () -> Unit,
     onOpenEmployees: () -> Unit,
     onAddCustomShift: (String) -> Unit,
     onRemoveCustomShift: (String) -> Unit,
+    onSaveAutoRules: (AttendanceAutoRules) -> Unit = {},
+    onAutoPunch: (TuitionStudentEntity, String, String) -> Unit = { _, _, _ -> },
+    onAutoCheckout: (TuitionStudentEntity, TuitionAttendanceEntity) -> Unit = { _, _ -> },
     onMarkAttendance: (TuitionClassEntity?, TuitionStudentEntity, String, String, CompanyAttendanceMeta) -> Unit,
     onBulkMarkStatus: (TuitionClassEntity?, List<TuitionStudentEntity>, Set<String>, String, String) -> Unit,
     onMarkByQrOrFace: (String, String, String, String, (String, Boolean) -> Unit) -> Unit,
@@ -728,14 +752,35 @@ fun CompanyDailyAttendanceScreen(
     var historyEmployee by remember { mutableStateOf<TuitionStudentEntity?>(null) }
     var showQrScanner by remember { mutableStateOf(false) }
     var showFaceIdScanner by remember { mutableStateOf(false) }
+    var showAutoRulesDialog by remember { mutableStateOf(false) }
     var liveScanBanner by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var showAddShiftDialog by remember { mutableStateOf(false) }
     var pendingShiftAssignCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
 
-    val allShiftOptions = remember(customShifts) {
-        (customShifts + BusinessProfileCatalog.COMPANY_SHIFTS).distinctBy { it.lowercase() }.map { PosDropdownOption(it, it) }
+    val companyDeptShiftLabels = remember(departments) {
+        departments.mapNotNull { d ->
+            when {
+                d.name.isNotBlank() && d.schedule.isNotBlank() ->
+                    if (d.schedule.startsWith(d.name, ignoreCase = true)) d.schedule else "${d.name} (${d.schedule})"
+                d.schedule.isNotBlank() -> d.schedule
+                else -> null
+            }
+        }
+    }
+    val allShiftOptions = remember(companyDeptShiftLabels, customShifts) {
+        (companyDeptShiftLabels + customShifts + BusinessProfileCatalog.COMPANY_SHIFTS)
+            .distinctBy { it.lowercase() }
+            .map { PosDropdownOption(it, it) }
     }
     val customShiftSet = remember(customShifts) { customShifts.toSet() }
+    val allCandidateShifts = remember(departments, customShifts) {
+        AttendanceAutoCalculator.buildCandidateShifts(departments, customShifts)
+    }
+    val liveNowClock = remember(attendance.size, dateKey, subTab) { CompanyAttendanceHelpers.formatClockHHmm() }
+    val liveDetectedShift = remember(allCandidateShifts, autoRules, liveNowClock) {
+        val nowMin = AttendanceAutoCalculator.parseClockToMinutes(liveNowClock)
+        if (nowMin != null) AttendanceAutoCalculator.detectBestShift(nowMin, allCandidateShifts, autoRules) else null
+    }
 
     val attendanceImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -766,9 +811,13 @@ fun CompanyDailyAttendanceScreen(
             departments.map { d -> PosDropdownOption(d.id, d.name, d.schedule.ifBlank { d.teacherName }) }
     }
 
+    // If a rotating shift has 0 statically assigned employees, keep all employees visible so HR can punch anyone into that shift!
     val scopedEmployees = remember(employees, selectedDeptId) {
         if (selectedDeptId.isBlank()) employees
-        else employees.filter { selectedDeptId in TuitionHelpers.parseEnrolledClassIds(it.enrolledClassIds) }
+        else {
+            val enrolled = employees.filter { selectedDeptId in TuitionHelpers.parseEnrolledClassIds(it.enrolledClassIds) }
+            if (enrolled.isNotEmpty()) enrolled else employees
+        }
     }
 
     val dayByEmp = remember(attendance, dateKey) {
@@ -960,6 +1009,62 @@ fun CompanyDailyAttendanceScreen(
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                // Live Auto-Shift & Rules Status Banner
+                item {
+                    Surface(
+                        color = BrandBlueSoft,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, BrandBlue.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Default.AutoMode, null, tint = BrandBlueDark, modifier = Modifier.size(18.dp))
+                                Column {
+                                    Text(
+                                        liveDetectedShift?.displayLabel?.let { "Auto Shift: $it" } ?: "Auto Attendance Active",
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 12.sp,
+                                        color = BrandBlueDark,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        "Grace ${autoRules.graceMinutes}m • Half-Day >${autoRules.halfDayLateMinutes}m • OT >${autoRules.otGraceMinutes}m",
+                                        fontSize = 10.5.sp,
+                                        color = InkMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = { showAutoRulesDialog = true },
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, BrandBlue.copy(alpha = 0.35f))
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Default.Tune, null, tint = BrandBlueDark, modifier = Modifier.size(14.dp))
+                                    Text("Rules", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BrandBlueDark)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // QR Scan & AI Face ID Quick Bar
                 item {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1059,8 +1164,46 @@ fun CompanyDailyAttendanceScreen(
                         val empRecs = dayByEmp[emp.id].orEmpty()
                         val primaryRec = empRecs.firstOrNull()
                         val primaryMeta = remember(primaryRec?.note) { CompanyAttendanceHelpers.parseMeta(primaryRec?.note) }
+                        val lastRec = empRecs.lastOrNull()
+                        val lastMeta = remember(lastRec?.note) { CompanyAttendanceHelpers.parseMeta(lastRec?.note) }
+                        val hasOpenShift = lastRec != null && lastMeta.checkOut.isBlank() && (
+                            lastRec.status == CompanyAttendanceHelpers.STATUS_PRESENT ||
+                                lastRec.status == CompanyAttendanceHelpers.STATUS_LATE ||
+                                lastRec.status == CompanyAttendanceHelpers.STATUS_HALF_DAY
+                            )
                         val empDept = remember(emp.enrolledClassIds, deptMap, selectedDept) {
                             selectedDept ?: TuitionHelpers.parseEnrolledClassIds(emp.enrolledClassIds).firstOrNull()?.let { deptMap[it] }
+                        }
+
+                        // Helper to resolve best shift even on manual Present/Late/Half tap!
+                        fun buildManualShiftMeta(inTime: String): Pair<TuitionClassEntity?, CompanyAttendanceMeta> {
+                            val explicit = selectedDept?.let { d ->
+                                AttendanceAutoCalculator.parseShiftSchedule(d.schedule, deptId = d.id, shiftName = d.name)
+                            } ?: primaryMeta.shiftLabel.takeIf { it.isNotBlank() }?.let { lbl ->
+                                AttendanceAutoCalculator.parseShiftSchedule(lbl)
+                            }
+                            val eval = AttendanceAutoCalculator.evaluate(
+                                checkInHHmm = inTime,
+                                checkOutHHmm = primaryMeta.checkOut,
+                                explicitShift = explicit,
+                                candidateShifts = allCandidateShifts,
+                                rules = autoRules
+                            )
+                            val matchedDept = eval.matchedShift?.deptId?.takeIf { it.isNotBlank() }?.let { deptMap[it] } ?: empDept
+                            val label = primaryMeta.shiftLabel.ifBlank {
+                                eval.matchedShift?.displayLabel
+                                    ?: matchedDept?.let { d -> if (d.schedule.isNotBlank()) "${d.name} (${d.schedule})" else d.name }
+                                    ?: ""
+                            }
+                            return matchedDept to primaryMeta.copy(
+                                checkIn = inTime,
+                                shiftNo = 1,
+                                shiftLabel = label,
+                                lateMinutes = eval.lateMinutes,
+                                workedMinutes = eval.workedMinutes,
+                                earlyOutMinutes = eval.earlyOutMinutes,
+                                otHours = if (primaryMeta.checkOut.isNotBlank()) eval.otHours else primaryMeta.otHours
+                            )
                         }
 
                         PosCard {
@@ -1079,9 +1222,36 @@ fun CompanyDailyAttendanceScreen(
                                             Text(sub, fontSize = 11.5.sp, color = InkSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
-                                    if (primaryRec != null) {
-                                        val (fg, bg) = companyStatusColors(primaryRec.status)
-                                        StatusBadge(CompanyAttendanceHelpers.statusShortLabel(primaryRec.status), fg, bg)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Surface(
+                                            onClick = { onAutoPunch(emp, dateKey, selectedDept?.schedule.orEmpty()) },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (hasOpenShift) Color(0xFF0F172A) else BrandBlueSoft,
+                                            border = BorderStroke(1.dp, if (hasOpenShift) Color(0xFF0F172A) else BrandBlue.copy(alpha = 0.4f))
+                                        ) {
+                                            Row(
+                                                Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Icon(
+                                                    if (hasOpenShift) Icons.Default.Logout else Icons.Default.Bolt,
+                                                    null,
+                                                    tint = if (hasOpenShift) Color.White else BrandBlueDark,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Text(
+                                                    if (hasOpenShift) "Auto Out" else "Auto In",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = if (hasOpenShift) Color.White else BrandBlueDark
+                                                )
+                                            }
+                                        }
+                                        if (primaryRec != null) {
+                                            val (fg, bg) = companyStatusColors(primaryRec.status)
+                                            StatusBadge(CompanyAttendanceHelpers.statusShortLabel(primaryRec.status), fg, bg)
+                                        }
                                     }
                                 }
 
@@ -1089,25 +1259,28 @@ fun CompanyDailyAttendanceScreen(
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                     AttendanceStatusPill(s.present, primaryRec?.status == CompanyAttendanceHelpers.STATUS_PRESENT, EmeraldPay, Modifier.weight(1f)) {
                                         val inTime = primaryMeta.checkIn.ifBlank { CompanyAttendanceHelpers.formatClockHHmm() }
-                                        onMarkAttendance(empDept, emp, dateKey, CompanyAttendanceHelpers.STATUS_PRESENT, primaryMeta.copy(checkIn = inTime, shiftNo = 1, shiftLabel = primaryMeta.shiftLabel.ifBlank { empDept?.schedule.orEmpty() }))
+                                        val (deptHit, metaHit) = buildManualShiftMeta(inTime)
+                                        onMarkAttendance(deptHit, emp, dateKey, CompanyAttendanceHelpers.STATUS_PRESENT, metaHit)
                                     }
                                     AttendanceStatusPill(s.late, primaryRec?.status == CompanyAttendanceHelpers.STATUS_LATE, AmberWarn, Modifier.weight(0.85f)) {
                                         val inTime = primaryMeta.checkIn.ifBlank { CompanyAttendanceHelpers.formatClockHHmm() }
-                                        onMarkAttendance(empDept, emp, dateKey, CompanyAttendanceHelpers.STATUS_LATE, primaryMeta.copy(checkIn = inTime, shiftNo = 1, shiftLabel = primaryMeta.shiftLabel.ifBlank { empDept?.schedule.orEmpty() }))
+                                        val (deptHit, metaHit) = buildManualShiftMeta(inTime)
+                                        onMarkAttendance(deptHit, emp, dateKey, CompanyAttendanceHelpers.STATUS_LATE, metaHit)
                                     }
                                     AttendanceStatusPill(s.halfDay, primaryRec?.status == CompanyAttendanceHelpers.STATUS_HALF_DAY, Color(0xFF0369A1), Modifier.weight(0.84f)) {
                                         val inTime = primaryMeta.checkIn.ifBlank { CompanyAttendanceHelpers.formatClockHHmm() }
-                                        onMarkAttendance(empDept, emp, dateKey, CompanyAttendanceHelpers.STATUS_HALF_DAY, primaryMeta.copy(checkIn = inTime, shiftNo = 1, shiftLabel = primaryMeta.shiftLabel.ifBlank { empDept?.schedule.orEmpty() }))
+                                        val (deptHit, metaHit) = buildManualShiftMeta(inTime)
+                                        onMarkAttendance(deptHit, emp, dateKey, CompanyAttendanceHelpers.STATUS_HALF_DAY, metaHit)
                                     }
                                     AttendanceStatusPill(s.leave, primaryRec?.status == CompanyAttendanceHelpers.STATUS_LEAVE, Color(0xFF7C3AED), Modifier.weight(0.86f)) {
-                                        onMarkAttendance(empDept, emp, dateKey, CompanyAttendanceHelpers.STATUS_LEAVE, primaryMeta.copy(checkIn = "", checkOut = "", otHours = 0.0, shiftNo = 1))
+                                        onMarkAttendance(empDept, emp, dateKey, CompanyAttendanceHelpers.STATUS_LEAVE, primaryMeta.copy(checkIn = "", checkOut = "", otHours = 0.0, lateMinutes = 0, workedMinutes = 0, earlyOutMinutes = 0, shiftNo = 1))
                                     }
                                     AttendanceStatusPill(s.absent, primaryRec?.status == CompanyAttendanceHelpers.STATUS_ABSENT, RoseDanger, Modifier.weight(0.95f)) {
-                                        onMarkAttendance(empDept, emp, dateKey, CompanyAttendanceHelpers.STATUS_ABSENT, primaryMeta.copy(checkIn = "", checkOut = "", otHours = 0.0, shiftNo = 1))
+                                        onMarkAttendance(empDept, emp, dateKey, CompanyAttendanceHelpers.STATUS_ABSENT, primaryMeta.copy(checkIn = "", checkOut = "", otHours = 0.0, lateMinutes = 0, workedMinutes = 0, earlyOutMinutes = 0, shiftNo = 1))
                                     }
                                 }
 
-                                // Shifts Strip (supports multiple shifts on the same day!)
+                                // Shifts Strip (supports multiple shifts on the same day + auto-calculated Late/Worked/OT!)
                                 if (empRecs.isNotEmpty()) {
                                     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                         empRecs.forEach { rec ->
@@ -1119,36 +1292,44 @@ fun CompanyDailyAttendanceScreen(
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Row(
-                                                    Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 5.dp),
+                                                    Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 6.dp),
                                                     horizontalArrangement = Arrangement.SpaceBetween,
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    Column(Modifier.weight(1f)) {
-                                                        val shiftTitle = buildString {
-                                                            append("Shift #${meta.shiftNo}")
-                                                            if (meta.shiftLabel.isNotBlank()) append(" • ${meta.shiftLabel}")
+                                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                        val shiftTitle = when {
+                                                            meta.shiftLabel.isNotBlank() && empRecs.size > 1 -> "#${meta.shiftNo} • ${meta.shiftLabel}"
+                                                            meta.shiftLabel.isNotBlank() -> meta.shiftLabel
+                                                            else -> "Shift #${meta.shiftNo}"
                                                         }
-                                                        Text(shiftTitle, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = InkDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        Text(shiftTitle, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = InkDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                         val details = listOfNotNull(
                                                             meta.checkIn.takeIf { it.isNotBlank() }?.let { "In $it" },
                                                             meta.checkOut.takeIf { it.isNotBlank() }?.let { "Out $it" },
+                                                            if (meta.workedMinutes > 0) "Worked ${AttendanceAutoCalculator.formatDuration(meta.workedMinutes)}" else null,
+                                                            if (meta.lateMinutes > 0) "Late ${AttendanceAutoCalculator.formatDuration(meta.lateMinutes)}" else null,
                                                             if (meta.otHours > 0.0) "OT ${CompanyAttendanceHelpers.formatHours(meta.otHours)}h" else null,
+                                                            if (meta.earlyOutMinutes > 0) "Early Out ${AttendanceAutoCalculator.formatDuration(meta.earlyOutMinutes)}" else null,
                                                             meta.remark.takeIf { it.isNotBlank() }
                                                         ).joinToString(" • ")
                                                         if (details.isNotBlank()) {
-                                                            Text(details, fontSize = 11.sp, color = InkSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                            Text(
+                                                                details,
+                                                                fontSize = 11.sp,
+                                                                color = if (meta.lateMinutes > 0) AmberWarn else InkSubtle,
+                                                                maxLines = 2,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
                                                         }
                                                     }
                                                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                                                         if ((rec.status == CompanyAttendanceHelpers.STATUS_PRESENT || rec.status == CompanyAttendanceHelpers.STATUS_LATE || rec.status == CompanyAttendanceHelpers.STATUS_HALF_DAY) && meta.checkOut.isBlank()) {
                                                             TextButton(
-                                                                onClick = {
-                                                                    onMarkAttendance(empDept, emp, dateKey, rec.status, meta.copy(checkOut = CompanyAttendanceHelpers.formatClockHHmm()))
-                                                                },
+                                                                onClick = { onAutoCheckout(emp, rec) },
                                                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                                                                 modifier = Modifier.height(26.dp)
                                                             ) {
-                                                                Text("Out", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                                Text("Out", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = EmeraldPay)
                                                             }
                                                         }
                                                         TextButton(
@@ -1173,7 +1354,7 @@ fun CompanyDailyAttendanceScreen(
                                             ) {
                                                 Icon(Icons.Default.Add, null, modifier = Modifier.size(14.dp))
                                                 Spacer(Modifier.width(3.dp))
-                                                Text(s.addShift, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                                Text(s.addShift.removePrefix("+").trim(), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                                             }
                                         }
                                     }
@@ -1382,6 +1563,13 @@ fun CompanyDailyAttendanceScreen(
                                 MiniMetric("A", sum.absentDays.toString(), RoseDanger)
                                 MiniMetric("OT", "${CompanyAttendanceHelpers.formatHours(sum.totalOtHours)}h", InkDark)
                             }
+                            if (sum.totalWorkedMinutes > 0 || sum.totalLateMinutes > 0) {
+                                val extraMeta = listOfNotNull(
+                                    if (sum.totalWorkedMinutes > 0) "Worked: ${AttendanceAutoCalculator.formatDuration(sum.totalWorkedMinutes)}" else null,
+                                    if (sum.totalLateMinutes > 0) "Total Late: ${AttendanceAutoCalculator.formatDuration(sum.totalLateMinutes)}" else null
+                                ).joinToString(" • ")
+                                Text(extraMeta, fontSize = 11.sp, color = if (sum.totalLateMinutes > 0) AmberWarn else InkSubtle, fontWeight = FontWeight.Medium)
+                            }
                         }
                     }
                 }
@@ -1424,19 +1612,69 @@ fun CompanyDailyAttendanceScreen(
         }
     }
 
-    // Time / Shift / OT / Remark Editor Dialog (also used for + Shift!)
+    // Auto-Attendance Rules Configuration Dialog
+    if (showAutoRulesDialog) {
+        AttendanceAutoRulesDialog(
+            current = autoRules,
+            onSave = { updated ->
+                onSaveAutoRules(updated)
+                showAutoRulesDialog = false
+            },
+            onDismiss = { showAutoRulesDialog = false }
+        )
+    }
+
+    // Time / Shift / OT / Remark Editor Dialog (with Live Auto-Calculate!)
     editTimeTarget?.let { (emp, rec, shiftNo) ->
         val empDept = selectedDept ?: TuitionHelpers.parseEnrolledClassIds(emp.enrolledClassIds).firstOrNull()?.let { deptMap[it] }
         val existingMeta = remember(rec?.id, shiftNo) {
             rec?.let { CompanyAttendanceHelpers.parseMeta(it.note) }
-                ?: CompanyAttendanceMeta(shiftNo = shiftNo, shiftLabel = empDept?.schedule.orEmpty())
+                ?: CompanyAttendanceMeta(shiftNo = shiftNo, shiftLabel = liveDetectedShift?.displayLabel ?: empDept?.schedule.orEmpty())
         }
+        var autoCalcEnabled by remember(rec?.id, shiftNo) { mutableStateOf(rec == null || existingMeta.autoCalculated) }
         var status by remember(rec?.id, shiftNo) { mutableStateOf(rec?.status ?: CompanyAttendanceHelpers.STATUS_PRESENT) }
-        var shiftLabel by remember(rec?.id, shiftNo) { mutableStateOf(existingMeta.shiftLabel.ifBlank { empDept?.schedule.orEmpty() }) }
+        var shiftLabel by remember(rec?.id, shiftNo) {
+            mutableStateOf(existingMeta.shiftLabel.ifBlank { liveDetectedShift?.displayLabel ?: empDept?.schedule.orEmpty() })
+        }
         var checkIn by remember(rec?.id, shiftNo) { mutableStateOf(existingMeta.checkIn.ifBlank { CompanyAttendanceHelpers.formatClockHHmm() }) }
         var checkOut by remember(rec?.id, shiftNo) { mutableStateOf(existingMeta.checkOut) }
         var otText by remember(rec?.id, shiftNo) { mutableStateOf(if (existingMeta.otHours > 0) CompanyAttendanceHelpers.formatHours(existingMeta.otHours) else "") }
         var remark by remember(rec?.id, shiftNo) { mutableStateOf(existingMeta.remark) }
+
+        val liveEval = remember(checkIn, checkOut, shiftLabel, allCandidateShifts, autoRules, departments) {
+            val matchedDept = departments.firstOrNull { d ->
+                val full = if (d.schedule.startsWith(d.name, ignoreCase = true)) d.schedule else "${d.name} (${d.schedule})"
+                shiftLabel.equals(full, ignoreCase = true) ||
+                    shiftLabel.equals(d.schedule, ignoreCase = true) ||
+                    shiftLabel.equals(d.name, ignoreCase = true)
+            }
+            val explicit = shiftLabel.takeIf { it.isNotBlank() }?.let { lbl ->
+                AttendanceAutoCalculator.parseShiftSchedule(
+                    schedule = matchedDept?.schedule ?: lbl,
+                    deptId = matchedDept?.id.orEmpty(),
+                    shiftName = matchedDept?.name.orEmpty()
+                )
+            }
+            AttendanceAutoCalculator.evaluate(
+                checkInHHmm = checkIn,
+                checkOutHHmm = checkOut,
+                explicitShift = explicit,
+                candidateShifts = allCandidateShifts,
+                rules = autoRules
+            )
+        }
+
+        LaunchedEffect(autoCalcEnabled, liveEval) {
+            if (autoCalcEnabled) {
+                status = liveEval.status
+                if (shiftLabel.isBlank() && liveEval.matchedShift != null) {
+                    shiftLabel = liveEval.matchedShift.displayLabel
+                }
+                if (checkOut.isNotBlank()) {
+                    otText = if (liveEval.otHours > 0.0) CompanyAttendanceHelpers.formatHours(liveEval.otHours) else ""
+                }
+            }
+        }
 
         AlertDialog(
             onDismissRequest = { editTimeTarget = null },
@@ -1448,6 +1686,55 @@ fun CompanyDailyAttendanceScreen(
             },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // Auto-Calculate Toggle + Live Preview Banner
+                    Surface(
+                        color = if (autoCalcEnabled) BrandBlueSoft else NeutralPillBg,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, if (autoCalcEnabled) BrandBlue.copy(alpha = 0.3f) else NeutralBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Auto-Calculate Shift, Status & OT", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
+                                    Text(
+                                        if (autoCalcEnabled) "${CompanyAttendanceHelpers.statusShortLabel(liveEval.status)} • ${liveEval.summaryReason}"
+                                        else "Manual status & OT override active",
+                                        fontSize = 11.sp,
+                                        color = if (autoCalcEnabled) BrandBlueDark else InkSubtle
+                                    )
+                                }
+                                Switch(
+                                    checked = autoCalcEnabled,
+                                    onCheckedChange = { autoCalcEnabled = it }
+                                )
+                            }
+                        }
+                    }
+
+                    // Status Selector Pills (reflects live auto-calculated status; tap any chip to override manually)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        AttendanceStatusPill(s.present, status == CompanyAttendanceHelpers.STATUS_PRESENT, EmeraldPay, Modifier.weight(1f)) {
+                            autoCalcEnabled = false; status = CompanyAttendanceHelpers.STATUS_PRESENT
+                        }
+                        AttendanceStatusPill(s.late, status == CompanyAttendanceHelpers.STATUS_LATE, AmberWarn, Modifier.weight(0.85f)) {
+                            autoCalcEnabled = false; status = CompanyAttendanceHelpers.STATUS_LATE
+                        }
+                        AttendanceStatusPill(s.halfDay, status == CompanyAttendanceHelpers.STATUS_HALF_DAY, Color(0xFF0369A1), Modifier.weight(0.84f)) {
+                            autoCalcEnabled = false; status = CompanyAttendanceHelpers.STATUS_HALF_DAY
+                        }
+                        AttendanceStatusPill(s.leave, status == CompanyAttendanceHelpers.STATUS_LEAVE, Color(0xFF7C3AED), Modifier.weight(0.85f)) {
+                            autoCalcEnabled = false; status = CompanyAttendanceHelpers.STATUS_LEAVE
+                        }
+                        AttendanceStatusPill(s.absent, status == CompanyAttendanceHelpers.STATUS_ABSENT, RoseDanger, Modifier.weight(0.95f)) {
+                            autoCalcEnabled = false; status = CompanyAttendanceHelpers.STATUS_ABSENT
+                        }
+                    }
+
                     PosDropdownField(
                         label = s.workingHoursShift,
                         selectedLabel = shiftLabel.ifBlank { s.workingHoursShift },
@@ -1483,10 +1770,22 @@ fun CompanyDailyAttendanceScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         AssistChip(onClick = { checkIn = CompanyAttendanceHelpers.formatClockHHmm() }, label = { Text("In = Now") })
                         AssistChip(onClick = { checkOut = CompanyAttendanceHelpers.formatClockHHmm() }, label = { Text("Out = Now") })
+                        AssistChip(
+                            onClick = {
+                                val nowMin = AttendanceAutoCalculator.parseClockToMinutes(checkIn)
+                                val det = if (nowMin != null) AttendanceAutoCalculator.detectBestShift(nowMin, allCandidateShifts, autoRules) else null
+                                if (det != null) shiftLabel = det.displayLabel
+                                autoCalcEnabled = true
+                            },
+                            label = { Text("Auto Shift") }
+                        )
                     }
                     OutlinedTextField(
                         value = otText,
-                        onValueChange = { otText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                        onValueChange = {
+                            autoCalcEnabled = false
+                            otText = it.filter { ch -> ch.isDigit() || ch == '.' }
+                        },
                         label = { Text(s.overtimeHours) },
                         placeholder = { Text("e.g. 1.5") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -1495,7 +1794,10 @@ fun CompanyDailyAttendanceScreen(
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("0", "0.5", "1", "1.5", "2", "3").forEach { preset ->
-                            PosChip("${preset}h", otText == preset, { otText = if (preset == "0") "" else preset })
+                            PosChip("${preset}h", otText == preset, {
+                                autoCalcEnabled = false
+                                otText = if (preset == "0") "" else preset
+                            })
                         }
                     }
                     OutlinedTextField(
@@ -1510,18 +1812,27 @@ fun CompanyDailyAttendanceScreen(
             confirmButton = {
                 Button(onClick = {
                     val otVal = otText.toDoubleOrNull()?.coerceIn(0.0, 24.0) ?: 0.0
+                    val resolvedDept = liveEval.matchedShift?.deptId?.takeIf { it.isNotBlank() }?.let { deptMap[it] } ?: empDept
+                    val finalShiftLabel = shiftLabel.trim().ifBlank { liveEval.matchedShift?.displayLabel.orEmpty() }
+                    val isWorking = status == CompanyAttendanceHelpers.STATUS_PRESENT ||
+                        status == CompanyAttendanceHelpers.STATUS_LATE ||
+                        status == CompanyAttendanceHelpers.STATUS_HALF_DAY
                     onMarkAttendance(
-                        empDept,
+                        resolvedDept,
                         emp,
                         dateKey,
                         status,
                         CompanyAttendanceMeta(
-                            checkIn = checkIn.trim(),
-                            checkOut = checkOut.trim(),
-                            otHours = otVal,
+                            checkIn = if (isWorking) checkIn.trim() else "",
+                            checkOut = if (isWorking) checkOut.trim() else "",
+                            otHours = if (isWorking) otVal else 0.0,
                             remark = remark.trim(),
                             shiftNo = shiftNo,
-                            shiftLabel = shiftLabel.trim()
+                            shiftLabel = finalShiftLabel,
+                            lateMinutes = if (isWorking) liveEval.lateMinutes else 0,
+                            workedMinutes = if (isWorking) liveEval.workedMinutes else 0,
+                            earlyOutMinutes = if (isWorking) liveEval.earlyOutMinutes else 0,
+                            autoCalculated = autoCalcEnabled
                         )
                     )
                     editTimeTarget = null
@@ -1562,7 +1873,14 @@ fun CompanyDailyAttendanceScreen(
             title = {
                 Column {
                     Text("${emp.name} (${emp.studentCode})", fontWeight = FontWeight.ExtraBold)
-                    Text("$activePeriodLabel • ${empSum.totalShiftsWorked} ${s.shiftsWorked} • OT ${CompanyAttendanceHelpers.formatHours(empSum.totalOtHours)}h", fontSize = 12.sp, color = InkSubtle)
+                    val headerSub = listOfNotNull(
+                        activePeriodLabel,
+                        "${empSum.totalShiftsWorked} ${s.shiftsWorked}",
+                        if (empSum.totalWorkedMinutes > 0) "Worked ${AttendanceAutoCalculator.formatDuration(empSum.totalWorkedMinutes)}" else null,
+                        if (empSum.totalLateMinutes > 0) "Late ${AttendanceAutoCalculator.formatDuration(empSum.totalLateMinutes)}" else null,
+                        "OT ${CompanyAttendanceHelpers.formatHours(empSum.totalOtHours)}h"
+                    ).joinToString(" • ")
+                    Text(headerSub, fontSize = 11.5.sp, color = InkSubtle)
                 }
             },
             text = {
@@ -1581,11 +1899,12 @@ fun CompanyDailyAttendanceScreen(
                             ) {
                                 Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
-                                        Text("${rec.dateKey} • Shift #${meta.shiftNo}", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                                        Text("${rec.dateKey} • ${meta.shiftLabel.ifBlank { "Shift #${meta.shiftNo}" }}", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                         val detail = listOfNotNull(
-                                            meta.shiftLabel.takeIf { it.isNotBlank() },
                                             meta.checkIn.takeIf { it.isNotBlank() }?.let { "In $it" },
                                             meta.checkOut.takeIf { it.isNotBlank() }?.let { "Out $it" },
+                                            if (meta.workedMinutes > 0) "Worked ${AttendanceAutoCalculator.formatDuration(meta.workedMinutes)}" else null,
+                                            if (meta.lateMinutes > 0) "Late ${AttendanceAutoCalculator.formatDuration(meta.lateMinutes)}" else null,
                                             if (meta.otHours > 0) "OT ${CompanyAttendanceHelpers.formatHours(meta.otHours)}h" else null,
                                             meta.remark.takeIf { it.isNotBlank() }
                                         ).joinToString(" • ")
@@ -1627,6 +1946,104 @@ fun CompanyDailyAttendanceScreen(
             dismissButton = { TextButton(onClick = { historyEmployee = null }) { Text(s.close) } }
         )
     }
+}
+
+@Composable
+private fun AttendanceAutoRulesDialog(
+    current: AttendanceAutoRules,
+    onSave: (AttendanceAutoRules) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val s = LocalAppStrings.current
+    var graceText by remember(current) { mutableStateOf(current.graceMinutes.toString()) }
+    var halfDayLateText by remember(current) { mutableStateOf(current.halfDayLateMinutes.toString()) }
+    var minFullPctText by remember(current) { mutableStateOf(current.minFullDayWorkPercent.toString()) }
+    var otGraceText by remember(current) { mutableStateOf(current.otGraceMinutes.toString()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Default.AutoMode, null, tint = BrandBlue)
+                Text("Auto Attendance Rules", fontWeight = FontWeight.ExtraBold)
+            }
+        },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Shifts, Present, Late, Half-Day, Worked Hours & Overtime are calculated automatically using these thresholds.",
+                    fontSize = 12.sp,
+                    color = InkSubtle
+                )
+                OutlinedTextField(
+                    value = graceText,
+                    onValueChange = { graceText = it.filter(Char::isDigit).take(3) },
+                    label = { Text("Late Grace Period (minutes)") },
+                    supportingText = { Text("Within this many minutes after shift start = Present (default 15m)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = halfDayLateText,
+                    onValueChange = { halfDayLateText = it.filter(Char::isDigit).take(3) },
+                    label = { Text("Late → Auto Half-Day (minutes)") },
+                    supportingText = { Text("Arriving this late marks Half-Day automatically (default 120m)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = minFullPctText,
+                    onValueChange = { minFullPctText = it.filter(Char::isDigit).take(2) },
+                    label = { Text("Min Work % for Full Day") },
+                    supportingText = { Text("Checking out under this % of shift duration = Half-Day (default 60%)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = otGraceText,
+                    onValueChange = { otGraceText = it.filter(Char::isDigit).take(3) },
+                    label = { Text("Overtime (OT) Threshold (minutes)") },
+                    supportingText = { Text("Extra work past full shift before OT starts counting (default 15m)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TextButton(
+                    onClick = {
+                        val def = AttendanceAutoRules()
+                        graceText = def.graceMinutes.toString()
+                        halfDayLateText = def.halfDayLateMinutes.toString()
+                        minFullPctText = def.minFullDayWorkPercent.toString()
+                        otGraceText = def.otGraceMinutes.toString()
+                    }
+                ) {
+                    Text("Reset to Default Rules")
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val g = (graceText.toIntOrNull() ?: 15).coerceIn(0, 120)
+                    val h = (halfDayLateText.toIntOrNull() ?: 120).coerceIn(g + 15, 360)
+                    val pct = (minFullPctText.toIntOrNull() ?: 60).coerceIn(30, 90)
+                    val ot = (otGraceText.toIntOrNull() ?: 15).coerceIn(5, 120)
+                    onSave(
+                        current.copy(
+                            graceMinutes = g,
+                            halfDayLateMinutes = h,
+                            minFullDayWorkPercent = pct,
+                            otGraceMinutes = ot
+                        )
+                    )
+                }
+            ) { Text(s.save, fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(s.cancel) } }
+    )
 }
 
 private fun companyStatusColors(status: String): Pair<Color, Color> = when (status.uppercase()) {
@@ -1760,7 +2177,8 @@ fun CompanyDepartmentsScreen(
     val s = LocalAppStrings.current
     val terms = profile.terminology
     val todayKey = remember { TuitionHelpers.todayDateKey() }
-    val todayByEmp = remember(attendance, todayKey) { attendance.filter { it.dateKey == todayKey }.groupBy { it.studentId } }
+    val todayRecs = remember(attendance, todayKey) { attendance.filter { it.dateKey == todayKey } }
+    val todayByEmp = remember(todayRecs) { todayRecs.groupBy { it.studentId } }
     var showEditor by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<TuitionClassEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<TuitionClassEntity?>(null) }
@@ -1807,12 +2225,25 @@ fun CompanyDepartmentsScreen(
                         val members = remember(employees, dept.id) {
                             employees.filter { dept.id in TuitionHelpers.parseEnrolledClassIds(it.enrolledClassIds) }
                         }
-                        val todayOnDuty = remember(members, todayByEmp) {
-                            members.count { emp ->
-                                todayByEmp[emp.id].orEmpty().any {
-                                    it.status == CompanyAttendanceHelpers.STATUS_PRESENT || it.status == CompanyAttendanceHelpers.STATUS_LATE
+                        val shiftCheckedInToday = remember(todayRecs, dept.id) {
+                            todayRecs.filter {
+                                it.classId == dept.id && (
+                                    it.status == CompanyAttendanceHelpers.STATUS_PRESENT ||
+                                        it.status == CompanyAttendanceHelpers.STATUS_LATE ||
+                                        it.status == CompanyAttendanceHelpers.STATUS_HALF_DAY
+                                    )
+                            }.map { it.studentId }.distinct().size
+                        }
+                        val todayOnDuty = remember(members, todayByEmp, shiftCheckedInToday) {
+                            if (members.isNotEmpty()) {
+                                members.count { emp ->
+                                    todayByEmp[emp.id].orEmpty().any {
+                                        it.status == CompanyAttendanceHelpers.STATUS_PRESENT ||
+                                            it.status == CompanyAttendanceHelpers.STATUS_LATE ||
+                                            it.status == CompanyAttendanceHelpers.STATUS_HALF_DAY
+                                    }
                                 }
-                            }
+                            } else shiftCheckedInToday
                         }
                         PosCard(onClick = { onOpenDeptAttendance(dept.id) }) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1835,11 +2266,21 @@ fun CompanyDepartmentsScreen(
                                     }
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Text("${members.size} ${s.translateTerm(terms.partyPlural)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = InkSubtle)
-                                    if (members.isNotEmpty() && todayOnDuty == members.size) {
-                                        StatusBadge("${s.today}: $todayOnDuty/${members.size}", EmeraldPay, EmeraldBg)
-                                    } else {
-                                        NeutralBadge("${s.today}: $todayOnDuty/${members.size}")
+                                    Text(
+                                        if (members.isEmpty()) "Rotating Shift (Auto-Detected)" else "${members.size} ${s.translateTerm(terms.partyPlural)}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = InkSubtle
+                                    )
+                                    when {
+                                        members.isEmpty() && todayOnDuty > 0 ->
+                                            StatusBadge("${s.today}: $todayOnDuty Checked In", EmeraldPay, EmeraldBg)
+                                        members.isEmpty() ->
+                                            NeutralBadge("${s.today}: 0 Checked In")
+                                        todayOnDuty == members.size ->
+                                            StatusBadge("${s.today}: $todayOnDuty/${members.size}", EmeraldPay, EmeraldBg)
+                                        else ->
+                                            NeutralBadge("${s.today}: $todayOnDuty/${members.size}")
                                     }
                                 }
                             }
