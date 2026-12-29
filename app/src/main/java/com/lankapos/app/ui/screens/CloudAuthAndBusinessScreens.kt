@@ -166,7 +166,7 @@ fun AuthSignInPanel(
     if (!isFirebaseConfigured || auth == null) {
         Surface(color = AmberBg, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
             Text(
-                "Firebase is not bundled in this build (v${BuildConfig.VERSION_NAME}). Install the latest ZELVO APK to use Google & Email Cloud Sign-In.",
+                "Firebase is not bundled in this build (v${BuildConfig.VERSION_NAME}). Install the latest BILLQIVA APK to use Google & Email Cloud Sign-In.",
                 style = MaterialTheme.typography.bodySmall,
                 color = AmberWarn,
                 modifier = Modifier.padding(12.dp)
@@ -516,13 +516,13 @@ fun WelcomeLoginScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         Image(
                             painter = painterResource(R.drawable.zelvo_logo),
-                            contentDescription = "ZELVO",
+                            contentDescription = "BILLQIVA",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.size(62.dp).clip(RoundedCornerShape(16.dp))
                         )
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("ZELVO", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("BILLQIVA", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
                                 Surface(color = Color.White.copy(alpha = 0.2f), shape = RoundedCornerShape(999.dp)) {
                                     Text("v${BuildConfig.VERSION_NAME}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
                                 }
@@ -893,7 +893,7 @@ private fun SalesRepLinkCard(
                         Column(Modifier.weight(1f)) {
                             Text("Referred by Sales Rep", style = MaterialTheme.typography.labelSmall, color = EmeraldPay)
                             Text(
-                                linkedRepName.ifBlank { "ZELVO Sales Rep" },
+                                linkedRepName.ifBlank { "BILLQIVA Sales Rep" },
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 15.sp,
                                 color = EmeraldPay
@@ -913,7 +913,7 @@ private fun SalesRepLinkCard(
                 }
             } else {
                 Text(
-                    "If a Sales Rep introduced ZELVO to you, enter their 4-digit referral code here (one-time).",
+                    "If a Sales Rep introduced BILLQIVA to you, enter their 4-digit referral code here (one-time).",
                     style = MaterialTheme.typography.bodySmall,
                     color = InkMuted
                 )

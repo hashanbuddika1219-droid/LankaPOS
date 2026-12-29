@@ -257,7 +257,7 @@ class ShopRegistryManager(
                 }
             }
 
-        // Automatically detect if this verified signed-in account is a registered ZELVO Sales Rep
+        // Automatically detect if this verified signed-in account is a registered BILLQIVA Sales Rep
         val cleanEmail = (authUser?.email ?: email).trim().lowercase()
         if (authUser?.isEmailVerified == true && OwnerAdminConfig.isValidEmailFormat(cleanEmail)) {
             myRepListener = fs.collection("sales_reps").document(cleanEmail)
@@ -444,7 +444,7 @@ class ShopRegistryManager(
             val existingSnap = docRef.get().await()
             val authEmail = authUser.email.orEmpty().trim().take(160)
             val safeEmail = if (authEmail.isNotBlank()) authEmail else email.trim().take(160)
-            val safeName = shop.name.trim().ifBlank { "My ZELVO Shop" }.take(160)
+            val safeName = shop.name.trim().ifBlank { "My BILLQIVA Shop" }.take(160)
             val safeShopId = shop.id.trim().ifBlank { "default_shop" }.take(128)
             val isVerifiedSuper = OwnerAdminConfig.isSuperAdminEmail(safeEmail) && authUser.isEmailVerified
             val pendingCode = prefs.getPendingRepCode()

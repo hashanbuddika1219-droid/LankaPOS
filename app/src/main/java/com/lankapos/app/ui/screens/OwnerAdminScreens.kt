@@ -94,25 +94,25 @@ fun AccountAccessGateScreen(
             AmberWarn, AmberBg, Icons.Default.HourglassTop,
             "Waiting for Admin Approval",
             "Account Pending Approval",
-            "Your ZELVO account is registered. This screen will unlock automatically as soon as the administrator activates your account."
+            "Your BILLQIVA account is registered. This screen will unlock automatically as soon as the administrator activates your account."
         )
         "EXPIRED" -> GateStyle(
             RoseDanger, RoseBg, Icons.Default.EventBusy,
             "Subscription Expired",
             "Account Subscription Expired",
-            "Your ZELVO subscription expired on ${Money.formatDate(expiresAt)}. Please contact the administrator below to renew."
+            "Your BILLQIVA subscription expired on ${Money.formatDate(expiresAt)}. Please contact the administrator below to renew."
         )
         "MAINTENANCE" -> GateStyle(
             BrandBlue, BrandBlueSoft, Icons.Default.BuildCircle,
             "System Maintenance",
             "System Maintenance in Progress",
-            "ZELVO is currently under scheduled maintenance. Please try again shortly."
+            "BILLQIVA is currently under scheduled maintenance. Please try again shortly."
         )
         else -> GateStyle(
             RoseDanger, RoseBg, Icons.Default.Block,
             "Shop Account Deactivated",
             "Shop Account Deactivated",
-            "Your ZELVO account has been temporarily deactivated by the administrator. Please contact support below to reactivate."
+            "Your BILLQIVA account has been temporarily deactivated by the administrator. Please contact support below to reactivate."
         )
     }
 
@@ -129,7 +129,7 @@ fun AccountAccessGateScreen(
         ) {
             Image(
                 painter = painterResource(R.drawable.zelvo_logo),
-                contentDescription = "ZELVO",
+                contentDescription = "BILLQIVA",
                 modifier = Modifier.size(88.dp).clip(RoundedCornerShape(20.dp))
             )
             Spacer(Modifier.height(14.dp))
@@ -174,7 +174,7 @@ fun AccountAccessGateScreen(
             Spacer(Modifier.height(12.dp))
             PosCard(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("ZELVO Owner Support", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("BILLQIVA Owner Support", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     Text(
                         "Email: ${supportEmail.ifBlank { OwnerAdminConfig.OWNER_EMAIL }}",
                         style = MaterialTheme.typography.bodySmall,
@@ -260,7 +260,7 @@ fun OwnerAdminPanelScreen(
             EmptyBox(
                 icon = Icons.Default.AdminPanelSettings,
                 title = "Owner Access Only",
-                subtitle = "This control center is strictly restricted to the ZELVO owner account."
+                subtitle = "This control center is strictly restricted to the BILLQIVA owner account."
             )
         }
         return
@@ -398,7 +398,7 @@ fun OwnerAdminPanelScreen(
     }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        TopBarHeader("ZELVO Owner Admin", onBack, actions = {
+        TopBarHeader("BILLQIVA Owner Admin", onBack, actions = {
             Surface(color = EmeraldBg, shape = RoundedCornerShape(999.dp)) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -444,11 +444,11 @@ fun OwnerAdminPanelScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Image(
                                         painter = painterResource(R.drawable.zelvo_logo),
-                                        contentDescription = "ZELVO",
+                                        contentDescription = "BILLQIVA",
                                         modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
                                     )
                                     Column(Modifier.weight(1f)) {
-                                        Text("ZELVO Super Admin", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                                        Text("BILLQIVA Super Admin", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                                         Text(
                                             currentUser?.email.orEmpty(),
                                             color = Color.White.copy(alpha = 0.85f),
@@ -578,7 +578,7 @@ fun OwnerAdminPanelScreen(
                         EmptyBox(
                             icon = Icons.Default.Storefront,
                             title = "No matching shops",
-                            subtitle = if (shops.isEmpty()) "When shops sign in to ZELVO, they appear here live." else "Try another search, category, Rep filter, or status tab."
+                            subtitle = if (shops.isEmpty()) "When shops sign in to BILLQIVA, they appear here live." else "Try another search, category, Rep filter, or status tab."
                         )
                     }
                 } else {
@@ -589,7 +589,7 @@ fun OwnerAdminPanelScreen(
                         val isSelf = sh.uid == currentUser?.uid
                         val bProfile = remember(sh.businessType) { com.lankapos.app.core.BusinessProfileCatalog.resolve(sh.businessType) }
                         val categoryLabel = sh.businessType.trim().ifBlank { bProfile.displayName }
-                        val resolvedShopTitle = (if (sh.shopName.isBlank() || sh.shopName.trim() == "My ZELVO Shop")
+                        val resolvedShopTitle = (if (sh.shopName.isBlank() || sh.shopName.trim() == "My BILLQIVA Shop")
                             sh.displayName.ifBlank { sh.email.substringBefore('@') }
                         else sh.shopName).ifBlank { "Unnamed Shop" }
                         val (catFg, catBg) = when {
@@ -1140,7 +1140,7 @@ fun OwnerAdminPanelScreen(
                                         )
                                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     }
-                                    context.startActivity(Intent.createChooser(shareIntent, "Share ZELVO Download Link").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share BILLQIVA Download Link").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                 }
                             },
                             shape = RoundedCornerShape(12.dp),
@@ -1177,7 +1177,7 @@ fun OwnerAdminPanelScreen(
                             value = banner,
                             onValueChange = { banner = it },
                             label = { Text("Global Banner Message (empty = hide)") },
-                            placeholder = { Text("e.g. New ZELVO update available!") },
+                            placeholder = { Text("e.g. New BILLQIVA update available!") },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -1255,7 +1255,7 @@ fun OwnerAdminPanelScreen(
 
     // Quick Deactivate Confirmation Dialog with preset reasons
     deactivateTarget?.let { sh ->
-        var reason by remember(sh.uid) { mutableStateOf(sh.suspendedReason.ifBlank { "Account deactivated by admin. Please contact ZELVO support." }) }
+        var reason by remember(sh.uid) { mutableStateOf(sh.suspendedReason.ifBlank { "Account deactivated by admin. Please contact BILLQIVA support." }) }
         AlertDialog(
             onDismissRequest = { deactivateTarget = null },
             containerColor = MaterialTheme.colorScheme.surface,
@@ -1263,7 +1263,7 @@ fun OwnerAdminPanelScreen(
             title = { Text("Deactivate ${sh.shopName.ifBlank { sh.email }}?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("This shop's ZELVO app will be locked immediately.", style = MaterialTheme.typography.bodySmall, color = InkMuted)
+                    Text("This shop's BILLQIVA app will be locked immediately.", style = MaterialTheme.typography.bodySmall, color = InkMuted)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("Subscription expired", "Payment pending", "Account under review").forEach { preset ->
                             item { PosChip(preset, reason == preset, { reason = preset }) }
@@ -1404,7 +1404,7 @@ private fun ShopControlBottomSheet(
     }
     val statusOptions = remember {
         listOf(
-            PosDropdownOption("ACTIVE", "ACTIVE", "Shop can use ZELVO normally"),
+            PosDropdownOption("ACTIVE", "ACTIVE", "Shop can use BILLQIVA normally"),
             PosDropdownOption("PENDING", "PENDING", "Waiting for admin approval"),
             PosDropdownOption("SUSPENDED", "SUSPENDED", "Blocked & deactivated immediately")
         )
@@ -1448,7 +1448,7 @@ private fun ShopControlBottomSheet(
         ) {
             val sheetProfile = remember(shop.businessType) { com.lankapos.app.core.BusinessProfileCatalog.resolve(shop.businessType) }
             val sheetCategory = shop.businessType.trim().ifBlank { sheetProfile.displayName }
-            val sheetTitle = (if (shop.shopName.isBlank() || shop.shopName.trim() == "My ZELVO Shop")
+            val sheetTitle = (if (shop.shopName.isBlank() || shop.shopName.trim() == "My BILLQIVA Shop")
                 shop.displayName.ifBlank { shop.email.substringBefore('@') }
             else shop.shopName).ifBlank { "Shop Control" }
             val (sheetCatFg, sheetCatBg) = when {

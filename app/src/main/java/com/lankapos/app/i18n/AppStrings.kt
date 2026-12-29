@@ -14,7 +14,7 @@ enum class AppLanguage(val code: String, val label: String) {
 }
 
 data class AppStrings(
-    val appName: String = "ZELVO",
+    val appName: String = "BILLQIVA",
     // Bottom nav — Retail, Tuition, Company Attendance & All Industry Modes
     val navDashboard: String = "Dashboard",
     val navPos: String = "POS",
@@ -228,8 +228,8 @@ data class AppStrings(
     val filterStaff: String = "Staff / Cashier",
     val shareWhatsApp: String = "WhatsApp",
     // Auto-Update Dialog
-    val updateAvailableTitle: String = "New ZELVO Update Available",
-    val mandatoryUpdateTitle: String = "Required ZELVO Update",
+    val updateAvailableTitle: String = "New BILLQIVA Update Available",
+    val mandatoryUpdateTitle: String = "Required BILLQIVA Update",
     val updateZeroDataLoss: String = "All your stock, bills, attendance, credit records and settings stay 100% safe.",
     val updateAutoBackup: String = "Automatic local backup & cloud sync runs before updating.",
     val updateVerifiedSignature: String = "Verified signature allows seamless in-place upgrade without uninstalling.",
@@ -248,7 +248,7 @@ data class AppStrings(
     val forgotPassword: String = "Forgot password?",
     val signedInAs: String = "Signed in",
     val notSignedIn: String = "Not signed in",
-    val welcomeTagline: String = "Fast Offline-First Business & Attendance Suite",
+    val welcomeTagline: String = "All Business. One System.",
     // States
     val offlineMode: String = "Offline Ready",
     val synced: String = "Synced",
@@ -540,8 +540,8 @@ private val SinhalaStrings = AppStrings(
     filterSupplier = "සැපයුම්කරු",
     filterStaff = "සේවකයා / කැෂියර්",
     shareWhatsApp = "WhatsApp",
-    updateAvailableTitle = "අලුත් ZELVO සංස්කරණය ලබාගන්න",
-    mandatoryUpdateTitle = "අනිවාර්ය ZELVO යාවත්කාලීනය",
+    updateAvailableTitle = "අලුත් BILLQIVA සංස්කරණය ලබාගන්න",
+    mandatoryUpdateTitle = "අනිවාර්ය BILLQIVA යාවත්කාලීනය",
     updateZeroDataLoss = "ඔබගේ සියලුම Stock, බිල්පත්, පැමිණීම් සහ ගිණුම් දත්ත කිසිවක් මැකෙන්නේ නැත.",
     updateAutoBackup = "Update වීමට පෙර Auto Local Backup + Cloud Sync ඉබේම සිදු වේ.",
     updateVerifiedSignature = "Verified Signature නිසා පරණ App එක uninstall නොකර උඩින්ම update වේ.",
@@ -774,8 +774,8 @@ private val TamilStrings = AppStrings(
     filterSupplier = "விநியோகஸ்தர்",
     filterStaff = "பணியாளர்",
     shareWhatsApp = "WhatsApp",
-    updateAvailableTitle = "புதிய ZELVO புதுப்பிப்பு",
-    mandatoryUpdateTitle = "அவசிய ZELVO புதுப்பிப்பு",
+    updateAvailableTitle = "புதிய BILLQIVA புதுப்பிப்பு",
+    mandatoryUpdateTitle = "அவசிய BILLQIVA புதுப்பிப்பு",
     updateZeroDataLoss = "உங்கள் அனைத்து தரவுகளும் 100% பாதுகாப்பாக இருக்கும்.",
     updateAutoBackup = "புதுப்பிப்பதற்கு முன் தானியங்கி Backup & Cloud Sync நடைபெறும்.",
     updateVerifiedSignature = "சரிபார்க்கப்பட்ட கையொப்பம் மூலம் பாதுகாப்பான புதுப்பிப்பு.",

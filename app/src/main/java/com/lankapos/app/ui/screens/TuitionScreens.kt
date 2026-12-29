@@ -226,7 +226,7 @@ fun TuitionDashboardScreen(
                     } else {
                         Image(
                             painter = painterResource(R.drawable.zelvo_logo),
-                            contentDescription = "ZELVO",
+                            contentDescription = "BILLQIVA",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.size(42.dp).clip(RoundedCornerShape(10.dp))
                         )
@@ -1752,7 +1752,7 @@ fun TuitionStudentsScreen(
                                 onClick = {
                                     ReceiptAndReportExporter.downloadExcelStudentTemplate(context, classNamesList)
                                         .onSuccess { saved ->
-                                            onNotify(if (saved) "Saved ZELVO-Excel-Student-Template.xlsx in Downloads/ZELVO ✓" else "Excel Student Sample ready ✓")
+                                            onNotify(if (saved) "Saved BILLQIVA-Excel-Student-Template.xlsx in Downloads/BILLQIVA ✓" else "Excel Student Sample ready ✓")
                                         }
                                         .onFailure { onNotify("Could not generate Excel template") }
                                 },
@@ -1779,7 +1779,7 @@ fun TuitionStudentsScreen(
                                 onClick = {
                                     ReceiptAndReportExporter.downloadPhoneEasyFillStudentsForm(context, shop.name, classNamesList)
                                         .onSuccess { saved ->
-                                            onNotify(if (saved) "Saved ZELVO-Phone-Student-Fill.html in Downloads/ZELVO! Open in Chrome ✓" else "Phone Fill Form ready — open in Chrome ✓")
+                                            onNotify(if (saved) "Saved BILLQIVA-Phone-Student-Fill.html in Downloads/BILLQIVA! Open in Chrome ✓" else "Phone Fill Form ready — open in Chrome ✓")
                                         }
                                         .onFailure { onNotify("Could not generate Phone form") }
                                 },
@@ -1795,7 +1795,7 @@ fun TuitionStudentsScreen(
                                 onClick = {
                                     ReceiptAndReportExporter.downloadPhoneCompactStudentTemplate(context, classNamesList)
                                         .onSuccess { saved ->
-                                            onNotify(if (saved) "Saved ZELVO-Phone-Student-Sheet.xlsx in Downloads/ZELVO ✓" else "Phone Sheet ready ✓")
+                                            onNotify(if (saved) "Saved BILLQIVA-Phone-Student-Sheet.xlsx in Downloads/BILLQIVA ✓" else "Phone Sheet ready ✓")
                                         }
                                         .onFailure { onNotify("Could not generate Phone sheet") }
                                 },
@@ -1815,7 +1815,7 @@ fun TuitionStudentsScreen(
                             onClick = {
                                 ReceiptAndReportExporter.exportStudentsExcelXlsx(context, students, classes)
                                     .onSuccess { saved ->
-                                        onNotify(if (saved) "Exported ${students.size} students to Downloads/ZELVO ✓" else "Export ready ✓")
+                                        onNotify(if (saved) "Exported ${students.size} students to Downloads/BILLQIVA ✓" else "Export ready ✓")
                                     }
                                     .onFailure { onNotify("Export failed") }
                             },

@@ -1,6 +1,6 @@
 {
-  "name": "ZELVO Smart POS & Billing",
-  "short_name": "ZELVO",
+  "name": "BILLQIVA Smart POS & Billing",
+  "short_name": "BILLQIVA",
   "description": "Fast Smart POS, Auto Unit Billing, Category Barcode Labels & Cloud Sync for Sri Lanka",
   "start_url": "/",
   "display": "standalone",

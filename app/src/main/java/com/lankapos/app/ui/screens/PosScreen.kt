@@ -64,7 +64,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * ZELVO v1.8.0 Flagship POS Screen:
+ * BILLQIVA v1.8.0 Flagship POS Screen:
  * 1. Split-Screen Live Scan & Current Active Order (top compact live QR/Barcode camera with
  *    loud crisp Tick sound + strict 2.0s anti-double-scan cooldown, crisp rounded Active Order
  *    sheet underneath with ⭐ Pinned Fast-Access strip, big item cards, − / qty tap / + controls)

@@ -216,7 +216,7 @@ fun CompanyAttendanceDashboardScreen(
                 ) {
                     Image(
                         painter = painterResource(R.drawable.zelvo_logo),
-                        contentDescription = "ZELVO",
+                        contentDescription = "BILLQIVA",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.size(40.dp).clip(RoundedCornerShape(11.dp))
                     )
@@ -350,7 +350,7 @@ fun CompanyAttendanceDashboardScreen(
                     ) {
                         Icon(Icons.Default.SystemUpdate, null, tint = EmeraldPay, modifier = Modifier.size(22.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("ZELVO v${availableUpdate.versionName} ${s.updateAvailable}", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp, color = Color(0xFF065F46))
+                            Text("BILLQIVA v${availableUpdate.versionName} ${s.updateAvailable}", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp, color = Color(0xFF065F46))
                             Text(s.updateSafeDataNotice, fontSize = 11.sp, color = Color(0xFF047857))
                         }
                         StatusBadge(s.updateNow, Color.White, EmeraldPay)

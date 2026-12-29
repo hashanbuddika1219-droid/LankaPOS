@@ -49,7 +49,7 @@ object ReceiptAndReportExporter {
             if (sale.changeAmountCents > 0L) appendLine("Change: ${Money.format(sale.changeAmountCents, cur)}")
             if (sale.creditAmountCents > 0L) appendLine("Balance Due: ${Money.format(sale.creditAmountCents, cur)}")
             if (shop.receiptFooter.isNotBlank()) appendLine(shop.receiptFooter)
-            if (shop.showAppBranding) appendLine("Powered by ZELVO")
+            if (shop.showAppBranding) appendLine("Powered by BILLQIVA")
         }
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -64,7 +64,7 @@ object ReceiptAndReportExporter {
                 val values = android.content.ContentValues().apply {
                     put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
                     put(android.provider.MediaStore.Downloads.MIME_TYPE, mime)
-                    put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/ZELVO")
+                    put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/BILLQIVA")
                 }
                 val resolver = context.contentResolver
                 val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
@@ -100,7 +100,7 @@ object ReceiptAndReportExporter {
                 Money.formatQty(it.minStock), it.unit, it.supplierName
             )
         }
-        val file = File(cacheDir(context), "zelvo_inventory_${System.currentTimeMillis()}.csv")
+        val file = File(cacheDir(context), "billqiva_inventory_${System.currentTimeMillis()}.csv")
         file.writeBytes(CsvCodec.exportExcelCsv(headers, rows))
         shareFile(context, file, "text/csv", "Export Inventory CSV / Excel").getOrThrow()
     }
@@ -126,7 +126,7 @@ object ReceiptAndReportExporter {
         )
         return saveAndShareBytes(
             context = context,
-            fileName = "ZELVO-Inventory-${products.size}.xlsx",
+            fileName = "BILLQIVA-Inventory-${products.size}.xlsx",
             bytes = bytes,
             mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             chooserTitle = "Save / Share Inventory Excel (.xlsx)"
@@ -137,7 +137,7 @@ object ReceiptAndReportExporter {
         val bytes = com.lankapos.app.core.SpreadsheetCodec.buildExcelProductTemplateXlsx()
         return saveAndShareBytes(
             context = context,
-            fileName = "ZELVO-Excel-Product-Template.xlsx",
+            fileName = "BILLQIVA-Excel-Product-Template.xlsx",
             bytes = bytes,
             mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             chooserTitle = "Save / Open Excel Sample Template"
@@ -148,7 +148,7 @@ object ReceiptAndReportExporter {
         val bytes = com.lankapos.app.core.SpreadsheetCodec.buildPhoneCompactTemplateXlsx()
         return saveAndShareBytes(
             context = context,
-            fileName = "ZELVO-Phone-Sheet-Template.xlsx",
+            fileName = "BILLQIVA-Phone-Sheet-Template.xlsx",
             bytes = bytes,
             mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             chooserTitle = "Save / Open Phone Sheet Template"
@@ -164,7 +164,7 @@ object ReceiptAndReportExporter {
         val bytes = com.lankapos.app.core.SpreadsheetCodec.buildPhoneEasyFillHtml(shopName, currency, categories)
         return saveAndShareBytes(
             context = context,
-            fileName = "ZELVO-Phone-Product-Fill.html",
+            fileName = "BILLQIVA-Phone-Product-Fill.html",
             bytes = bytes,
             mime = "text/html",
             chooserTitle = "Open in Chrome / Save Phone Fill Form"
@@ -202,7 +202,7 @@ object ReceiptAndReportExporter {
         )
         return saveAndShareBytes(
             context = context,
-            fileName = "ZELVO-Students-${students.size}.xlsx",
+            fileName = "BILLQIVA-Students-${students.size}.xlsx",
             bytes = bytes,
             mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             chooserTitle = "Save / Share Students Excel (.xlsx)"
@@ -213,7 +213,7 @@ object ReceiptAndReportExporter {
         val bytes = com.lankapos.app.core.SpreadsheetCodec.buildExcelStudentTemplateXlsx(classNames)
         return saveAndShareBytes(
             context = context,
-            fileName = "ZELVO-Excel-Student-Template.xlsx",
+            fileName = "BILLQIVA-Excel-Student-Template.xlsx",
             bytes = bytes,
             mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             chooserTitle = "Save / Open Excel Student Template"
@@ -224,7 +224,7 @@ object ReceiptAndReportExporter {
         val bytes = com.lankapos.app.core.SpreadsheetCodec.buildPhoneCompactStudentTemplateXlsx(classNames)
         return saveAndShareBytes(
             context = context,
-            fileName = "ZELVO-Phone-Student-Sheet.xlsx",
+            fileName = "BILLQIVA-Phone-Student-Sheet.xlsx",
             bytes = bytes,
             mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             chooserTitle = "Save / Open Phone Student Sheet"
@@ -235,7 +235,7 @@ object ReceiptAndReportExporter {
         val bytes = com.lankapos.app.core.SpreadsheetCodec.buildExcelEmployeeTemplateXlsx(departmentNames)
         return saveAndShareBytes(
             context = context,
-            fileName = "ZELVO-Employee-Import-Template.xlsx",
+            fileName = "BILLQIVA-Employee-Import-Template.xlsx",
             bytes = bytes,
             mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             chooserTitle = "Save / Open Employee Excel Template"
@@ -272,7 +272,7 @@ object ReceiptAndReportExporter {
         )
         return saveAndShareBytes(
             context = context,
-            fileName = "ZELVO-Employees-${employees.size}.xlsx",
+            fileName = "BILLQIVA-Employees-${employees.size}.xlsx",
             bytes = bytes,
             mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             chooserTitle = "Save / Share Employees Excel (.xlsx)"
@@ -384,7 +384,7 @@ object ReceiptAndReportExporter {
         val safePeriod = periodLabel.replace(Regex("[^A-Za-z0-9_-]"), "_").take(26).ifBlank { fromDateKey }
         return saveAndShareBytes(
             context = context,
-            fileName = "ZELVO-Attendance-$safeComp-$safePeriod.xlsx",
+            fileName = "BILLQIVA-Attendance-$safeComp-$safePeriod.xlsx",
             bytes = bytes,
             mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             chooserTitle = "Save / Share Attendance Excel (.xlsx)"
@@ -454,7 +454,7 @@ object ReceiptAndReportExporter {
         val safePeriod = periodLabel.replace(Regex("[^A-Za-z0-9_-]"), "_").take(20)
         return saveAndShareBytes(
             context = context,
-            fileName = "ZELVO-Emp-$safeEmp-$safePeriod.xlsx",
+            fileName = "BILLQIVA-Emp-$safeEmp-$safePeriod.xlsx",
             bytes = bytes,
             mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             chooserTitle = "Save / Share ${employee.name} Attendance Excel"
@@ -477,7 +477,7 @@ object ReceiptAndReportExporter {
         val safeComp = companyName.replace(Regex("[^A-Za-z0-9_-]"), "_").take(20).ifBlank { "Company" }
         return saveAndShareBytes(
             context = context,
-            fileName = "ZELVO-Attendance-Template-$safeComp-$dateKey.xlsx",
+            fileName = "BILLQIVA-Attendance-Template-$safeComp-$dateKey.xlsx",
             bytes = bytes,
             mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             chooserTitle = "Save / Open Pre-Filled Attendance Template"
@@ -544,7 +544,7 @@ object ReceiptAndReportExporter {
             }
         }
         doc.finishPage(page)
-        val file = File(cacheDir(context), "ZELVO-Employee-QR-${employees.size}.pdf")
+        val file = File(cacheDir(context), "BILLQIVA-Employee-QR-${employees.size}.pdf")
         file.outputStream().use { doc.writeTo(it) }
         doc.close()
         shareFile(context, file, "application/pdf", "Print / Share Employee QR Sheet (${employees.size})").getOrThrow()
@@ -559,7 +559,7 @@ object ReceiptAndReportExporter {
         val bytes = com.lankapos.app.core.SpreadsheetCodec.buildPhoneEasyFillStudentsHtml(shopName, classNames)
         return saveAndShareBytes(
             context = context,
-            fileName = "ZELVO-Phone-Student-Fill.html",
+            fileName = "BILLQIVA-Phone-Student-Fill.html",
             bytes = bytes,
             mime = "text/html",
             chooserTitle = "Open in Chrome / Save Phone Student Fill Form"
@@ -593,7 +593,7 @@ object ReceiptAndReportExporter {
             }
             appendLine("--------------------------------")
             appendLine("Cash: ${Money.formatPlain(report.cashCents)} | Bank: ${Money.formatPlain(report.bankCents)} | Card: ${Money.formatPlain(report.cardCents)} | Credit: ${Money.formatPlain(report.creditCents)}")
-            appendLine("Powered by ZELVO POS")
+            appendLine("Powered by BILLQIVA")
         }
 
         val waIntent = Intent(Intent.ACTION_SEND).apply {
@@ -693,7 +693,7 @@ object ReceiptAndReportExporter {
         val safePeriod = report.periodLabel.replace(Regex("[^a-zA-Z0-9_-]+"), "_").take(32)
         return saveAndShareBytes(
             context = context,
-            fileName = "ZELVO-Category-Report-$safePeriod.xlsx",
+            fileName = "BILLQIVA-Category-Report-$safePeriod.xlsx",
             bytes = bytes,
             mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             chooserTitle = "Save / Share Excel Category Report"
@@ -877,7 +877,7 @@ object ReceiptAndReportExporter {
             y,
             pMuted
         )
-        c.drawText("Powered by ZELVO POS", pageW - margin, y, Paint(pMuted).apply { textAlign = Paint.Align.RIGHT })
+        c.drawText("Powered by BILLQIVA", pageW - margin, y, Paint(pMuted).apply { textAlign = Paint.Align.RIGHT })
 
         doc.finishPage(page)
         val baos = java.io.ByteArrayOutputStream()
@@ -886,7 +886,7 @@ object ReceiptAndReportExporter {
         val safePeriod = report.periodLabel.replace(Regex("[^a-zA-Z0-9_-]+"), "_").take(32)
         saveAndShareBytes(
             context = context,
-            fileName = "ZELVO-Category-Report-$safePeriod.pdf",
+            fileName = "BILLQIVA-Category-Report-$safePeriod.pdf",
             bytes = baos.toByteArray(),
             mime = "application/pdf",
             chooserTitle = "Save / Share Category Report PDF"
@@ -911,7 +911,7 @@ object ReceiptAndReportExporter {
             y += 19f
         }
         doc.finishPage(page)
-        val file = File(cacheDir(context), "zelvo_report_${System.currentTimeMillis()}.pdf")
+        val file = File(cacheDir(context), "billqiva_report_${System.currentTimeMillis()}.pdf")
         file.outputStream().use { doc.writeTo(it) }
         doc.close()
         shareFile(context, file, "application/pdf", "Share PDF Report").getOrThrow()
@@ -956,7 +956,7 @@ object ReceiptAndReportExporter {
         chooserTitle: String = "Save / Share Excel Report (.xlsx)"
     ): Result<Boolean> {
         val bytes = com.lankapos.app.core.SpreadsheetCodec.writeMultiSheetXlsx(sheets)
-        val safeBase = fileBaseName.replace(Regex("[^A-Za-z0-9_-]+"), "_").take(46).ifBlank { "ZELVO-Report" }
+        val safeBase = fileBaseName.replace(Regex("[^A-Za-z0-9_-]+"), "_").take(46).ifBlank { "BILLQIVA-Report" }
         return saveAndShareBytes(
             context = context,
             fileName = "$safeBase.xlsx",
@@ -1093,13 +1093,13 @@ object ReceiptAndReportExporter {
         }
 
         ensure(18f)
-        c.drawText("Generated by ZELVO POS", pageW - margin, pageH - 22f, Paint(pMuted).apply { textAlign = Paint.Align.RIGHT })
+        c.drawText("Generated by BILLQIVA", pageW - margin, pageH - 22f, Paint(pMuted).apply { textAlign = Paint.Align.RIGHT })
         doc.finishPage(page)
 
         val baos = java.io.ByteArrayOutputStream()
         doc.writeTo(baos)
         doc.close()
-        val safeBase = fileBaseName.replace(Regex("[^A-Za-z0-9_-]+"), "_").take(46).ifBlank { "ZELVO-Report" }
+        val safeBase = fileBaseName.replace(Regex("[^A-Za-z0-9_-]+"), "_").take(46).ifBlank { "BILLQIVA-Report" }
         saveAndShareBytes(
             context = context,
             fileName = "$safeBase.pdf",
@@ -1202,10 +1202,10 @@ object ReceiptAndReportExporter {
         }
         val footerText = shop.receiptFooter.trim().ifBlank { "Thank you! Come again." }
         c.drawText(footerText, pageW / 2f, y + 10f, pCenter); y += 18f
-        if (shop.showAppBranding) c.drawText("Powered by ZELVO", pageW / 2f, y + 8f, pCenter)
+        if (shop.showAppBranding) c.drawText("Powered by BILLQIVA", pageW / 2f, y + 8f, pCenter)
 
         doc.finishPage(page)
-        val file = File(cacheDir(context), "zelvo_inv_${sale.invoiceNumber.replace(Regex("[^a-zA-Z0-9_-]"), "_")}.pdf")
+        val file = File(cacheDir(context), "billqiva_inv_${sale.invoiceNumber.replace(Regex("[^a-zA-Z0-9_-]"), "_")}.pdf")
         file.outputStream().use { doc.writeTo(it) }
         doc.close()
         shareFile(context, file, "application/pdf", "Share Invoice PDF").getOrThrow()
@@ -1298,7 +1298,7 @@ object ReceiptAndReportExporter {
             rendered.forEach { it.first.recycle() }
         }
 
-        val file = File(cacheDir(context), "zelvo_barcodes_${totalLabels}x_${System.currentTimeMillis()}.pdf")
+        val file = File(cacheDir(context), "billqiva_barcodes_${totalLabels}x_${System.currentTimeMillis()}.pdf")
         file.outputStream().use { doc.writeTo(it) }
         doc.close()
         shareFile(context, file, "application/pdf", "Print / Share Barcode Labels PDF ($totalLabels)").getOrThrow()
@@ -1328,7 +1328,7 @@ object ReceiptAndReportExporter {
         val allSuppliers = db.partyDao().observeSuppliers(shopId).firstOrNull() ?: emptyList()
         val salesCount = runCatching { db.saleDao().getSalesCountNow(shopId) }.getOrDefault(0)
         val root = JSONObject().apply {
-            put("app", "ZELVO"); put("version", 5); put("exportedAt", System.currentTimeMillis())
+            put("app", "BILLQIVA"); put("version", 5); put("exportedAt", System.currentTimeMillis())
             put("shopName", shop?.name ?: "")
             put("salesCount", salesCount)
             if (shop != null) {
@@ -1411,15 +1411,15 @@ object ReceiptAndReportExporter {
 
     suspend fun exportJsonBackup(context: Context, db: LankaPosDatabase, shopId: String): Result<Unit> = runCatching {
         val (root, _) = buildBackupJson(db, shopId)
-        val file = File(cacheDir(context), "zelvo_backup_${System.currentTimeMillis()}.json")
+        val file = File(cacheDir(context), "billqiva_backup_${System.currentTimeMillis()}.json")
         file.writeText(root.toString(2), Charsets.UTF_8)
-        shareFile(context, file, "application/json", "Save ZELVO Backup").getOrThrow()
+        shareFile(context, file, "application/json", "Save BILLQIVA Backup").getOrThrow()
     }
 
     suspend fun importJsonBackup(rawJson: String, db: LankaPosDatabase, shopId: String): Result<String> = runCatching {
         val root = JSONObject(rawJson)
         val appTag = root.optString("app")
-        require(appTag == "ZELVO" || appTag == "LankaPOS" || root.has("products")) { "Not a valid ZELVO backup JSON file." }
+        require(appTag == "BILLQIVA" || appTag == "ZELVO" || appTag == "LankaPOS" || root.has("products")) { "Not a valid BILLQIVA backup JSON file." }
         val now = System.currentTimeMillis()
         var prodCount = 0; var custCount = 0; var supCount = 0
 

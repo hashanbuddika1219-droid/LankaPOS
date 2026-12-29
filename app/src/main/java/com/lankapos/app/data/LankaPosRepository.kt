@@ -34,7 +34,7 @@ class LankaPosRepository(val db: LankaPosDatabase) {
         val now = System.currentTimeMillis()
         val shop = ShopEntity(
             id = "default_shop",
-            name = "My ZELVO Shop",
+            name = "My BILLQIVA Shop",
             businessType = "Grocery & Retail",
             currency = Money.DEFAULT_CURRENCY,
             timeZone = Money.DEFAULT_TIMEZONE,

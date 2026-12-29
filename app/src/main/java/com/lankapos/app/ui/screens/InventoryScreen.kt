@@ -589,7 +589,7 @@ fun InventoryScreen(
                                 onClick = {
                                     ReceiptAndReportExporter.downloadExcelProductTemplate(context)
                                         .onSuccess { saved ->
-                                            onNotify(if (saved) "Saved ZELVO-Excel-Product-Template.xlsx in Downloads/ZELVO ✓" else "Excel Sample ready ✓")
+                                            onNotify(if (saved) "Saved BILLQIVA-Excel-Product-Template.xlsx in Downloads/BILLQIVA ✓" else "Excel Sample ready ✓")
                                         }
                                         .onFailure { onNotify("Could not generate Excel sample") }
                                 },
@@ -620,7 +620,7 @@ fun InventoryScreen(
                                         currency = cur,
                                         categories = categories
                                     ).onSuccess { saved ->
-                                        onNotify(if (saved) "Saved ZELVO-Phone-Product-Fill.html in Downloads/ZELVO! Open in Chrome ✓" else "Phone Fill Form ready — open in Chrome ✓")
+                                        onNotify(if (saved) "Saved BILLQIVA-Phone-Product-Fill.html in Downloads/BILLQIVA! Open in Chrome ✓" else "Phone Fill Form ready — open in Chrome ✓")
                                     }.onFailure { onNotify("Could not generate Phone form") }
                                 },
                                 shape = RoundedCornerShape(10.dp),
@@ -635,7 +635,7 @@ fun InventoryScreen(
                                 onClick = {
                                     ReceiptAndReportExporter.downloadPhoneCompactTemplate(context)
                                         .onSuccess { saved ->
-                                            onNotify(if (saved) "Saved ZELVO-Phone-Sheet-Template.xlsx in Downloads/ZELVO ✓" else "Phone Sheet Template ready ✓")
+                                            onNotify(if (saved) "Saved BILLQIVA-Phone-Sheet-Template.xlsx in Downloads/BILLQIVA ✓" else "Phone Sheet Template ready ✓")
                                         }
                                         .onFailure { onNotify("Could not generate Phone sheet") }
                                 },
@@ -656,7 +656,7 @@ fun InventoryScreen(
                                 val all = onExportAllProducts()
                                 ReceiptAndReportExporter.exportInventoryExcelXlsx(context, all)
                                     .onSuccess { saved ->
-                                        onNotify(if (saved) "Exported ${all.size} items to Downloads/ZELVO ✓" else "Exported ${all.size} items (.xlsx) ✓")
+                                        onNotify(if (saved) "Exported ${all.size} items to Downloads/BILLQIVA ✓" else "Exported ${all.size} items (.xlsx) ✓")
                                     }
                                     .onFailure { onNotify("Export failed") }
                             }

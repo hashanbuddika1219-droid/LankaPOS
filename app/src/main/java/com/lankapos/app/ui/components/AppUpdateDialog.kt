@@ -38,7 +38,7 @@ private fun formatMb(bytes: Long): String {
 }
 
 /**
- * Compact Dashboard banner shown when an optional ZELVO update is available and the popup was dismissed.
+ * Compact Dashboard banner shown when an optional BILLQIVA update is available and the popup was dismissed.
  */
 @Composable
 fun DashboardUpdateBanner(
@@ -65,7 +65,7 @@ fun DashboardUpdateBanner(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "ZELVO v${info.versionName} Update Ready",
+                    "BILLQIVA v${info.versionName} Update Ready",
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 13.5.sp,
                     color = BrandBlueDark
@@ -161,7 +161,7 @@ fun AppUpdateDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 val s = com.lankapos.app.i18n.LocalAppStrings.current
-                // Header: ZELVO Logo + Title + Version pill
+                // Header: BILLQIVA Logo + Title + Version pill
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -169,7 +169,7 @@ fun AppUpdateDialog(
                 ) {
                     Image(
                         painter = painterResource(R.drawable.zelvo_logo),
-                        contentDescription = "ZELVO",
+                        contentDescription = "BILLQIVA",
                         modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
                     )
                     Column(Modifier.weight(1f)) {
@@ -397,7 +397,7 @@ fun AppUpdateDialog(
                             ) {
                                 Icon(Icons.Default.SettingsApplications, null, modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Allow ZELVO Updates (1-Time)", fontWeight = FontWeight.ExtraBold)
+                                Text("Allow BILLQIVA Updates (1-Time)", fontWeight = FontWeight.ExtraBold)
                             }
                             if (!mandatory) {
                                 TextButton(onClick = { onDismissOptional(state.info) }, modifier = Modifier.fillMaxWidth()) {

@@ -1,9 +1,9 @@
 {
   "app": "ZELVO",
-  "version": "1.15.0",
-  "versionCode": 28,
-  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.15.0/ZELVO.apk",
+  "version": "1.15.1",
+  "versionCode": 29,
+  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.15.1/ZELVO.apk",
   "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
-  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.15.0",
-  "notes": "Smart Delta Patch + Slim Per-CPU APKs (~3-5 MB updates), Multi-Item Purchase Orders, Split-View Live Barcode Print Scanner, Persistent Custom Shifts/Departments/Designations, Multi-Shift Attendance + Custom Date Range + Individual/Bulk Excel + Pre-Filled Template & Import, Auto Employee QR Print + On-Device AI Face ID Attendance, Full Dynamic EN/SI/TA Language Switcher, Clean Neutral Design System & 6-Report Business Analytics Suite (PDF/Excel/WhatsApp)"
+  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.15.1",
+  "notes": "New App Icon & Brand Name: BILLQIVA — All Business. One System. Smart Delta Patch updates (~3-5 MB) from v1.15.0."
 }

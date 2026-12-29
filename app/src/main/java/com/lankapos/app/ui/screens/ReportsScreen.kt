@@ -228,7 +228,7 @@ fun ReportsScreen(
                                 }
                             )
                         ),
-                        fileBaseName = "ZELVO-Sales-Report-$periodLabel"
+                        fileBaseName = "BILLQIVA-Sales-Report-$periodLabel"
                     )
                     1 -> {
                         val sv = bundle.stockValuation
@@ -264,7 +264,7 @@ fun ReportsScreen(
                                     }
                                 )
                             ),
-                            fileBaseName = "ZELVO-Stock-Valuation-$periodLabel"
+                            fileBaseName = "BILLQIVA-Stock-Valuation-$periodLabel"
                         )
                     }
                     2 -> {
@@ -297,7 +297,7 @@ fun ReportsScreen(
                                     }
                                 )
                             ),
-                            fileBaseName = "ZELVO-Receivables-Payables-$periodLabel"
+                            fileBaseName = "BILLQIVA-Receivables-Payables-$periodLabel"
                         )
                     }
                     3 -> {
@@ -337,7 +337,7 @@ fun ReportsScreen(
                                     )
                                 )
                             ),
-                            fileBaseName = "ZELVO-Z-Report-$periodLabel"
+                            fileBaseName = "BILLQIVA-Z-Report-$periodLabel"
                         )
                     }
                     4 -> {
@@ -364,7 +364,7 @@ fun ReportsScreen(
                                     }
                                 )
                             ),
-                            fileBaseName = "ZELVO-Tax-VAT-$periodLabel"
+                            fileBaseName = "BILLQIVA-Tax-VAT-$periodLabel"
                         )
                     }
                     else -> {
@@ -404,7 +404,7 @@ fun ReportsScreen(
                                     }
                                 )
                             ),
-                            fileBaseName = "ZELVO-PnL-Expenses-$periodLabel"
+                            fileBaseName = "BILLQIVA-PnL-Expenses-$periodLabel"
                         )
                     }
                 }
@@ -419,7 +419,7 @@ fun ReportsScreen(
                 when (activeTab) {
                     0 -> ReceiptAndReportExporter.exportStructuredReportExcelXlsx(
                         context = context,
-                        fileBaseName = "ZELVO-Sales-Report-$periodLabel",
+                        fileBaseName = "BILLQIVA-Sales-Report-$periodLabel",
                         sheets = listOf(
                             XlsxSheet(
                                 name = "Item Sales",
@@ -451,7 +451,7 @@ fun ReportsScreen(
                         val sv = bundle.stockValuation
                         ReceiptAndReportExporter.exportStructuredReportExcelXlsx(
                             context = context,
-                            fileBaseName = "ZELVO-Stock-Valuation-$periodLabel",
+                            fileBaseName = "BILLQIVA-Stock-Valuation-$periodLabel",
                             sheets = listOf(
                                 XlsxSheet(
                                     name = "Stock Valuation",
@@ -482,7 +482,7 @@ fun ReportsScreen(
                         val rp = bundle.receivablesPayables
                         ReceiptAndReportExporter.exportStructuredReportExcelXlsx(
                             context = context,
-                            fileBaseName = "ZELVO-Receivables-Payables-$periodLabel",
+                            fileBaseName = "BILLQIVA-Receivables-Payables-$periodLabel",
                             sheets = listOf(
                                 XlsxSheet(
                                     name = "Customer Receivables",
@@ -509,7 +509,7 @@ fun ReportsScreen(
                         val z = bundle.zReport
                         ReceiptAndReportExporter.exportStructuredReportExcelXlsx(
                             context = context,
-                            fileBaseName = "ZELVO-Z-Report-$periodLabel",
+                            fileBaseName = "BILLQIVA-Z-Report-$periodLabel",
                             sheets = listOf(
                                 XlsxSheet(
                                     name = "Drawer Sessions",
@@ -535,7 +535,7 @@ fun ReportsScreen(
                         val tx = bundle.taxSummary
                         ReceiptAndReportExporter.exportStructuredReportExcelXlsx(
                             context = context,
-                            fileBaseName = "ZELVO-Tax-VAT-$periodLabel",
+                            fileBaseName = "BILLQIVA-Tax-VAT-$periodLabel",
                             sheets = listOf(
                                 XlsxSheet(
                                     name = "Tax Summary",
@@ -564,7 +564,7 @@ fun ReportsScreen(
                         val p = bundle.pnl
                         ReceiptAndReportExporter.exportStructuredReportExcelXlsx(
                             context = context,
-                            fileBaseName = "ZELVO-PnL-Expenses-$periodLabel",
+                            fileBaseName = "BILLQIVA-PnL-Expenses-$periodLabel",
                             sheets = listOf(
                                 XlsxSheet(
                                     name = "P&L Statement",
@@ -658,7 +658,7 @@ fun ReportsScreen(
                     appendLine("*NET PROFIT: ${Money.format(p.netProfitCents, cur)}*")
                 }
             }
-            appendLine("Powered by ZELVO")
+            appendLine("Powered by BILLQIVA")
         }
         ReceiptAndReportExporter.shareWhatsAppText(context, msg, s.shareWhatsApp)
             .onFailure { onNotify(it.localizedMessage ?: "Share failed") }

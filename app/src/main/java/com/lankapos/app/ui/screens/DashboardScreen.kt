@@ -99,7 +99,7 @@ fun DashboardScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header with ZELVO/Shop Logo, Owner Admin shortcut (strictly owner-only), and Sign In / Account Avatar
+        // Header with BILLQIVA/Shop Logo, Owner Admin shortcut (strictly owner-only), and Sign In / Account Avatar
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -118,7 +118,7 @@ fun DashboardScreen(
                     } else {
                         Image(
                             painter = painterResource(R.drawable.zelvo_logo),
-                            contentDescription = "ZELVO",
+                            contentDescription = "BILLQIVA",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.size(42.dp).clip(RoundedCornerShape(10.dp))
                         )
@@ -236,7 +236,7 @@ fun DashboardScreen(
             }
         }
 
-        // In-App Auto-Update Banner (shown when a newer verified ZELVO release is ready)
+        // In-App Auto-Update Banner (shown when a newer verified BILLQIVA release is ready)
         if (availableUpdate != null) {
             item {
                 DashboardUpdateBanner(info = availableUpdate, onOpenUpdate = onOpenUpdate)

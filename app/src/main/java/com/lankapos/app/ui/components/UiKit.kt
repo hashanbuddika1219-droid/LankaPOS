@@ -670,7 +670,7 @@ fun ReceiptPreviewCard(
                 )
                 if (shop.showAppBranding) {
                     Text(
-                        "Powered by ZELVO",
+                        "Powered by BILLQIVA",
                         fontSize = 9.sp,
                         color = Color(0xFF94A3B8),
                         textAlign = TextAlign.Center,

@@ -291,7 +291,7 @@ object SpreadsheetCodec {
     }
 
     /**
-     * Auto-detects .xlsx vs .csv / .tsv and parses product rows ready for ZELVO bulk import.
+     * Auto-detects .xlsx vs .csv / .tsv and parses product rows ready for BILLQIVA bulk import.
      */
     fun parseProductsFromBytes(bytes: ByteArray, fileName: String = ""): CsvParseResult {
         if (bytes.isEmpty()) return CsvParseResult(emptyList(), 0, listOf("Selected file is empty."))
@@ -344,7 +344,7 @@ object SpreadsheetCodec {
             listOf("Wholesale Price", "Optional", "245.00", "තොග මිල"),
             listOf("Stock Qty", "Optional", "50 or 12.5", "දැනට ඇති තොග ප්‍රමාණය"),
             listOf("Min Stock", "Optional", "10 (low stock alert threshold)", "අවම තොග සීමාව"),
-            listOf("How to Import", "Step", "Edit Sheet 1 'Products' -> Save .xlsx -> Open ZELVO -> Inventory -> Import / Templates -> Import File", "Products පිටුව පුරවා Save කර ZELVO ඇප් එකට Import කරන්න!")
+            listOf("How to Import", "Step", "Edit Sheet 1 'Products' -> Save .xlsx -> Open BILLQIVA -> Inventory -> Import / Templates -> Import File", "Products පිටුව පුරවා Save කර BILLQIVA ඇප් එකට Import කරන්න!")
         )
         return writeMultiSheetXlsx(
             listOf(
@@ -388,7 +388,7 @@ object SpreadsheetCodec {
         currency: String = "LKR",
         categories: List<String> = UnitUtils.DEFAULT_CATEGORIES
     ): ByteArray {
-        val cleanShop = escHtml(shopName.ifBlank { "ZELVO Shop" })
+        val cleanShop = escHtml(shopName.ifBlank { "BILLQIVA Shop" })
         val cleanCur = escHtml(currency.ifBlank { "LKR" })
         val catList = (categories.filter { it != "All" && it.isNotBlank() } + UnitUtils.DEFAULT_CATEGORIES)
             .distinctBy { it.lowercase() }
@@ -399,7 +399,7 @@ object SpreadsheetCodec {
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-<title>ZELVO Phone Product Fill Form — $cleanShop</title>
+<title>BILLQIVA Phone Product Fill Form — $cleanShop</title>
 <style>
   :root { --blue:#1d4ed8; --blue-dark:#1e3a8a; --green:#059669; --bg:#f1f5f9; --card:#ffffff; --text:#0f172a; --muted:#64748b; --border:#cbd5e1; }
   * { box-sizing:border-box; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Noto Sans Sinhala',sans-serif; }
@@ -432,15 +432,15 @@ object SpreadsheetCodec {
 <body>
 <div id="toast" class="toast"></div>
 <div class="hero">
-  <h1>ZELVO Phone Product Fill ($cleanShop)</h1>
-  <p>Excel නැතුව Phone එකෙන්ම බඩු ටික පහසුවෙන් Type කරලා එක පාර ZELVO App එකට Import කරගන්න!</p>
+  <h1>BILLQIVA Phone Product Fill ($cleanShop)</h1>
+  <p>Excel නැතුව Phone එකෙන්ම බඩු ටික පහසුවෙන් Type කරලා එක පාර BILLQIVA App එකට Import කරගන්න!</p>
 </div>
 
 <div class="steps">
   <strong>භාවිතා කරන ආකාරය / Quick Guide:</strong><br/>
   1️⃣ පහළින් භාණ්ඩ වල නම, මිල, ඒකකය (kg/pcs/l) හා තොගය Type කරන්න.<br/>
   2️⃣ <strong>+ ඊළඟ භාණ්ඩය (+ Next)</strong> ඔබලා ඕන තරම් බඩු ඇඩ් කරන්න (Auto-Save වෙනවා).<br/>
-  3️⃣ ඉවර වුණාම කොළ පාට <strong>ZELVO File Save</strong> බටන් එක ඔබලා Download වෙන file එක ZELVO App → Inventory → Import තැනින් තෝරන්න!
+  3️⃣ ඉවර වුණාම කොළ පාට <strong>BILLQIVA File Save</strong> බටන් එක ඔබලා Download වෙන file එක BILLQIVA App → Inventory → Import තැනින් තෝරන්න!
 </div>
 
 <div class="toolbar">
@@ -452,7 +452,7 @@ object SpreadsheetCodec {
 
 <div class="sticky-bar">
   <button type="button" class="btn btn-blue" onclick="addItem()">+ Next Item / ඊළඟ</button>
-  <button type="button" class="btn btn-green" onclick="downloadReadyFile()">✓ Save for ZELVO</button>
+  <button type="button" class="btn btn-green" onclick="downloadReadyFile()">✓ Save for BILLQIVA</button>
 </div>
 
 <script>
@@ -603,7 +603,7 @@ function downloadReadyFile() {
     ].map(csvEsc).join(','));
   });
   const csvContent = '\uFEFF' + lines.join('\r\n');
-  const fileName = 'ZELVO-Phone-Products-' + valid.length + '.csv';
+  const fileName = 'BILLQIVA-Phone-Products-' + valid.length + '.csv';
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -611,7 +611,7 @@ function downloadReadyFile() {
   document.body.appendChild(a);
   a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
-  showToast('Saved ' + valid.length + ' products! Now import ' + fileName + ' in ZELVO ✓');
+  showToast('Saved ' + valid.length + ' products! Now import ' + fileName + ' in BILLQIVA ✓');
 }
 
 render();
@@ -688,7 +688,7 @@ render();
             return StudentImportParseResult(
                 emptyList(),
                 (records.size - 1).coerceAtLeast(0),
-                listOf("Missing 'Name' column (e.g. Employee Name / Student Name). Please use the ZELVO sample template.")
+                listOf("Missing 'Name' column (e.g. Employee Name / Student Name). Please use the BILLQIVA sample template.")
             )
         }
         val iCode = col("emp no", "emp id", "employee id", "employee no", "epf no", "epf", "staff id", "student id", "student code", "member id", "id code", "barcode", "index no", "admission no", "code", "id")
@@ -767,9 +767,9 @@ render();
         )
         val guideRows = listOf(
             listOf("Student Name*", "Required (අනිවාර්යයි)", "සිසුවාගේ නම English හෝ සිංහලෙන් ලියන්න."),
-            listOf("Student ID", "Optional", "හිස්ව තැබුවොත් ZELVO මගින් ST1001, ST1002... ඉබේම සාදයි."),
+            listOf("Student ID", "Optional", "හිස්ව තැබුවොත් BILLQIVA මගින් ST1001, ST1002... ඉබේම සාදයි."),
             listOf("Grade", "Optional", "උදා: Grade 10 (O/L), Grade 11 (O/L), 2027 A/L"),
-            listOf("Class Name", "Recommended", "පන්ති නම (පන්ති කිහිපයක් නම් කොමා ',' දමා ලියන්න). නැති පන්ති ZELVO auto සාදයි!"),
+            listOf("Class Name", "Recommended", "පන්ති නම (පන්ති කිහිපයක් නම් කොමා ',' දමා ලියන්න). නැති පන්ති BILLQIVA auto සාදයි!"),
             listOf("Parent Phone", "Recommended", "දෙමාපිය WhatsApp අංකය (0771234567) — ගාස්තු මතක් කිරීම් සඳහා."),
             listOf("Fee Card", "Optional", "Full Fee / Half Card (50%) / Free Card (100%) හෝ 0–100 අගයක්.")
         )
@@ -804,7 +804,7 @@ render();
         val guideRows = listOf(
             listOf("Employee Name*", "Required (අනිවාර්යයි)", "සේවකයාගේ නම English හෝ සිංහලෙන් ලියන්න."),
             listOf("Emp No", "Optional", "EPF / සේවක අංකය. හිස්ව තැබුවොත් EMP1001, EMP1002... ඉබේම සාදයි."),
-            listOf("Department", "Recommended", "අංශය / Shift නම. නැති Departments ZELVO මගින් auto සාදයි!"),
+            listOf("Department", "Recommended", "අංශය / Shift නම. නැති Departments BILLQIVA මගින් auto සාදයි!"),
             listOf("Designation", "Optional", "තනතුර (උදා: Manager, Supervisor, Operator, Clerk, Driver)."),
             listOf("Phone", "Recommended", "සේවකයාගේ දුරකථන / WhatsApp අංකය."),
             listOf("NIC", "Optional", "ජාතික හැඳුනුම්පත් අංකය (NIC).")
@@ -897,14 +897,14 @@ render();
             )
         }
         val guideRows = listOf(
-            listOf("Company", companyName.ifBlank { "ZELVO Company" }),
+            listOf("Company", companyName.ifBlank { "BILLQIVA Company" }),
             listOf("Date (YYYY-MM-DD)", "Use YYYY-MM-DD format (e.g. $dateKey). You can copy rows for multiple dates or shifts."),
             listOf("Emp No / Employee Name", "Pre-filled from your app. Keep Emp No matching your employees for automatic linking."),
             listOf("Shift No", "Use 1 for normal shift, 2 or 3 when an employee works multiple shifts on the same day."),
             listOf("Status (P/L/H/LV/A)", "P = Present, L = Late, H = Half Day, LV = Leave, A = Absent."),
             listOf("Check-In / Check-Out", "24h format HH:mm (e.g. 08:30, 17:00). Optional."),
             listOf("OT Hours", "Number of overtime hours (e.g. 0, 1.5, 2)."),
-            listOf("How to Import", "Edit & save this .xlsx file, then open ZELVO -> Attendance -> Monthly Sheet -> Import Attendance (.xlsx).")
+            listOf("How to Import", "Edit & save this .xlsx file, then open BILLQIVA -> Attendance -> Monthly Sheet -> Import Attendance (.xlsx).")
         )
         return writeMultiSheetXlsx(
             listOf(
@@ -965,7 +965,7 @@ render();
             return AttendanceImportParseResult(
                 emptyList(),
                 (records.size - 1).coerceAtLeast(0),
-                listOf("Missing required columns (Emp No / Employee Name & Status). Please use the ZELVO Attendance Template.")
+                listOf("Missing required columns (Emp No / Employee Name & Status). Please use the BILLQIVA Attendance Template.")
             )
         }
 
@@ -1059,14 +1059,14 @@ render();
             .distinct()
             .joinToString(",") { "\"${escJs(it)}\"" }
         val gradesJson = BusinessProfileCatalog.TUITION_GRADES.joinToString(",") { "\"${escJs(it)}\"" }
-        val safeShop = escHtml(instituteName.ifBlank { "ZELVO Academy" })
+        val safeShop = escHtml(instituteName.ifBlank { "BILLQIVA Academy" })
 
         val html = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-<title>ZELVO — Phone Easy Student Fill</title>
+<title>BILLQIVA — Phone Easy Student Fill</title>
 <style>
   * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
   body { margin: 0; background: #f1f5f9; color: #0f172a; padding-bottom: 92px; }
@@ -1093,7 +1093,7 @@ render();
 <body>
 <div class="top">
   <h1>🎓 $safeShop — Phone Student Fill</h1>
-  <p>පෝන් එකෙන්ම සිසුන් ටික Fill කරලා එක පාර ZELVO ඇප් එකට Import කරන්න</p>
+  <p>පෝන් එකෙන්ම සිසුන් ටික Fill කරලා එක පාර BILLQIVA ඇප් එකට Import කරන්න</p>
 </div>
 <div class="toast" id="toast"></div>
 <div class="wrap">
@@ -1101,7 +1101,7 @@ render();
     <strong>භාවිතා කරන විදිහ:</strong><br>
     1. පහළ Default Class/Grade තෝරලා <strong>+ Next Student</strong> ඔබමින් සිසුන් ඇඩ් කරන්න.<br>
     2. <strong>Save Import File (.csv)</strong> ඔබන්න.<br>
-    3. ZELVO ඇප් එකේ <strong>Students → Excel / Import</strong> වෙත ගොස් ඒ file එක තෝරන්න!
+    3. BILLQIVA ඇප් එකේ <strong>Students → Excel / Import</strong> වෙත ගොස් ඒ file එක තෝරන්න!
   </div>
   <div class="card">
     <div class="grid2">
@@ -1166,10 +1166,10 @@ function downloadCsv(){
   const lines=[hdr.map(csvEsc).join(',')];
   valid.forEach(s=>lines.push([s.name.trim(),s.code.trim(),s.grade,s.cls,s.parentName,s.parentPhone.trim(),s.parentPhone.trim(),s.school.trim(),s.card,''].map(csvEsc).join(',')));
   const blob=new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
-  const fn='ZELVO-Phone-Students-'+valid.length+'.csv';
+  const fn='BILLQIVA-Phone-Students-'+valid.length+'.csv';
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=fn; document.body.appendChild(a); a.click();
   setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1500);
-  showToast('Saved '+valid.length+' students! Import '+fn+' in ZELVO ✓');
+  showToast('Saved '+valid.length+' students! Import '+fn+' in BILLQIVA ✓');
 }
 render();
 </script>

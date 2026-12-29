@@ -681,7 +681,7 @@ fun AppSettingsScreen(
                             Column(Modifier.weight(1f)) {
                                 Text(s.checkUpdates, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
                                 Text(
-                                    "Installed: ZELVO v${com.lankapos.app.BuildConfig.VERSION_NAME} (Code ${com.lankapos.app.BuildConfig.VERSION_CODE})",
+                                    "Installed: BILLQIVA v${com.lankapos.app.BuildConfig.VERSION_NAME} (Code ${com.lankapos.app.BuildConfig.VERSION_CODE})",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = BrandBlue,
                                     fontWeight = FontWeight.Bold
@@ -722,7 +722,7 @@ fun AppSettingsScreen(
                             } else {
                                 Icon(Icons.Default.SystemUpdate, null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Check for ZELVO Updates", fontWeight = FontWeight.Bold)
+                                Text("Check for BILLQIVA Updates", fontWeight = FontWeight.Bold)
                             }
                         }
                     }

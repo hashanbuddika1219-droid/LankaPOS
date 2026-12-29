@@ -104,7 +104,7 @@ class CloudSyncEngine(
                 val safePaper = if (com.lankapos.app.hardware.ThermalPrinter.resolveEffectiveReceiptWidthMm(shop) >= 80) 80 else 58
                 shopRef.set(
                     mapOf(
-                        "id" to shop.id, "name" to shop.name.ifBlank { "My ZELVO Shop" }.take(160), "businessType" to shop.businessType.take(100),
+                        "id" to shop.id, "name" to shop.name.ifBlank { "My BILLQIVA Shop" }.take(160), "businessType" to shop.businessType.take(100),
                         "address" to shop.address.take(400), "phone" to shop.phone.take(40), "brn" to shop.brn.take(80), "tin" to shop.tin.take(80),
                         "currency" to shop.currency.ifBlank { "LKR" }.take(10), "timeZone" to shop.timeZone.ifBlank { "Asia/Colombo" }.take(64),
                         "invoicePrefix" to shop.invoicePrefix.ifBlank { "INV" }.take(20),

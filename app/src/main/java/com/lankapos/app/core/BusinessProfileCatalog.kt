@@ -1239,6 +1239,7 @@ object CompanyAttendanceHelpers {
         val clean = raw.trim()
         if (clean.isEmpty()) return ""
         return when {
+            clean.startsWith("BILLQIVA-EMP:", ignoreCase = true) -> clean.substringAfter(":").trim().uppercase()
             clean.startsWith("ZELVO-EMP:", ignoreCase = true) -> clean.substringAfter(":").trim().uppercase()
             clean.startsWith("EMP:", ignoreCase = true) -> clean.substringAfter(":").trim().uppercase()
             else -> clean.uppercase()

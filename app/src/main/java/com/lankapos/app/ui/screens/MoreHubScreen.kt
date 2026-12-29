@@ -93,7 +93,7 @@ fun MoreHubScreen(
                             Icon(Icons.Default.AdminPanelSettings, null, tint = Color(0xFF4ADE80), modifier = Modifier.size(24.dp))
                         }
                         Column(Modifier.weight(1f)) {
-                            Text("ZELVO Owner Admin Panel", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                            Text("BILLQIVA Owner Admin Panel", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
                             Text("Shops, Sales Reps (#Codes) • Live Online monitor", color = Color.White.copy(alpha = 0.78f), fontSize = 11.5.sp)
                         }
                         Icon(Icons.Default.ChevronRight, null, tint = Color.White)
@@ -271,8 +271,8 @@ fun MoreHubScreen(
         }
         item {
             Text(
-                if (businessProfile.isCompanyAttendanceMode) "ZELVO v${BuildConfig.VERSION_NAME} • Company Attendance"
-                else "ZELVO v${BuildConfig.VERSION_NAME} • Smart POS & Billing",
+                if (businessProfile.isCompanyAttendanceMode) "BILLQIVA v${BuildConfig.VERSION_NAME} • Company Attendance"
+                else "BILLQIVA v${BuildConfig.VERSION_NAME} • Smart POS & Billing",
                 style = MaterialTheme.typography.labelSmall,
                 color = InkSubtle,
                 modifier = Modifier.padding(4.dp)

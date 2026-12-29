@@ -75,7 +75,7 @@ private fun shareRepWhatsAppText(context: Context, phone: String, text: String, 
 
 /**
  * Dedicated Sales Rep Partner Portal — visible ONLY to active verified Sales Reps registered
- * by the ZELVO Owner in `/sales_reps/{email}`. Displays their unique 4-digit Rep Code,
+ * by the BILLQIVA Owner in `/sales_reps/{email}`. Displays their unique 4-digit Rep Code,
  * 1-tap Copy & WhatsApp Invite share, commission summary, and ONLY the shops registered under their code.
  */
 @Composable
@@ -96,9 +96,9 @@ fun RepPortalScreen(
                 icon = Icons.Default.Badge,
                 title = if (repProfile == null) "Sales Rep Access Only" else "Rep Account Paused",
                 subtitle = if (repProfile == null)
-                    "This portal is available to verified ZELVO Sales Partners added by the ZELVO owner."
+                    "This portal is available to verified BILLQIVA Sales Partners added by the BILLQIVA owner."
                 else
-                    "Your Sales Rep account (#${repProfile.repCode}) is currently inactive. Contact the ZELVO owner."
+                    "Your Sales Rep account (#${repProfile.repCode}) is currently inactive. Contact the BILLQIVA owner."
             )
         }
         return
@@ -143,7 +143,7 @@ fun RepPortalScreen(
     }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        TopBarHeader("ZELVO Sales Rep Portal", onBack, actions = {
+        TopBarHeader("BILLQIVA Sales Rep Portal", onBack, actions = {
             Surface(color = EmeraldBg, shape = RoundedCornerShape(999.dp)) {
                 Text(
                     "#${repProfile.repCode}",
@@ -234,7 +234,7 @@ fun RepPortalScreen(
                                         letterSpacing = 6.sp
                                     )
                                     Text(
-                                        "Have new shops enter this 4-digit code when signing in to ZELVO.",
+                                        "Have new shops enter this 4-digit code when signing in to BILLQIVA.",
                                         color = Color(0xFFD1FAE5),
                                         fontSize = 11.sp
                                     )
@@ -246,7 +246,7 @@ fun RepPortalScreen(
                                 OutlinedButton(
                                     onClick = {
                                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        cm?.setPrimaryClip(ClipData.newPlainText("ZELVO Rep Code", repProfile.repCode))
+                                        cm?.setPrimaryClip(ClipData.newPlainText("BILLQIVA Rep Code", repProfile.repCode))
                                         onNotify("Copied Rep Code #${repProfile.repCode} ✓")
                                     },
                                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.6f)),
@@ -396,9 +396,9 @@ fun RepPortalScreen(
                                         .background(if (online) EmeraldPay else Color(0xFF94A3B8), CircleShape)
                                 )
                                 Column(Modifier.weight(1f)) {
-                                    val repDisplayTitle = (if (sh.shopName.isBlank() || sh.shopName.trim() == "My ZELVO Shop")
+                                    val repDisplayTitle = (if (sh.shopName.isBlank() || sh.shopName.trim() == "My BILLQIVA Shop")
                                         sh.displayName.ifBlank { sh.email.substringBefore('@') }
-                                    else sh.shopName).ifBlank { "Unnamed ZELVO Shop" }
+                                    else sh.shopName).ifBlank { "Unnamed BILLQIVA Shop" }
                                     Text(
                                         repDisplayTitle,
                                         fontWeight = FontWeight.ExtraBold,
@@ -458,7 +458,7 @@ fun RepPortalScreen(
                                         }
                                         FilledTonalIconButton(
                                             onClick = {
-                                                val hi = "Hello ${sh.shopName.ifBlank { "there" }}! This is ${repProfile.name} from ZELVO Support (Rep #${repProfile.repCode}). How is ZELVO working for your shop?"
+                                                val hi = "Hello ${sh.shopName.ifBlank { "there" }}! This is ${repProfile.name} from BILLQIVA Support (Rep #${repProfile.repCode}). How is BILLQIVA working for your shop?"
                                                 shareRepWhatsAppText(context, sh.phone, hi, onNotify)
                                             },
                                             modifier = Modifier.size(34.dp)

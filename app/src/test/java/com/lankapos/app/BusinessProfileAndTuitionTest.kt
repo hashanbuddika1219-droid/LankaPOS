@@ -106,7 +106,7 @@ class BusinessProfileAndTuitionTest {
         val html = htmlBytes.toString(Charsets.UTF_8)
         assertTrue(html.contains("Lanka Academy"))
         assertTrue(html.contains("Grade 11 Maths"))
-        assertTrue(html.contains("ZELVO-Phone-Students-"))
+        assertTrue(html.contains("BILLQIVA-Phone-Students-"))
     }
 
     @Test

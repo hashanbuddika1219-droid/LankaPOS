@@ -300,7 +300,7 @@ object AppUpdateManager {
                         versionCode = currentCode + 1,
                         apkUrl = FALLBACK_LATEST_APK_URL,
                         releasePageUrl = "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest",
-                        releaseNotes = "Admin requires ZELVO v$targetVer or newer for continued operation.",
+                        releaseNotes = "Admin requires BILLQIVA v$targetVer or newer for continued operation.",
                         isMandatory = true
                     )
                 }
@@ -471,7 +471,7 @@ object AppUpdateManager {
             ?: error("Downloaded file is corrupted or not a valid Android APK.")
 
         require(archiveInfo.packageName == context.packageName) {
-            "Security check failed: APK package (${archiveInfo.packageName}) does not match ZELVO."
+            "Security check failed: APK package (${archiveInfo.packageName}) does not match BILLQIVA."
         }
 
         val installedInfo = getInstalledInfoCompat(pm, context.packageName)
@@ -482,7 +482,7 @@ object AppUpdateManager {
         }
         val archiveCode = PackageInfoCompat.getLongVersionCode(archiveInfo)
         require(archiveCode > installedCode) {
-            "This update (code $archiveCode) is not newer than your installed ZELVO (code $installedCode)."
+            "This update (code $archiveCode) is not newer than your installed BILLQIVA (code $installedCode)."
         }
 
         val installedCerts = extractCertSha256Set(installedInfo)
@@ -490,7 +490,7 @@ object AppUpdateManager {
         if (installedCerts.isNotEmpty() && archiveCerts.isNotEmpty()) {
             val matches = installedCerts.any { it in archiveCerts }
             require(matches) {
-                "Security check failed: APK signature does not match installed ZELVO. Update blocked to protect your shop data."
+                "Security check failed: APK signature does not match installed BILLQIVA. Update blocked to protect your shop data."
             }
         }
         archiveInfo
@@ -587,7 +587,7 @@ object AppUpdateManager {
                 return conn
             }
         }
-        error("Too many redirects while downloading ZELVO update.")
+        error("Too many redirects while downloading BILLQIVA update.")
     }
 
     @Suppress("DEPRECATION")

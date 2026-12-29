@@ -424,7 +424,7 @@ object ThermalPrinter {
         val dummyProduct = com.lankapos.app.data.local.ProductEntity(
             id = "test_barcode",
             shopId = shop.id,
-            name = "ZELVO Sample Item",
+            name = "BILLQIVA Sample Item",
             barcode = "2001234567893",
             unit = "pcs",
             sellingPriceCents = 45000L
@@ -938,7 +938,7 @@ object ThermalPrinter {
             reg.isNotBlank()
         ).count { it }
 
-        val shopTitle = shop.name.ifBlank { "ZELVO" }
+        val shopTitle = shop.name.ifBlank { "BILLQIVA" }
         val spec = computeBalancedReceiptLayout(
             paperWidthMm = effMm,
             fontSizeMode = shop.receiptFontSize,
@@ -1080,7 +1080,7 @@ object ThermalPrinter {
             else -> shop.receiptFooter
         }
         addTextBlock(footerText, baseSize - 1f, alignment = Layout.Alignment.ALIGN_CENTER, extraBottomPx = 5)
-        if (shop.showAppBranding) addTextBlock("Powered by ZELVO", baseSize - 4f, alignment = Layout.Alignment.ALIGN_CENTER, extraBottomPx = 2)
+        if (shop.showAppBranding) addTextBlock("Powered by BILLQIVA", baseSize - 4f, alignment = Layout.Alignment.ALIGN_CENTER, extraBottomPx = 2)
 
         val contentH = blocks.sumOf { it.height }
         val totalH = spec.topMarginPx + contentH + spec.bottomPadPx

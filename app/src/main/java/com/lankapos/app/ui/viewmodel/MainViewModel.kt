@@ -577,7 +577,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             result.onSuccess { info ->
                 if (info == null) {
                     _appUpdateState.value = AppUpdateUiState.Idle
-                    if (manual) notify("ZELVO is up to date (v${BuildConfig.VERSION_NAME}) ✓")
+                    if (manual) notify("BILLQIVA is up to date (v${BuildConfig.VERSION_NAME}) ✓")
                 } else {
                     val dismissedVer = prefs.dismissedUpdateVersionFlow.first()
                     val shouldPop = manual || info.isMandatory || dismissedVer != info.versionName
@@ -816,7 +816,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         var shop = shopOverride ?: db.shopDao().getShop(activeShopId.value) ?: activeShop.value ?: return
         // Placeholder shop name -> use the signed-in registrant's own name (never the admin's).
-        if (shop.name.isBlank() || shop.name.trim() == "My ZELVO Shop") {
+        if (shop.name.isBlank() || shop.name.trim() == "My BILLQIVA Shop" || shop.name.trim() == "My ZELVO Shop") {
             val ownName = user.displayName.trim()
                 .ifBlank { user.email.substringBefore('@').trim() }
             if (ownName.isNotBlank()) {
@@ -974,7 +974,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun adminSaveGlobalConfig(config: GlobalAppConfig) {
         viewModelScope.launch {
             registry.adminSaveGlobalConfig(config)
-                .onSuccess { notify("Global ZELVO controls saved ✓") }
+                .onSuccess { notify("Global BILLQIVA controls saved ✓") }
                 .onFailure { notify(it.localizedMessage ?: "Failed to save global controls") }
         }
     }
