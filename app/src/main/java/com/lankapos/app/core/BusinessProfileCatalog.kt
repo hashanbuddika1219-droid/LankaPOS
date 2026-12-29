@@ -207,7 +207,7 @@ object BusinessProfileCatalog {
             id = "GROCERY_RETAIL",
             displayName = "Grocery / Retail",
             group = "Retail & Shops",
-            subtitle = "සිල්ලර කඩේ / Mini Mart • kg/g & Barcode Billing",
+      subtitle ="Mini Mart • kg/g & Barcode Billing",
             iconEmoji = "🛒",
             mode = BusinessWorkspaceMode.RETAIL,
             defaultCategories = listOf(
@@ -216,7 +216,7 @@ object BusinessProfileCatalog {
             ),
             defaultUnits = listOf("pcs", "kg", "g", "L", "ml", "pkt", "btl", "bag", "tin", "doz", "box"),
             defaultInvoicePrefix = "INV",
-            defaultReceiptFooter = "ස්තූතියි! නැවත එන්න.\nThank you! Come again.",
+      defaultReceiptFooter =".\nThank you! Come again.",
             keywords = listOf("grocery", "retail", "mart", "shop", "store", "sillara", "කඩේ", "සිල්ලර"),
             featureSummary = "Grocery categories, kg/g auto-pricing, barcode stickers, credit ledger & stock alerts.",
             terminology = RETAIL_TERMS
@@ -225,7 +225,7 @@ object BusinessProfileCatalog {
             id = "SUPERMARKET",
             displayName = "Supermarket / Hypermarket",
             group = "Retail & Shops",
-            subtitle = "සුපර්මාකට් • Fast Barcode, Multi-Category & Wholesale",
+      subtitle ="Fast Barcode, Multi-Category & Wholesale",
             iconEmoji = "🏪",
             mode = BusinessWorkspaceMode.RETAIL,
             defaultCategories = listOf(
@@ -234,7 +234,7 @@ object BusinessProfileCatalog {
             ),
             defaultUnits = listOf("pcs", "kg", "g", "L", "ml", "pkt", "btl", "box", "tin", "pack"),
             defaultInvoicePrefix = "SM",
-            defaultReceiptFooter = "ස්තූතියි! නැවත එන්න.\nThank you for shopping with us!",
+      defaultReceiptFooter =".\nThank you for shopping with us!",
             keywords = listOf("supermarket", "hypermarket", "food city", "cargills", "keells"),
             featureSummary = "High-speed barcode POS, multi-category reports, expiry tracking & wholesale pricing.",
             terminology = RETAIL_TERMS
@@ -243,7 +243,7 @@ object BusinessProfileCatalog {
             id = "PHARMACY",
             displayName = "Pharmacy / Medical Store",
             group = "Retail & Shops",
-            subtitle = "ෆාමසිය / ඖෂධහල • Expiry, Batch & Strip/Tab Units",
+      subtitle ="Expiry, Batch & Strip/Tab Units",
             iconEmoji = "💊",
             mode = BusinessWorkspaceMode.RETAIL,
             defaultCategories = listOf(
@@ -252,7 +252,7 @@ object BusinessProfileCatalog {
             ),
             defaultUnits = listOf("tab", "strip", "btl", "box", "pcs", "tube", "sachet", "ml"),
             defaultInvoicePrefix = "PHM",
-            defaultReceiptFooter = "Get well soon! • ඉක්මන් සුවය පතමු!",
+      defaultReceiptFooter ="Get well soon!",
             keywords = listOf("pharmacy", "medical store", "chemist", "drug", "medicine", "ඖෂධ", "ෆාමසි"),
             featureSummary = "Medicine categories, batch & expiry warnings, patient billing & strip/tablet units.",
             terminology = PHARMACY_TERMS
@@ -261,7 +261,7 @@ object BusinessProfileCatalog {
             id = "HARDWARE",
             displayName = "Hardware & Building Materials",
             group = "Retail & Shops",
-            subtitle = "හාඩ්වෙයාර් • m/ft/kg Auto-Calc & Contractor Credit",
+      subtitle ="m/ft/kg Auto-Calc & Contractor Credit",
             iconEmoji = "🛠️",
             mode = BusinessWorkspaceMode.RETAIL,
             defaultCategories = listOf(
@@ -270,7 +270,7 @@ object BusinessProfileCatalog {
             ),
             defaultUnits = listOf("pcs", "ft", "m", "in", "kg", "g", "L", "bag", "tin", "roll", "box", "sheet"),
             defaultInvoicePrefix = "HDW",
-            defaultReceiptFooter = "Thank you for your business! • ස්තූතියි!",
+      defaultReceiptFooter ="Thank you for your business!",
             keywords = listOf("hardware", "building", "construction", "paint", "plumbing", "timber", "හාඩ්වෙයාර්"),
             featureSummary = "Hardware categories, ft/m/in/kg auto-calculation, contractor credit limits & bulk billing.",
             terminology = RETAIL_TERMS
@@ -279,7 +279,7 @@ object BusinessProfileCatalog {
             id = "TEXTILE_FASHION",
             displayName = "Textile, Clothing & Fashion",
             group = "Retail & Shops",
-            subtitle = "රෙදිපිළි සහ විලාසිතා • Sizes, Fabrics & Tag Barcodes",
+      subtitle ="Sizes, Fabrics & Tag Barcodes",
             iconEmoji = "👗",
             mode = BusinessWorkspaceMode.RETAIL,
             defaultCategories = listOf(
@@ -297,7 +297,7 @@ object BusinessProfileCatalog {
             id = "MOBILE_ELECTRONICS",
             displayName = "Mobile & Electronics Shop",
             group = "Retail & Shops",
-            subtitle = "මොබයිල් සහ ඉලෙක්ට්‍රොනික් • Devices, Parts & Warranty",
+      subtitle ="‍Devices, Parts & Warranty",
             iconEmoji = "📱",
             mode = BusinessWorkspaceMode.RETAIL,
             defaultCategories = listOf(
@@ -315,7 +315,7 @@ object BusinessProfileCatalog {
             id = "BOOKSHOP_STATIONERY",
             displayName = "Bookshop & Stationery",
             group = "Retail & Shops",
-            subtitle = "පොත් හා ලිපිද්‍රව්‍ය • Books, School & Office Supplies",
+      subtitle ="‍‍Books, School & Office Supplies",
             iconEmoji = "📚",
             mode = BusinessWorkspaceMode.RETAIL,
             defaultCategories = listOf(
@@ -324,7 +324,7 @@ object BusinessProfileCatalog {
             ),
             defaultUnits = listOf("pcs", "pkt", "box", "doz", "set", "roll"),
             defaultInvoicePrefix = "BKS",
-            defaultReceiptFooter = "Thank you! Happy Learning! • ස්තූතියි!",
+      defaultReceiptFooter ="Thank you! Happy Learning!",
             keywords = listOf("bookshop", "book", "stationery", "library", "school supplies", "පොත්"),
             featureSummary = "Stationery categories, ISBN/EAN barcode scanning, dozen/pack billing & school lists.",
             terminology = RETAIL_TERMS
@@ -333,7 +333,7 @@ object BusinessProfileCatalog {
             id = "COSMETICS_BEAUTY",
             displayName = "Cosmetics & Beauty Store",
             group = "Retail & Shops",
-            subtitle = "රූපලාවන්‍ය නිෂ්පාදන • Skincare, Makeup & Fragrances",
+      subtitle ="‍Skincare, Makeup & Fragrances",
             iconEmoji = "💄",
             mode = BusinessWorkspaceMode.RETAIL,
             defaultCategories = listOf(
@@ -351,7 +351,7 @@ object BusinessProfileCatalog {
             id = "JEWELRY_GEMS",
             displayName = "Jewelry & Gem Shop",
             group = "Retail & Shops",
-            subtitle = "ස්වර්ණාභරණ සහ මැණික් • Mini Tag Barcodes & Gram Calc",
+      subtitle ="Mini Tag Barcodes & Gram Calc",
             iconEmoji = "💍",
             mode = BusinessWorkspaceMode.RETAIL,
             defaultCategories = listOf(
@@ -369,7 +369,7 @@ object BusinessProfileCatalog {
             id = "AUTO_PARTS",
             displayName = "Auto Spare Parts & Tyres",
             group = "Retail & Shops",
-            subtitle = "වාහන අමතර කොටස් සහ ටයර් • Bike, Car & Three-Wheel Parts",
+      subtitle ="Bike, Car & Three-Wheel Parts",
             iconEmoji = "⚙️",
             mode = BusinessWorkspaceMode.RETAIL,
             defaultCategories = listOf(
@@ -387,7 +387,7 @@ object BusinessProfileCatalog {
             id = "FURNITURE_APPLIANCES",
             displayName = "Furniture & Home Appliances",
             group = "Retail & Shops",
-            subtitle = "ගෘහ භාණ්ඩ සහ විදුලි උපකරණ • Showroom & Installments",
+      subtitle ="Showroom & Installments",
             iconEmoji = "🛋️",
             mode = BusinessWorkspaceMode.RETAIL,
             defaultCategories = listOf(
@@ -405,7 +405,7 @@ object BusinessProfileCatalog {
             id = "AGRO_FARM",
             displayName = "Agriculture & Agro Store",
             group = "Retail & Shops",
-            subtitle = "කෘෂි රසායන, බීජ සහ පොහොර • Seeds, Fertilizer & Feed",
+      subtitle ="Seeds, Fertilizer & Feed",
             iconEmoji = "🌱",
             mode = BusinessWorkspaceMode.RETAIL,
             defaultCategories = listOf(
@@ -414,7 +414,7 @@ object BusinessProfileCatalog {
             ),
             defaultUnits = listOf("kg", "g", "bag", "L", "ml", "btl", "pkt", "pcs"),
             defaultInvoicePrefix = "AGR",
-            defaultReceiptFooter = "Wishing you a bountiful harvest! • ස්තූතියි!",
+      defaultReceiptFooter ="Wishing you a bountiful harvest!",
             keywords = listOf("agro", "agriculture", "farm", "seed", "fertilizer", "plant", "nursery", "කෘෂි"),
             featureSummary = "Agro categories, kg/L/bag pricing, expiry monitoring & farmer credit accounts.",
             terminology = RETAIL_TERMS
@@ -423,7 +423,7 @@ object BusinessProfileCatalog {
             id = "WHOLESALE_DIST",
             displayName = "Wholesale & Distribution",
             group = "Retail & Shops",
-            subtitle = "තොග වෙළඳාම සහ බෙදාහැරීම • Bulk Case & Dealer Credit",
+      subtitle ="Bulk Case & Dealer Credit",
             iconEmoji = "📦",
             mode = BusinessWorkspaceMode.RETAIL,
             defaultCategories = listOf(
@@ -441,7 +441,7 @@ object BusinessProfileCatalog {
             id = "GIFTS_TOYS_SPORTS",
             displayName = "Gift, Toy, Flower & Sports Shop",
             group = "Retail & Shops",
-            subtitle = "තෑගි, සෙල්ලම් බඩු, මල් සහ ක්‍රීඩා භාණ්ඩ",
+      subtitle ="‍",
             iconEmoji = "🎁",
             mode = BusinessWorkspaceMode.RETAIL,
             defaultCategories = listOf(
@@ -459,7 +459,7 @@ object BusinessProfileCatalog {
             id = "OPTICAL",
             displayName = "Optical & Eye Care",
             group = "Retail & Shops",
-            subtitle = "ඇස් කණ්ණාඩි සහ අක්ෂි සේවා • Frames, Lenses & Eye Tests",
+      subtitle ="Frames, Lenses & Eye Tests",
             iconEmoji = "👓",
             mode = BusinessWorkspaceMode.RETAIL,
             defaultCategories = listOf(
@@ -477,7 +477,7 @@ object BusinessProfileCatalog {
             id = "PET_SHOP",
             displayName = "Pet Shop & Aquarium",
             group = "Retail & Shops",
-            subtitle = "සුරතල් සතුන්, ආහාර සහ මත්ස්‍යාගාර",
+      subtitle ="‍",
             iconEmoji = "🐾",
             mode = BusinessWorkspaceMode.RETAIL,
             defaultCategories = listOf(
@@ -495,7 +495,7 @@ object BusinessProfileCatalog {
             id = "LIQUOR_WINE",
             displayName = "Wine Store / Spirits",
             group = "Retail & Shops",
-            subtitle = "වයින් ස්ටෝර්ස් • Bottles, Cases & Stock Tracking",
+      subtitle ="Bottles, Cases & Stock Tracking",
             iconEmoji = "🍷",
             mode = BusinessWorkspaceMode.RETAIL,
             defaultCategories = listOf(
@@ -512,7 +512,7 @@ object BusinessProfileCatalog {
             id = "ONLINE_ECOMMERCE",
             displayName = "Online Store / Social Commerce",
             group = "Retail & Shops",
-            subtitle = "ඔන්ලයින් ව්‍යාපාර • WhatsApp / COD Orders & Shipping Labels",
+      subtitle ="‍WhatsApp / COD Orders & Shipping Labels",
             iconEmoji = "🛍️",
             mode = BusinessWorkspaceMode.RETAIL,
             defaultCategories = listOf(
@@ -532,7 +532,7 @@ object BusinessProfileCatalog {
             id = "TUITION_CLASS",
             displayName = "Tuition Class / Academy",
             group = "Education & Tuition",
-            subtitle = "ටියුෂන් පන්ති • සිසුන්, QR පැමිණීම & පන්ති ගාස්තු (Fees)",
+      subtitle ="QR Fees)",
             iconEmoji = "🎓",
             mode = BusinessWorkspaceMode.TUITION_EDUCATION,
             defaultCategories = listOf(
@@ -541,7 +541,7 @@ object BusinessProfileCatalog {
             ),
             defaultUnits = listOf("month", "day", "term", "pcs"),
             defaultInvoicePrefix = "FEE",
-            defaultReceiptFooter = "පන්ති ගාස්තු ගෙවීම ස්තූතියි! • Thank you for your fee payment.",
+      defaultReceiptFooter ="Thank you for your fee payment.",
             keywords = listOf("tuition", "tusion", "class", "academy", "institute", "education", "teacher", "student", "පන්ති", "ටියුෂන්", "උපකාරක"),
             featureSummary = "Dedicated Tuition Workspace: Students, Classes, QR/Barcode Attendance, Monthly Fee Tracking, Free/Half Cards & Student ID Stickers.",
             terminology = TUITION_TERMS
@@ -550,7 +550,7 @@ object BusinessProfileCatalog {
             id = "SCHOOL_PRESCHOOL",
             displayName = "School / Preschool / Montessori",
             group = "Education & Tuition",
-            subtitle = "පාසල් / පෙරපාසල් • Student Roll, Attendance & Term/Monthly Fees",
+      subtitle ="Student Roll, Attendance & Term/Monthly Fees",
             iconEmoji = "🏫",
             mode = BusinessWorkspaceMode.TUITION_EDUCATION,
             defaultCategories = listOf(
@@ -568,7 +568,7 @@ object BusinessProfileCatalog {
             id = "DRIVING_TRAINING",
             displayName = "Driving School / Training Institute",
             group = "Education & Tuition",
-            subtitle = "රියදුරු පාසල් / වෘත්තීය පුහුණු • Trainees, Attendance & Course Fees",
+      subtitle ="Trainees, Attendance & Course Fees",
             iconEmoji = "🚗",
             mode = BusinessWorkspaceMode.TUITION_EDUCATION,
             defaultCategories = listOf(
@@ -586,7 +586,7 @@ object BusinessProfileCatalog {
             id = "MUSIC_DANCE_SPORTS",
             displayName = "Music, Dance & Sports Academy",
             group = "Education & Tuition",
-            subtitle = "සංගීත, නර්තන, කරාතේ සහ ක්‍රීඩා ඇකඩමි • Attendance & Fees",
+      subtitle ="‍Attendance & Fees",
             iconEmoji = "🎵",
             mode = BusinessWorkspaceMode.TUITION_EDUCATION,
             defaultCategories = listOf(
@@ -606,7 +606,7 @@ object BusinessProfileCatalog {
             id = "COMPANY_ATTENDANCE",
             displayName = "Company / Office Attendance",
             group = "Company & Workforce Attendance",
-            subtitle = "ආයතන සේවක පැමිණීම • 1-Tap Present/Late/Half/Leave, In/Out, OT & Monthly Excel (Barcode නොමැතිව)",
+      subtitle ="1-Tap Present/Late/Half/Leave, In/Out, OT & Monthly Excel (Barcode",
             iconEmoji = "🏢",
             mode = BusinessWorkspaceMode.COMPANY_ATTENDANCE,
             defaultCategories = listOf(
@@ -628,7 +628,7 @@ object BusinessProfileCatalog {
             id = "FACTORY_WORKFORCE",
             displayName = "Factory / Garment Attendance",
             group = "Company & Workforce Attendance",
-            subtitle = "කර්මාන්තශාලා / ඇඟලුම් • Shift Roster, Line Attendance, OT Hours & Payroll Sheet",
+      subtitle ="Shift Roster, Line Attendance, OT Hours & Payroll Sheet",
             iconEmoji = "🏭",
             mode = BusinessWorkspaceMode.COMPANY_ATTENDANCE,
             defaultCategories = listOf(
@@ -650,7 +650,7 @@ object BusinessProfileCatalog {
             id = "SITE_CONTRACTOR_ATTENDANCE",
             displayName = "Construction / Site Attendance",
             group = "Company & Workforce Attendance",
-            subtitle = "ඉදිකිරීම් / වැඩබිම් සේවක පැමිණීම • Site Teams, Daily Roll-Call, Half-Day & OT",
+      subtitle ="Site Teams, Daily Roll-Call, Half-Day & OT",
             iconEmoji = "👷",
             mode = BusinessWorkspaceMode.COMPANY_ATTENDANCE,
             defaultCategories = listOf(
@@ -677,7 +677,7 @@ object BusinessProfileCatalog {
             id = "RESTAURANT",
             displayName = "Restaurant & Hotel (Dining)",
             group = "Food & Beverage",
-            subtitle = "අවන්හල / හෝටලය • Menu Categories & Fast Order Billing",
+      subtitle ="Menu Categories & Fast Order Billing",
             iconEmoji = "🍽️",
             mode = BusinessWorkspaceMode.FOOD_BEVERAGE,
             defaultCategories = listOf(
@@ -686,7 +686,7 @@ object BusinessProfileCatalog {
             ),
             defaultUnits = listOf("portion", "plate", "pcs", "btl", "cup", "pkt"),
             defaultInvoicePrefix = "ORD",
-            defaultReceiptFooter = "රසවත් ආහාර වේලක්! නැවත එන්න.\nEnjoy your meal! Thank you!",
+      defaultReceiptFooter =".\nEnjoy your meal! Thank you!",
             keywords = listOf("restaurant", "dining", "eatery", "kottu", "biryani", "food", "canteen", "අවන්හල"),
             featureSummary = "Menu-driven fast ordering, pinned popular dishes, Hold Table/Order bills & thermal order receipts.",
             terminology = FOOD_TERMS
@@ -695,7 +695,7 @@ object BusinessProfileCatalog {
             id = "BAKERY_PASTRY",
             displayName = "Bakery & Pastry Shop",
             group = "Food & Beverage",
-            subtitle = "බේකරිය • Bread, Short Eats, Cakes & Custom Orders",
+      subtitle ="Bread, Short Eats, Cakes & Custom Orders",
             iconEmoji = "🥐",
             mode = BusinessWorkspaceMode.FOOD_BEVERAGE,
             defaultCategories = listOf(
@@ -713,7 +713,7 @@ object BusinessProfileCatalog {
             id = "CAFE_JUICE_BAR",
             displayName = "Cafe, Tea Shop & Juice Bar",
             group = "Food & Beverage",
-            subtitle = "කැෆේ සහ ජූස් බාර් • Coffee, Tea, Shakes & Snacks",
+      subtitle ="Coffee, Tea, Shakes & Snacks",
             iconEmoji = "☕",
             mode = BusinessWorkspaceMode.FOOD_BEVERAGE,
             defaultCategories = listOf(
@@ -731,7 +731,7 @@ object BusinessProfileCatalog {
             id = "FAST_FOOD",
             displayName = "Fast Food & Takeaway",
             group = "Food & Beverage",
-            subtitle = "ෆාස්ට් ෆුඩ් • Burgers, Pizza, Subs & Combos",
+      subtitle ="Burgers, Pizza, Subs & Combos",
             iconEmoji = "🍔",
             mode = BusinessWorkspaceMode.FOOD_BEVERAGE,
             defaultCategories = listOf(
@@ -749,7 +749,7 @@ object BusinessProfileCatalog {
             id = "CATERING_EVENTS",
             displayName = "Catering & Event Management",
             group = "Food & Beverage",
-            subtitle = "කේටරින් සහ උත්සව සේවා • Buffets, Packets & Rentals",
+      subtitle ="Buffets, Packets & Rentals",
             iconEmoji = "🍱",
             mode = BusinessWorkspaceMode.FOOD_BEVERAGE,
             defaultCategories = listOf(
@@ -769,7 +769,7 @@ object BusinessProfileCatalog {
             id = "SALON_SPA",
             displayName = "Salon, Barber & Spa",
             group = "Services & Repair",
-            subtitle = "සැලූන් / බාබර් ෂොප් • Treatments, Packages & Products",
+      subtitle ="Treatments, Packages & Products",
             iconEmoji = "💇",
             mode = BusinessWorkspaceMode.SERVICES,
             defaultCategories = listOf(
@@ -787,7 +787,7 @@ object BusinessProfileCatalog {
             id = "VEHICLE_SERVICE",
             displayName = "Garage / Vehicle Service Center",
             group = "Services & Repair",
-            subtitle = "ගරාජ් සහ සර්විස් සෙන්ටර් • Wash, Repairs & Spare Parts",
+      subtitle ="Wash, Repairs & Spare Parts",
             iconEmoji = "🔧",
             mode = BusinessWorkspaceMode.SERVICES,
             defaultCategories = listOf(
@@ -805,7 +805,7 @@ object BusinessProfileCatalog {
             id = "TECH_REPAIR",
             displayName = "Phone & Computer Repair Center",
             group = "Services & Repair",
-            subtitle = "දුරකථන / පරිගණක අලුත්වැඩියා • Repairs, Parts & Software",
+      subtitle ="Repairs, Parts & Software",
             iconEmoji = "💻",
             mode = BusinessWorkspaceMode.SERVICES,
             defaultCategories = listOf(
@@ -823,7 +823,7 @@ object BusinessProfileCatalog {
             id = "LAUNDRY",
             displayName = "Laundry & Dry Cleaning",
             group = "Services & Repair",
-            subtitle = "ලොන්ඩරි සේවා • Wash/Kg, Dry Clean & Express Pressing",
+      subtitle ="Wash/Kg, Dry Clean & Express Pressing",
             iconEmoji = "🧺",
             mode = BusinessWorkspaceMode.SERVICES,
             defaultCategories = listOf(
@@ -841,7 +841,7 @@ object BusinessProfileCatalog {
             id = "TAILOR",
             displayName = "Tailor & Dressmaking Studio",
             group = "Services & Repair",
-            subtitle = "ටේලර් / ඇඳුම් මැසීම • Custom Orders, Alterations & Deposits",
+      subtitle ="Custom Orders, Alterations & Deposits",
             iconEmoji = "🧵",
             mode = BusinessWorkspaceMode.SERVICES,
             defaultCategories = listOf(
@@ -859,7 +859,7 @@ object BusinessProfileCatalog {
             id = "PRINTING_STUDIO",
             displayName = "Printing Press, Studio & Photocopy",
             group = "Services & Repair",
-            subtitle = "ප්‍රින්ටින්, ෆොටෝ ස්ටුඩියෝ සහ ෆොටෝකොපි",
+      subtitle ="‍",
             iconEmoji = "🖨️",
             mode = BusinessWorkspaceMode.SERVICES,
             defaultCategories = listOf(
@@ -877,7 +877,7 @@ object BusinessProfileCatalog {
             id = "GYM_FITNESS",
             displayName = "Gym & Fitness Center",
             group = "Services & Repair",
-            subtitle = "ජිම් සහ ශාරීරික යෝග්‍යතා මධ්‍යස්ථාන • Memberships & Supplements",
+      subtitle ="‍‍Memberships & Supplements",
             iconEmoji = "🏋️",
             mode = BusinessWorkspaceMode.TUITION_EDUCATION,
             defaultCategories = listOf(
@@ -907,7 +907,7 @@ object BusinessProfileCatalog {
             id = "TRANSPORT_LOGISTICS",
             displayName = "Delivery, Transport & Hire",
             group = "Services & Repair",
-            subtitle = "ප්‍රවාහන, කුරියර් සහ වාහන කුලී සේවා",
+      subtitle ="‍",
             iconEmoji = "🚚",
             mode = BusinessWorkspaceMode.SERVICES,
             defaultCategories = listOf(
@@ -925,7 +925,7 @@ object BusinessProfileCatalog {
             id = "REAL_ESTATE_RENTAL",
             displayName = "Property, Boarding & Rental",
             group = "Services & Repair",
-            subtitle = "බෝඩිං, කාමර කුලී සහ දේපළ කළමනාකරණය",
+      subtitle ="",
             iconEmoji = "🏢",
             mode = BusinessWorkspaceMode.SERVICES,
             defaultCategories = listOf(
@@ -945,7 +945,7 @@ object BusinessProfileCatalog {
             id = "MEDICAL_CLINIC",
             displayName = "Medical Clinic / Channeling",
             group = "Healthcare & Clinics",
-            subtitle = "වෛද්‍ය මධ්‍යස්ථානය • Consultations, Medicines & Patients",
+      subtitle ="‍‍Consultations, Medicines & Patients",
             iconEmoji = "🩺",
             mode = BusinessWorkspaceMode.HEALTHCARE,
             defaultCategories = listOf(
@@ -954,7 +954,7 @@ object BusinessProfileCatalog {
             ),
             defaultUnits = listOf("visit", "pcs", "tab", "strip", "btl"),
             defaultInvoicePrefix = "CLN",
-            defaultReceiptFooter = "Wishing you good health! • නිරෝගී සුව පතමු!",
+      defaultReceiptFooter ="Wishing you good health!",
             keywords = listOf("clinic", "doctor", "medical", "channeling", "hospital", "dispensary", "ayurveda", "වෛද්‍ය"),
             featureSummary = "Patient billing, consultation & treatment catalog, medicine expiry alerts & clinic receipts.",
             terminology = HEALTHCARE_TERMS
@@ -963,7 +963,7 @@ object BusinessProfileCatalog {
             id = "DENTAL_CLINIC",
             displayName = "Dental Clinic",
             group = "Healthcare & Clinics",
-            subtitle = "දන්ත වෛද්‍ය සායනය • Treatments, X-Ray & Patient Billing",
+      subtitle ="‍Treatments, X-Ray & Patient Billing",
             iconEmoji = "🦷",
             mode = BusinessWorkspaceMode.HEALTHCARE,
             defaultCategories = listOf(
@@ -981,7 +981,7 @@ object BusinessProfileCatalog {
             id = "DIAGNOSTIC_LAB",
             displayName = "Medical Laboratory / Diagnostics",
             group = "Healthcare & Clinics",
-            subtitle = "රසායනාගාර සේවා • Blood Tests, Scans & Sample Barcodes",
+      subtitle ="Blood Tests, Scans & Sample Barcodes",
             iconEmoji = "🧪",
             mode = BusinessWorkspaceMode.HEALTHCARE,
             defaultCategories = listOf(
@@ -1001,7 +1001,7 @@ object BusinessProfileCatalog {
             id = "HOTEL_GUESTHOUSE",
             displayName = "Hotel / Guesthouse / Villa",
             group = "Hospitality & Travel",
-            subtitle = "හෝටල් / ගෙස්ට් හවුස් / විලා • Rooms, Dining & Guest Folios",
+      subtitle ="Rooms, Dining & Guest Folios",
             iconEmoji = "🏨",
             mode = BusinessWorkspaceMode.HOSPITALITY,
             defaultCategories = listOf(
@@ -1019,7 +1019,7 @@ object BusinessProfileCatalog {
             id = "TRAVEL_TOURS",
             displayName = "Travel & Tour Agency",
             group = "Hospitality & Travel",
-            subtitle = "සංචාරක සේවා • Tour Packages, Tickets & Transfers",
+      subtitle ="Tour Packages, Tickets & Transfers",
             iconEmoji = "✈️",
             mode = BusinessWorkspaceMode.HOSPITALITY,
             defaultCategories = listOf(
@@ -1188,14 +1188,16 @@ object TuitionHelpers {
 }
 
 /**
- * Structured time/OT/remark metadata stored safely inside TuitionAttendanceEntity.note
+ * Structured time/OT/shift/remark metadata stored safely inside TuitionAttendanceEntity.note
  * for Company Attendance Mode (zero database migration required).
  */
 data class CompanyAttendanceMeta(
     val checkIn: String = "",
     val checkOut: String = "",
     val otHours: Double = 0.0,
-    val remark: String = ""
+    val remark: String = "",
+    val shiftNo: Int = 1,
+    val shiftLabel: String = ""
 )
 
 data class EmployeeMonthlyAttendanceSummary(
@@ -1204,10 +1206,11 @@ data class EmployeeMonthlyAttendanceSummary(
     val halfDays: Int = 0,
     val leaveDays: Int = 0,
     val absentDays: Int = 0,
-    val totalOtHours: Double = 0.0
+    val totalOtHours: Double = 0.0,
+    val totalShiftsWorked: Int = 0
 ) {
     val totalMarkedDays: Int get() = presentDays + lateDays + halfDays + leaveDays + absentDays
-    /** Standard Sri Lanka HR payable days: Present + Late = 1.0, Half-Day = 0.5. */
+    /** Standard Sri Lanka HR payable days: Present + Late = 1.0, Half-Day = 0.5 (supports multi-shift). */
     val payableDays: Double get() = presentDays + lateDays + (halfDays * 0.5)
     val attendancePercent: Int
         get() = if (totalMarkedDays <= 0) 0 else kotlin.math.round((payableDays / totalMarkedDays.toDouble()) * 100.0).toInt().coerceIn(0, 100)
@@ -1223,6 +1226,25 @@ object CompanyAttendanceHelpers {
 
     private const val META_PREFIX = "CA|"
 
+    /** Deterministic record ID supporting multiple shifts per employee per day with full backward compatibility. */
+    fun attendanceRecordId(shopId: String, employeeId: String, dateKey: String, shiftNo: Int = 1): String =
+        if (shiftNo <= 1) "${shopId}_emp_${employeeId}_$dateKey"
+        else "${shopId}_emp_${employeeId}_${dateKey}_s$shiftNo"
+
+    /** Standard QR payload format for employee attendance cards. */
+    fun buildEmployeeQrPayload(empCode: String): String = "ZELVO-EMP:${empCode.trim().uppercase()}"
+
+    /** Extracts normalized employee code from scanned QR payload or raw ID. */
+    fun parseEmployeeQrPayload(raw: String): String {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return ""
+        return when {
+            clean.startsWith("ZELVO-EMP:", ignoreCase = true) -> clean.substringAfter(":").trim().uppercase()
+            clean.startsWith("EMP:", ignoreCase = true) -> clean.substringAfter(":").trim().uppercase()
+            else -> clean.uppercase()
+        }
+    }
+
     fun formatClockHHmm(epochMillis: Long = System.currentTimeMillis()): String {
         val cal = java.util.Calendar.getInstance().apply { timeInMillis = epochMillis }
         return "%02d:%02d".format(cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE))
@@ -1233,8 +1255,14 @@ object CompanyAttendanceHelpers {
         val cleanOut = meta.checkOut.trim().replace("|", "")
         val cleanOt = if (meta.otHours > 0.0) ((kotlin.math.round(meta.otHours * 10.0)) / 10.0) else 0.0
         val cleanRemark = meta.remark.trim().replace("|", " ").take(140)
-        if (cleanIn.isEmpty() && cleanOut.isEmpty() && cleanOt <= 0.0 && cleanRemark.isEmpty()) return ""
+        val cleanShiftNo = meta.shiftNo.coerceIn(1, 9)
+        val cleanShiftLabel = meta.shiftLabel.trim().replace("|", " ").take(60)
+        if (cleanIn.isEmpty() && cleanOut.isEmpty() && cleanOt <= 0.0 && cleanRemark.isEmpty() && cleanShiftNo <= 1 && cleanShiftLabel.isEmpty()) {
+            return ""
+        }
         val parts = mutableListOf<String>()
+        if (cleanShiftNo > 1) parts += "SH=$cleanShiftNo"
+        if (cleanShiftLabel.isNotEmpty()) parts += "SL=$cleanShiftLabel"
         if (cleanIn.isNotEmpty()) parts += "IN=$cleanIn"
         if (cleanOut.isNotEmpty()) parts += "OUT=$cleanOut"
         if (cleanOt > 0.0) parts += "OT=${formatHours(cleanOt)}"
@@ -1252,6 +1280,8 @@ object CompanyAttendanceHelpers {
         var checkOut = ""
         var ot = 0.0
         var remark = ""
+        var shiftNo = 1
+        var shiftLabel = ""
         raw.removePrefix(META_PREFIX).split("|").forEach { token ->
             val eq = token.indexOf('=')
             if (eq > 0) {
@@ -1262,10 +1292,19 @@ object CompanyAttendanceHelpers {
                     "OUT" -> checkOut = v
                     "OT" -> ot = v.toDoubleOrNull()?.coerceIn(0.0, 24.0) ?: 0.0
                     "NOTE" -> remark = v
+                    "SH" -> shiftNo = v.toIntOrNull()?.coerceIn(1, 9) ?: 1
+                    "SL" -> shiftLabel = v
                 }
             }
         }
-        return CompanyAttendanceMeta(checkIn = checkIn, checkOut = checkOut, otHours = ot, remark = remark)
+        return CompanyAttendanceMeta(
+            checkIn = checkIn,
+            checkOut = checkOut,
+            otHours = ot,
+            remark = remark,
+            shiftNo = shiftNo,
+            shiftLabel = shiftLabel
+        )
     }
 
     fun formatHours(hours: Double): String {
@@ -1296,6 +1335,18 @@ object CompanyAttendanceHelpers {
         else -> "-"
     }
 
+    fun parseStatusInput(raw: String): String? {
+        val v = raw.trim().uppercase()
+        return when {
+            v == "P" || v == "PRESENT" || v == "1" || v == "YES" -> STATUS_PRESENT
+            v == "L" || v == "LATE" -> STATUS_LATE
+            v == "H" || v == "HD" || v == "HALF" || v == "HALF DAY" || v == "HALF_DAY" || v == "0.5" -> STATUS_HALF_DAY
+            v == "LV" || v == "LEAVE" -> STATUS_LEAVE
+            v == "A" || v == "ABSENT" || v == "0" || v == "NO" -> STATUS_ABSENT
+            else -> null
+        }
+    }
+
     fun summarizeRecords(records: List<Pair<String, String>>): EmployeeMonthlyAttendanceSummary {
         var present = 0
         var late = 0
@@ -1303,11 +1354,12 @@ object CompanyAttendanceHelpers {
         var leave = 0
         var absent = 0
         var ot = 0.0
+        var shiftsWorked = 0
         records.forEach { (status, note) ->
             when (status.uppercase()) {
-                STATUS_PRESENT -> present++
-                STATUS_LATE -> late++
-                STATUS_HALF_DAY -> half++
+                STATUS_PRESENT -> { present++; shiftsWorked++ }
+                STATUS_LATE -> { late++; shiftsWorked++ }
+                STATUS_HALF_DAY -> { half++; shiftsWorked++ }
                 STATUS_LEAVE -> leave++
                 STATUS_ABSENT -> absent++
             }
@@ -1319,8 +1371,32 @@ object CompanyAttendanceHelpers {
             halfDays = half,
             leaveDays = leave,
             absentDays = absent,
-            totalOtHours = kotlin.math.round(ot * 10.0) / 10.0
+            totalOtHours = kotlin.math.round(ot * 10.0) / 10.0,
+            totalShiftsWorked = shiftsWorked
         )
+    }
+
+    fun isDateInRange(dateKey: String, fromDateKey: String, toDateKey: String): Boolean {
+        val d = dateKey.trim()
+        if (d.length < 10) return false
+        val start = minOf(fromDateKey.trim(), toDateKey.trim())
+        val end = maxOf(fromDateKey.trim(), toDateKey.trim())
+        return d >= start && d <= end
+    }
+
+    fun monthStartDateKey(monthKey: String): String = "$monthKey-01"
+
+    fun monthEndDateKey(monthKey: String): String {
+        val parts = monthKey.split("-")
+        val y = parts.getOrNull(0)?.toIntOrNull() ?: return TuitionHelpers.todayDateKey()
+        val m = (parts.getOrNull(1)?.toIntOrNull() ?: 1) - 1
+        val cal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.YEAR, y)
+            set(java.util.Calendar.MONTH, m)
+            set(java.util.Calendar.DAY_OF_MONTH, 1)
+        }
+        val lastDay = cal.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)
+        return "%04d-%02d-%02d".format(y, m + 1, lastDay)
     }
 
     fun shiftDateKey(dateKey: String, deltaDays: Int): String {
@@ -1341,4 +1417,5 @@ object CompanyAttendanceHelpers {
         )
     }
 }
+
 

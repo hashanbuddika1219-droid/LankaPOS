@@ -424,13 +424,69 @@ object ThermalPrinter {
         val dummyProduct = com.lankapos.app.data.local.ProductEntity(
             id = "test_barcode",
             shopId = shop.id,
-            name = "ZELVO Sample (සාම්පල්)",
+            name = "ZELVO Sample Item",
             barcode = "2001234567893",
             unit = "pcs",
             sellingPriceCents = 45000L
         )
         val job = BarcodePrintJobItem(dummyProduct, dummyProduct.barcode, copies = if (dims.isTwoUp) 2 else 1)
         return printBarcodeLabels(context, shop, listOf(job), config).map { dims }
+    }
+
+    /**
+     * Prints 1..N standard-sized Employee Attendance QR ID cards on a connected thermal printer.
+     */
+    suspend fun printEmployeeQrCards(
+        context: Context,
+        shop: ShopEntity,
+        employees: List<com.lankapos.app.data.local.TuitionStudentEntity>,
+        departments: List<com.lankapos.app.data.local.TuitionClassEntity>
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        if (employees.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Select at least 1 employee to print QR codes."))
+        }
+        val deptMap = departments.associateBy { it.id }
+        val effMode = resolveEffectiveWorkMode(shop)
+        val widthPx = if (shop.paperWidthMm >= 76) 576 else 384
+        val out = ByteArrayOutputStream()
+        val useTspl = (effMode == PrinterWorkMode.LABEL_TSPL)
+        if (!useTspl) {
+            out.write(byteArrayOf(0x1B, 0x40)) // ESC @ init
+        }
+        employees.forEachIndexed { idx, emp ->
+            val deptName = com.lankapos.app.core.TuitionHelpers.parseEnrolledClassIds(emp.enrolledClassIds)
+                .mapNotNull { deptMap[it]?.name }.joinToString(", ")
+            val bmp = BarcodeUtils.generateEmployeeQrCardBitmap(
+                companyName = shop.name,
+                employeeName = emp.name,
+                empCode = emp.studentCode,
+                department = deptName,
+                designation = emp.grade,
+                widthPx = widthPx,
+                heightPx = if (widthPx >= 500) 560 else 430
+            )
+            try {
+                if (useTspl) {
+                    out.write(
+                        bitmapToTsplContinuousReceipt(
+                            bmp = bmp,
+                            paperWidthMm = if (widthPx >= 500) 80 else 58,
+                            tailMarginMm = if (idx == employees.lastIndex) 10 else 0
+                        )
+                    )
+                } else {
+                    out.write(bitmapToEscPosRasterOnly(bmp))
+                    out.write(byteArrayOf(0x1B, 0x64, if (idx == employees.lastIndex) 0x04 else 0x02))
+                }
+            } finally {
+                bmp.recycle()
+            }
+        }
+        if (!useTspl) {
+            out.write(byteArrayOf(0x1D, 0x56, 0x42, 0x00)) // Partial cut
+        }
+        sendBytes(context, shop.printerType, shop.printerName, shop.printerAddress, shop.printerPort, out.toByteArray())
+            .map { employees.size }
     }
 
     /** Builds raw printer bytes (TSPL2 or ESC/POS 58mm/80mm) for a multi-copy barcode batch, respecting active workMode & exact sticker size. */

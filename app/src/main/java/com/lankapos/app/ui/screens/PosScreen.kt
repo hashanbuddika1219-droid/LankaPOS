@@ -1709,7 +1709,7 @@ private fun PaymentSettlementDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Change (ඉතිරි මුදල)", color = EmeraldPay, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text(s.change, color = EmeraldPay, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                 Text(
                                     Money.format(change, cur),
                                     color = EmeraldPay,

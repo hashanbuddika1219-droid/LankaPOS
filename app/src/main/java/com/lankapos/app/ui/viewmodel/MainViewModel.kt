@@ -18,6 +18,9 @@ import com.lankapos.app.core.BusinessTypeProfile
 import com.lankapos.app.core.CompanyAttendanceHelpers
 import com.lankapos.app.core.CompanyAttendanceMeta
 import com.lankapos.app.core.CsvCodec
+import com.lankapos.app.core.FaceIdCooldownGuard
+import com.lankapos.app.core.FaceIdProfileStore
+import com.lankapos.app.core.FaceProfileRecord
 import com.lankapos.app.core.Money
 import com.lankapos.app.core.PinCrypto
 import com.lankapos.app.core.TuitionHelpers
@@ -269,6 +272,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val pendingRepCode: StateFlow<String> = prefs.pendingRepCodeFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+    val customShifts: StateFlow<List<String>> = prefs.customShiftsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val customDepartments: StateFlow<List<String>> = prefs.customDepartmentsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val customDesignations: StateFlow<List<String>> = prefs.customDesignationsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val language = prefs.languageFlow.stateIn(viewModelScope, SharingStarted.Eagerly, AppLanguage.ENGLISH)
     val darkMode = prefs.darkModeFlow.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val posGridMode = prefs.posGridModeFlow.stateIn(viewModelScope, SharingStarted.Eagerly, true)
@@ -293,6 +302,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val activeShop: StateFlow<ShopEntity?> = activeShopId
         .flatMapLatest { db.shopDao().observeShop(it) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val _faceProfiles = MutableStateFlow<List<FaceProfileRecord>>(emptyList())
+    val faceProfiles: StateFlow<List<FaceProfileRecord>> = _faceProfiles.asStateFlow()
+    private val faceIdCooldownGuard = FaceIdCooldownGuard(cooldownMs = 60_000L)
 
     val businessProfile: StateFlow<BusinessTypeProfile> = activeShop
         .map { BusinessProfileCatalog.resolve(it?.businessType) }
@@ -504,6 +517,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ThermalPrinter.setWorkMode(PrinterWorkMode.fromCode(raw))
             }
         }
+        viewModelScope.launch {
+            activeShopId.collect { sid ->
+                val loaded = withContext(Dispatchers.IO) {
+                    FaceIdProfileStore.loadProfiles(app.filesDir, sid)
+                }
+                _faceProfiles.value = loaded
+            }
+        }
         // React in real time if Owner sets a higher minAppVersion in Admin Panel
         viewModelScope.launch {
             globalAppConfig.map { it.minAppVersion.trim() }.distinctUntilChanged().collect { minVer ->
@@ -552,7 +573,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             val minVer = if (isSuperAdmin.value) "" else globalAppConfig.value.minAppVersion
-            val result = AppUpdateManager.checkForUpdate(minRequiredVersion = minVer)
+            val result = AppUpdateManager.checkForUpdate(minRequiredVersion = minVer, context = app)
             result.onSuccess { info ->
                 if (info == null) {
                     _appUpdateState.value = AppUpdateUiState.Idle
@@ -1506,11 +1527,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun createPurchase(supplier: SupplierEntity, items: List<Pair<ProductEntity, Pair<Double, Long>>>, paidCents: Long, receiveNow: Boolean, notes: String) {
+    fun createPurchase(
+        supplier: SupplierEntity,
+        items: List<Pair<ProductEntity, Pair<Double, Long>>>,
+        paidCents: Long,
+        receiveNow: Boolean,
+        notes: String,
+        purchaseDateMs: Long = System.currentTimeMillis()
+    ) {
         val shop = activeShop.value ?: return
         viewModelScope.launch {
-            repo.createPurchaseAtomic(shop, supplier, items, paidCents, receiveNow, notes, activeCashierName.value)
-            notify(if (receiveNow) "Stock received & purchase saved" else "Purchase order created")
+            repo.createPurchaseAtomic(shop, supplier, items, paidCents, receiveNow, notes, activeCashierName.value, purchaseDateMs)
+            notify(if (receiveNow) "Stock received & purchase (${items.size} items) saved ✓" else "Purchase order (${items.size} items) created ✓")
             scheduleAutoSync()
         }
     }
@@ -2233,6 +2261,102 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun addCustomShift(value: String) {
+        val clean = value.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            prefs.addCustomShift(clean)
+            notify("Saved shift: $clean ✓")
+        }
+    }
+
+    fun removeCustomShift(value: String) {
+        viewModelScope.launch {
+            prefs.removeCustomShift(value)
+            notify("Removed custom shift")
+        }
+    }
+
+    fun addCustomDepartment(value: String) {
+        val clean = value.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            prefs.addCustomDepartment(clean)
+            notify("Saved department option: $clean ✓")
+        }
+    }
+
+    fun removeCustomDepartment(value: String) {
+        viewModelScope.launch {
+            prefs.removeCustomDepartment(value)
+            notify("Removed custom department")
+        }
+    }
+
+    fun addCustomDesignation(value: String) {
+        val clean = value.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            prefs.addCustomDesignation(clean)
+            notify("Saved designation: $clean ✓")
+        }
+    }
+
+    fun removeCustomDesignation(value: String) {
+        viewModelScope.launch {
+            prefs.removeCustomDesignation(value)
+            notify("Removed custom designation")
+        }
+    }
+
+    fun enrollEmployeeFaceId(employee: TuitionStudentEntity, descriptors: List<FloatArray>) {
+        if (descriptors.isEmpty()) return
+        val sid = activeShopId.value
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                FaceIdProfileStore.saveProfile(
+                    baseDir = app.filesDir,
+                    shopId = sid,
+                    profile = FaceProfileRecord(
+                        employeeId = employee.id,
+                        empCode = employee.studentCode,
+                        employeeName = employee.name,
+                        descriptors = descriptors
+                    )
+                )
+            }
+            _faceProfiles.value = updated
+            notify("Face ID enrolled for ${employee.name} ✓")
+        }
+    }
+
+    fun removeEmployeeFaceId(employeeId: String) {
+        val sid = activeShopId.value
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                FaceIdProfileStore.deleteProfile(app.filesDir, sid, employeeId)
+            }
+            _faceProfiles.value = updated
+            notify("Face ID removed")
+        }
+    }
+
+    fun printEmployeeQrCardsThermal(
+        employees: List<TuitionStudentEntity>,
+        departments: List<TuitionClassEntity>
+    ) {
+        val shop = activeShop.value ?: return
+        if (employees.isEmpty()) {
+            notify("Select at least 1 employee to print QR")
+            return
+        }
+        viewModelScope.launch {
+            ThermalPrinter.printEmployeeQrCards(app, shop, employees, departments)
+                .onSuccess { count -> notify("Printed $count Employee QR card(s) ✓") }
+                .onFailure { err -> notify(err.localizedMessage ?: "Connect a thermal printer or use A4 PDF Print") }
+        }
+    }
+
     fun markCompanyAttendance(
         dept: TuitionClassEntity?,
         employee: TuitionStudentEntity,
@@ -2242,7 +2366,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val sid = activeShopId.value
         val now = System.currentTimeMillis()
-        val detId = "${sid}_emp_${employee.id}_$dateKey"
+        val detId = CompanyAttendanceHelpers.attendanceRecordId(sid, employee.id, dateKey, meta.shiftNo)
         viewModelScope.launch {
             db.tuitionDao().upsertAttendance(
                 TuitionAttendanceEntity(
@@ -2260,6 +2384,151 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     syncStatus = SyncStatus.PENDING
                 )
             )
+        }
+    }
+
+    /**
+     * Marks attendance via QR scan or Face ID with strict cooldown duplicate prevention.
+     * - If the employee has no record today for the active shift, marks Present + Check-In now.
+     * - If already checked in without Check-Out (after cooldown), records Check-Out now!
+     * - If already checked in AND checked out (after cooldown), starts the next shift (Shift 2, 3...)!
+     */
+    fun markAttendanceByQrOrFace(
+        rawCodeOrEmployeeId: String,
+        sourceTag: String,
+        dateKey: String,
+        shiftLabel: String,
+        onFeedback: (String, Boolean) -> Unit
+    ) {
+        val cleanKey = CompanyAttendanceHelpers.parseEmployeeQrPayload(rawCodeOrEmployeeId)
+        val emp = tuitionStudents.value.firstOrNull {
+            it.id.equals(rawCodeOrEmployeeId.trim(), ignoreCase = true) ||
+                it.studentCode.trim().equals(cleanKey, ignoreCase = true) ||
+                it.studentCode.trim().equals(rawCodeOrEmployeeId.trim(), ignoreCase = true)
+        }
+        if (emp == null) {
+            onFeedback("Employee not found ($cleanKey)", true)
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        val cd = faceIdCooldownGuard.canMark(emp.id, now)
+        if (!cd.allowed) {
+            onFeedback("${emp.name}: ${cd.reason}", true)
+            return
+        }
+
+        val deptMap = tuitionClasses.value.associateBy { it.id }
+        val empDept = TuitionHelpers.parseEnrolledClassIds(emp.enrolledClassIds)
+            .firstOrNull()?.let { deptMap[it] }
+        val nowClock = CompanyAttendanceHelpers.formatClockHHmm(now)
+        val todayRecs = tuitionAttendance.value
+            .filter { it.studentId == emp.id && it.dateKey == dateKey }
+            .sortedBy { CompanyAttendanceHelpers.parseMeta(it.note).shiftNo }
+
+        val lastRec = todayRecs.lastOrNull()
+        val lastMeta = lastRec?.let { CompanyAttendanceHelpers.parseMeta(it.note) }
+
+        val targetMeta: CompanyAttendanceMeta
+        val targetStatus: String
+        val msg: String
+
+        if (lastRec == null) {
+            targetStatus = CompanyAttendanceHelpers.STATUS_PRESENT
+            targetMeta = CompanyAttendanceMeta(
+                checkIn = nowClock,
+                shiftNo = 1,
+                shiftLabel = shiftLabel.ifBlank { empDept?.schedule.orEmpty() },
+                remark = sourceTag
+            )
+            msg = "${emp.name} (${emp.studentCode}) — Checked In $nowClock ($sourceTag) ✓"
+        } else if (lastMeta != null && lastMeta.checkOut.isBlank() &&
+            (lastRec.status == CompanyAttendanceHelpers.STATUS_PRESENT ||
+                lastRec.status == CompanyAttendanceHelpers.STATUS_LATE ||
+                lastRec.status == CompanyAttendanceHelpers.STATUS_HALF_DAY)
+        ) {
+            targetStatus = lastRec.status
+            targetMeta = lastMeta.copy(checkOut = nowClock)
+            msg = "${emp.name} (${emp.studentCode}) — Shift #${lastMeta.shiftNo} Checked Out $nowClock ✓"
+        } else {
+            val nextShiftNo = ((lastMeta?.shiftNo ?: 1) + 1).coerceAtMost(9)
+            targetStatus = CompanyAttendanceHelpers.STATUS_PRESENT
+            targetMeta = CompanyAttendanceMeta(
+                checkIn = nowClock,
+                shiftNo = nextShiftNo,
+                shiftLabel = shiftLabel.ifBlank { empDept?.schedule.orEmpty() },
+                remark = sourceTag
+            )
+            msg = "${emp.name} (${emp.studentCode}) — Shift #$nextShiftNo Checked In $nowClock ✓"
+        }
+
+        faceIdCooldownGuard.recordMarked(emp.id, now)
+        markCompanyAttendance(empDept, emp, dateKey, targetStatus, targetMeta)
+        onFeedback(msg, false)
+    }
+
+    fun importCompanyAttendanceSpreadsheet(bytes: ByteArray, fileName: String) {
+        val sid = activeShopId.value
+        viewModelScope.launch {
+            val parsed = withContext(Dispatchers.IO) {
+                com.lankapos.app.core.SpreadsheetCodec.parseCompanyAttendanceFromBytes(bytes, fileName)
+            }
+            if (parsed.errors.isNotEmpty() && parsed.rows.isEmpty()) {
+                notify(parsed.errors.first())
+                return@launch
+            }
+            if (parsed.rows.isEmpty()) {
+                notify("No valid attendance rows found in file")
+                return@launch
+            }
+            val now = System.currentTimeMillis()
+            val empByCode = tuitionStudents.value.associateBy { it.studentCode.trim().uppercase() }
+            val empByName = tuitionStudents.value.associateBy { it.name.trim().lowercase() }
+            val deptById = tuitionClasses.value.associateBy { it.id }
+            val deptByName = tuitionClasses.value.associateBy { it.name.trim().lowercase() }
+
+            val entities = mutableListOf<TuitionAttendanceEntity>()
+            var unmatched = 0
+
+            for (row in parsed.rows) {
+                val emp = row.empCode.takeIf { it.isNotBlank() }?.let { empByCode[it.uppercase()] }
+                    ?: row.empName.takeIf { it.isNotBlank() }?.let { empByName[it.lowercase()] }
+                if (emp == null) {
+                    unmatched++
+                    continue
+                }
+                val dept = row.department.takeIf { it.isNotBlank() }?.let { deptByName[it.lowercase()] }
+                    ?: TuitionHelpers.parseEnrolledClassIds(emp.enrolledClassIds).firstOrNull()?.let { deptById[it] }
+                val meta = CompanyAttendanceMeta(
+                    checkIn = row.checkIn,
+                    checkOut = row.checkOut,
+                    otHours = row.otHours,
+                    remark = row.remark,
+                    shiftNo = row.shiftNo,
+                    shiftLabel = row.shiftLabel.ifBlank { dept?.schedule.orEmpty() }
+                )
+                entities += TuitionAttendanceEntity(
+                    id = CompanyAttendanceHelpers.attendanceRecordId(sid, emp.id, row.dateKey, row.shiftNo),
+                    shopId = sid,
+                    classId = dept?.id ?: "general",
+                    className = dept?.name ?: row.department.ifBlank { "General" },
+                    studentId = emp.id,
+                    studentCode = emp.studentCode,
+                    studentName = emp.name,
+                    dateKey = row.dateKey,
+                    status = row.status,
+                    markedAt = now,
+                    note = CompanyAttendanceHelpers.encodeMeta(meta),
+                    syncStatus = SyncStatus.PENDING
+                )
+            }
+            if (entities.isEmpty()) {
+                notify("No matching employees found — download the Pre-Filled Attendance Template first")
+                return@launch
+            }
+            db.tuitionDao().upsertAttendanceBatch(entities)
+            val skipNote = if (unmatched > 0) " ($unmatched unmatched skipped)" else ""
+            notify("Imported ${entities.size} attendance records$skipNote ✓")
         }
     }
 
@@ -2287,7 +2556,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val resolvedDept = dept ?: TuitionHelpers.parseEnrolledClassIds(emp.enrolledClassIds)
                     .firstOrNull()?.let { deptMap[it] }
                 TuitionAttendanceEntity(
-                    id = "${sid}_emp_${emp.id}_$dateKey",
+                    id = CompanyAttendanceHelpers.attendanceRecordId(sid, emp.id, dateKey, 1),
                     shopId = sid,
                     classId = resolvedDept?.id ?: "general",
                     className = resolvedDept?.name ?: "General",

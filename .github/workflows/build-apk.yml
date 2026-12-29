@@ -61,10 +61,24 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:testDebugUnitTest --stacktrace
 
-      - name: Build Optimized Release APK (ZELVO)
+      - name: Build Optimized Slim & Universal Release APKs (ZELVO)
         run: |
           ./gradlew :app:assembleRelease --stacktrace
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/ZELVO.apk
+          mkdir -p release_assets
+          ls -lh app/build/outputs/apk/release/
+          if [ -f app/build/outputs/apk/release/app-universal-release.apk ]; then
+            cp app/build/outputs/apk/release/app-universal-release.apk release_assets/ZELVO.apk
+          else
+            cp app/build/outputs/apk/release/app-release.apk release_assets/ZELVO.apk
+          fi
+          if [ -f app/build/outputs/apk/release/app-arm64-v8a-release.apk ]; then
+            cp app/build/outputs/apk/release/app-arm64-v8a-release.apk release_assets/ZELVO-arm64.apk
+          fi
+          if [ -f app/build/outputs/apk/release/app-armeabi-v7a-release.apk ]; then
+            cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk release_assets/ZELVO-armv7.apk
+          fi
+          cp release_assets/ZELVO.apk app/build/outputs/apk/release/ZELVO.apk
+          ls -lh release_assets/
 
       - name: Verify APK Signing Certificate & Google Sign-In Client ID
         env:
@@ -74,28 +88,39 @@ jobs:
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
           AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1)
           echo "Using apksigner: $APKSIGNER"
-          CERT_INFO=$("$APKSIGNER" verify --print-certs app/build/outputs/apk/release/ZELVO.apk)
-          echo "$CERT_INFO"
-          if [ "$HAS_KEYSTORE" = "true" ]; then
-            echo "$CERT_INFO" | grep -qi "477414c50c988da2197e2eacb01ffa8e3f94dc24" || {
-              echo "::error::APK SHA-1 does NOT match Firebase registered SHA-1 (477414c50c988da2197e2eacb01ffa8e3f94dc24)!"
-              exit 1
-            }
-            echo "Verified: APK SHA-1 matches Firebase registered certificate!"
-          fi
-          if [ "$HAS_GS" = "true" ]; then
-            "$AAPT2" dump resources app/build/outputs/apk/release/ZELVO.apk | grep -q "string/default_web_client_id" || {
-              echo "::error::string/default_web_client_id was stripped from ZELVO.apk!"
-              exit 1
-            }
-            echo "Verified: default_web_client_id is preserved inside ZELVO.apk!"
-          fi
+          for APK in release_assets/*.apk; do
+            echo "Verifying $APK ..."
+            CERT_INFO=$("$APKSIGNER" verify --print-certs "$APK")
+            echo "$CERT_INFO"
+            if [ "$HAS_KEYSTORE" = "true" ]; then
+              echo "$CERT_INFO" | grep -qi "477414c50c988da2197e2eacb01ffa8e3f94dc24" || {
+                echo "::error::$APK SHA-1 does NOT match Firebase registered SHA-1!"
+                exit 1
+              }
+            fi
+            if [ "$HAS_GS" = "true" ]; then
+              "$AAPT2" dump resources "$APK" | grep -q "string/default_web_client_id" || {
+                echo "::error::string/default_web_client_id was stripped from $APK!"
+                exit 1
+              }
+            fi
+          done
+          echo "All APKs verified successfully!"
 
-      - name: Upload ZELVO APK Artifact
+      - name: Generate Smart Delta Patches & Update Manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
+          CODE=$(grep -oP 'versionCode\s*=\s*\K\d+' app/build.gradle.kts)
+          python3 scripts/build-update-manifest.py release_assets "$VER" "$CODE" "${{ github.repository }}"
+          ls -lh release_assets/
+
+      - name: Upload ZELVO APK Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: ZELVO-APK
-          path: app/build/outputs/apk/release/ZELVO.apk
+          path: release_assets/*
           retention-days: 30
 
       - name: Publish GitHub Release on version tag
@@ -103,5 +128,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           name: "ZELVO ${{ github.ref_name }}"
-          files: app/build/outputs/apk/release/ZELVO.apk
+          files: release_assets/*
           generate_release_notes: true

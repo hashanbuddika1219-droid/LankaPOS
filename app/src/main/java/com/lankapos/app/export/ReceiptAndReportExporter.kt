@@ -286,17 +286,39 @@ object ReceiptAndReportExporter {
         departments: List<TuitionClassEntity>,
         employees: List<TuitionStudentEntity>,
         attendance: List<TuitionAttendanceEntity>
+    ): Result<Boolean> = exportCompanyAttendanceRangeXlsx(
+        context = context,
+        companyName = companyName,
+        fromDateKey = com.lankapos.app.core.CompanyAttendanceHelpers.monthStartDateKey(monthKey),
+        toDateKey = com.lankapos.app.core.CompanyAttendanceHelpers.monthEndDateKey(monthKey),
+        periodLabel = monthKey,
+        departments = departments,
+        employees = employees,
+        attendance = attendance
+    )
+
+    fun exportCompanyAttendanceRangeXlsx(
+        context: Context,
+        companyName: String,
+        fromDateKey: String,
+        toDateKey: String,
+        periodLabel: String,
+        departments: List<TuitionClassEntity>,
+        employees: List<TuitionStudentEntity>,
+        attendance: List<TuitionAttendanceEntity>
     ): Result<Boolean> {
         val deptMap = departments.associateBy { it.id }
-        val monthAtt = attendance.filter { it.dateKey.startsWith(monthKey) }
-        val byEmp = monthAtt.groupBy { it.studentId }
-        val monthDates = monthAtt.map { it.dateKey }.distinct().sorted()
+        val rangeAtt = attendance.filter {
+            com.lankapos.app.core.CompanyAttendanceHelpers.isDateInRange(it.dateKey, fromDateKey, toDateKey)
+        }
+        val byEmp = rangeAtt.groupBy { it.studentId }
+        val dates = rangeAtt.map { it.dateKey }.distinct().sorted()
 
         val summaryHeaders = listOf(
             "Emp No", "Employee Name", "Department", "Designation",
-            "Present", "Late", "Half Day", "Leave", "Absent",
+            "Shifts", "Present", "Late", "Half Day", "Leave", "Absent",
             "Payable Days", "OT Hours", "Attendance %"
-        ) + monthDates.map { it.takeLast(2) }
+        ) + dates.map { it.takeLast(5) }
 
         val summaryRows = employees.map { emp ->
             val empRecords = byEmp[emp.id].orEmpty()
@@ -307,12 +329,13 @@ object ReceiptAndReportExporter {
                 .mapNotNull { deptMap[it]?.name }
                 .joinToString(", ")
                 .ifBlank { empRecords.firstOrNull()?.className.orEmpty() }
-            val byDate = empRecords.associateBy { it.dateKey }
+            val byDate = empRecords.groupBy { it.dateKey }
             listOf(
                 emp.studentCode,
                 emp.name,
                 deptName,
                 emp.grade,
+                summary.totalShiftsWorked.toString(),
                 summary.presentDays.toString(),
                 summary.lateDays.toString(),
                 summary.halfDays.toString(),
@@ -321,15 +344,19 @@ object ReceiptAndReportExporter {
                 com.lankapos.app.core.CompanyAttendanceHelpers.formatDays(summary.payableDays),
                 com.lankapos.app.core.CompanyAttendanceHelpers.formatHours(summary.totalOtHours),
                 "${summary.attendancePercent}%"
-            ) + monthDates.map { dk ->
-                val rec = byDate[dk]
-                if (rec == null) "" else com.lankapos.app.core.CompanyAttendanceHelpers.statusCellCode(rec.status)
+            ) + dates.map { dk ->
+                val dayRecs = byDate[dk].orEmpty()
+                when {
+                    dayRecs.isEmpty() -> ""
+                    dayRecs.size == 1 -> com.lankapos.app.core.CompanyAttendanceHelpers.statusCellCode(dayRecs.first().status)
+                    else -> dayRecs.joinToString("+") { com.lankapos.app.core.CompanyAttendanceHelpers.statusCellCode(it.status) }
+                }
             }
         }
 
-        val dailyHeaders = listOf("Date", "Emp No", "Employee Name", "Department", "Status", "Check-In", "Check-Out", "OT Hours", "Remarks")
-        val dailyRows = monthAtt
-            .sortedWith(compareBy<TuitionAttendanceEntity> { it.dateKey }.thenBy { it.studentName })
+        val dailyHeaders = listOf("Date", "Emp No", "Employee Name", "Department", "Shift No", "Shift", "Status", "Check-In", "Check-Out", "OT Hours", "Remarks")
+        val dailyRows = rangeAtt
+            .sortedWith(compareBy<TuitionAttendanceEntity> { it.dateKey }.thenBy { it.studentName }.thenBy { com.lankapos.app.core.CompanyAttendanceHelpers.parseMeta(it.note).shiftNo })
             .map { rec ->
                 val meta = com.lankapos.app.core.CompanyAttendanceHelpers.parseMeta(rec.note)
                 listOf(
@@ -337,6 +364,8 @@ object ReceiptAndReportExporter {
                     rec.studentCode,
                     rec.studentName,
                     rec.className,
+                    meta.shiftNo.toString(),
+                    meta.shiftLabel,
                     com.lankapos.app.core.CompanyAttendanceHelpers.statusShortLabel(rec.status),
                     meta.checkIn,
                     meta.checkOut,
@@ -347,18 +376,179 @@ object ReceiptAndReportExporter {
 
         val bytes = com.lankapos.app.core.SpreadsheetCodec.writeMultiSheetXlsx(
             listOf(
-                com.lankapos.app.core.XlsxSheet("Monthly Summary", summaryHeaders, summaryRows),
-                com.lankapos.app.core.XlsxSheet("Daily Log", dailyHeaders, dailyRows)
+                com.lankapos.app.core.XlsxSheet("Attendance Summary", summaryHeaders, summaryRows, numericColumns = setOf(4, 5, 6, 7, 8, 9, 10, 11)),
+                com.lankapos.app.core.XlsxSheet("Daily Shift Log", dailyHeaders, dailyRows, numericColumns = setOf(4, 9))
             )
         )
-        val safeComp = companyName.replace(Regex("[^A-Za-z0-9_-]"), "_").take(24).ifBlank { "Company" }
+        val safeComp = companyName.replace(Regex("[^A-Za-z0-9_-]"), "_").take(22).ifBlank { "Company" }
+        val safePeriod = periodLabel.replace(Regex("[^A-Za-z0-9_-]"), "_").take(26).ifBlank { fromDateKey }
         return saveAndShareBytes(
             context = context,
-            fileName = "ZELVO-Attendance-$safeComp-$monthKey.xlsx",
+            fileName = "ZELVO-Attendance-$safeComp-$safePeriod.xlsx",
             bytes = bytes,
             mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            chooserTitle = "Save / Share Monthly Attendance Excel (.xlsx)"
+            chooserTitle = "Save / Share Attendance Excel (.xlsx)"
         )
+    }
+
+    fun exportSingleEmployeeAttendanceXlsx(
+        context: Context,
+        companyName: String,
+        employee: TuitionStudentEntity,
+        departments: List<TuitionClassEntity>,
+        attendance: List<TuitionAttendanceEntity>,
+        fromDateKey: String,
+        toDateKey: String,
+        periodLabel: String
+    ): Result<Boolean> {
+        val deptMap = departments.associateBy { it.id }
+        val deptNames = com.lankapos.app.core.TuitionHelpers.parseEnrolledClassIds(employee.enrolledClassIds)
+            .mapNotNull { deptMap[it]?.name }.joinToString(", ")
+        val empRecords = attendance
+            .filter { it.studentId == employee.id && com.lankapos.app.core.CompanyAttendanceHelpers.isDateInRange(it.dateKey, fromDateKey, toDateKey) }
+            .sortedWith(compareBy<TuitionAttendanceEntity> { it.dateKey }.thenBy { com.lankapos.app.core.CompanyAttendanceHelpers.parseMeta(it.note).shiftNo })
+        val summary = com.lankapos.app.core.CompanyAttendanceHelpers.summarizeRecords(empRecords.map { it.status to it.note })
+
+        val overviewSheet = com.lankapos.app.core.XlsxSheet(
+            name = "Employee Summary",
+            headers = listOf("Field", "Value"),
+            rows = listOf(
+                listOf("Company", companyName),
+                listOf("Period", "$periodLabel ($fromDateKey to $toDateKey)"),
+                listOf("Emp No", employee.studentCode),
+                listOf("Employee Name", employee.name),
+                listOf("Department", deptNames.ifBlank { "-" }),
+                listOf("Designation", employee.grade.ifBlank { "-" }),
+                listOf("Total Shifts Worked", summary.totalShiftsWorked.toString()),
+                listOf("Payable Days", com.lankapos.app.core.CompanyAttendanceHelpers.formatDays(summary.payableDays)),
+                listOf("Present", summary.presentDays.toString()),
+                listOf("Late", summary.lateDays.toString()),
+                listOf("Half Day", summary.halfDays.toString()),
+                listOf("Leave", summary.leaveDays.toString()),
+                listOf("Absent", summary.absentDays.toString()),
+                listOf("Total OT Hours", com.lankapos.app.core.CompanyAttendanceHelpers.formatHours(summary.totalOtHours)),
+                listOf("Attendance %", "${summary.attendancePercent}%")
+            )
+        )
+        val detailSheet = com.lankapos.app.core.XlsxSheet(
+            name = "Daily Log",
+            headers = listOf("Date", "Shift No", "Shift", "Department", "Status", "Check-In", "Check-Out", "OT Hours", "Remarks"),
+            rows = empRecords.map { rec ->
+                val meta = com.lankapos.app.core.CompanyAttendanceHelpers.parseMeta(rec.note)
+                listOf(
+                    rec.dateKey,
+                    meta.shiftNo.toString(),
+                    meta.shiftLabel,
+                    rec.className,
+                    com.lankapos.app.core.CompanyAttendanceHelpers.statusShortLabel(rec.status),
+                    meta.checkIn,
+                    meta.checkOut,
+                    if (meta.otHours > 0.0) com.lankapos.app.core.CompanyAttendanceHelpers.formatHours(meta.otHours) else "",
+                    meta.remark
+                )
+            },
+            numericColumns = setOf(1, 7)
+        )
+        val bytes = com.lankapos.app.core.SpreadsheetCodec.writeMultiSheetXlsx(listOf(overviewSheet, detailSheet))
+        val safeEmp = "${employee.studentCode}_${employee.name}".replace(Regex("[^A-Za-z0-9_-]"), "_").take(26)
+        val safePeriod = periodLabel.replace(Regex("[^A-Za-z0-9_-]"), "_").take(20)
+        return saveAndShareBytes(
+            context = context,
+            fileName = "ZELVO-Emp-$safeEmp-$safePeriod.xlsx",
+            bytes = bytes,
+            mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            chooserTitle = "Save / Share ${employee.name} Attendance Excel"
+        )
+    }
+
+    fun downloadPreFilledAttendanceTemplate(
+        context: Context,
+        companyName: String,
+        dateKey: String,
+        employees: List<TuitionStudentEntity>,
+        departments: List<TuitionClassEntity>
+    ): Result<Boolean> {
+        val bytes = com.lankapos.app.core.SpreadsheetCodec.buildPreFilledAttendanceTemplateXlsx(
+            companyName = companyName,
+            dateKey = dateKey,
+            employees = employees,
+            departments = departments
+        )
+        val safeComp = companyName.replace(Regex("[^A-Za-z0-9_-]"), "_").take(20).ifBlank { "Company" }
+        return saveAndShareBytes(
+            context = context,
+            fileName = "ZELVO-Attendance-Template-$safeComp-$dateKey.xlsx",
+            bytes = bytes,
+            mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            chooserTitle = "Save / Open Pre-Filled Attendance Template"
+        )
+    }
+
+    /**
+     * Generates a print-ready A4 PDF sheet containing standard-sized Employee Attendance QR ID cards
+     * (3 columns x 3 rows = 9 cards per page) for 1, selected, or all employees.
+     */
+    fun exportEmployeeQrSheetPdf(
+        context: Context,
+        shop: ShopEntity,
+        employees: List<TuitionStudentEntity>,
+        departments: List<TuitionClassEntity>
+    ): Result<Int> = runCatching {
+        require(employees.isNotEmpty()) { "Select at least 1 employee to print QR codes." }
+        val deptMap = departments.associateBy { it.id }
+        val pageW = 595
+        val pageH = 842
+        val cols = 3
+        val rows = 3
+        val perPage = cols * rows
+        val marginX = 24f
+        val marginY = 30f
+        val gapX = 12f
+        val gapY = 14f
+        val cellW = (pageW - marginX * 2f - gapX * (cols - 1)) / cols
+        val cellH = (pageH - marginY * 2f - gapY * (rows - 1)) / rows
+
+        val doc = PdfDocument()
+        var pageNum = 1
+        var page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+        var canvas = page.canvas
+
+        employees.forEachIndexed { index, emp ->
+            if (index > 0 && index % perPage == 0) {
+                doc.finishPage(page)
+                pageNum++
+                page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+                canvas = page.canvas
+            }
+            val slot = index % perPage
+            val r = slot / cols
+            val c = slot % cols
+            val left = marginX + c * (cellW + gapX)
+            val top = marginY + r * (cellH + gapY)
+            val deptName = com.lankapos.app.core.TuitionHelpers.parseEnrolledClassIds(emp.enrolledClassIds)
+                .mapNotNull { deptMap[it]?.name }.joinToString(", ")
+            val cardBmp = BarcodeUtils.generateEmployeeQrCardBitmap(
+                companyName = shop.name,
+                employeeName = emp.name,
+                empCode = emp.studentCode,
+                department = deptName,
+                designation = emp.grade,
+                widthPx = 360,
+                heightPx = 420
+            )
+            try {
+                val dst = Rect(left.toInt(), top.toInt(), (left + cellW).toInt(), (top + cellH).toInt())
+                canvas.drawBitmap(cardBmp, null, dst, null)
+            } finally {
+                cardBmp.recycle()
+            }
+        }
+        doc.finishPage(page)
+        val file = File(cacheDir(context), "ZELVO-Employee-QR-${employees.size}.pdf")
+        file.outputStream().use { doc.writeTo(it) }
+        doc.close()
+        shareFile(context, file, "application/pdf", "Print / Share Employee QR Sheet (${employees.size})").getOrThrow()
+        employees.size
     }
 
     fun downloadPhoneEasyFillStudentsForm(
@@ -727,6 +917,198 @@ object ReceiptAndReportExporter {
         shareFile(context, file, "application/pdf", "Share PDF Report").getOrThrow()
     }
 
+    /**
+     * Shares any formatted report text directly via WhatsApp (or fallback chooser if WhatsApp is not installed).
+     */
+    fun shareWhatsAppText(context: Context, message: String, chooserTitle: String = "Share via WhatsApp"): Result<Unit> = runCatching {
+        val waIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, message)
+            setPackage("com.whatsapp")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val waBizIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, message)
+            setPackage("com.whatsapp.w4b")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        when {
+            waIntent.resolveActivity(context.packageManager) != null -> context.startActivity(waIntent)
+            waBizIntent.resolveActivity(context.packageManager) != null -> context.startActivity(waBizIntent)
+            else -> {
+                val fallback = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, message)
+                }
+                context.startActivity(Intent.createChooser(fallback, chooserTitle).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+    }
+
+    /**
+     * Exports any multi-sheet structured business report as a styled native Excel (.xlsx) workbook.
+     */
+    fun exportStructuredReportExcelXlsx(
+        context: Context,
+        fileBaseName: String,
+        sheets: List<com.lankapos.app.core.XlsxSheet>,
+        chooserTitle: String = "Save / Share Excel Report (.xlsx)"
+    ): Result<Boolean> {
+        val bytes = com.lankapos.app.core.SpreadsheetCodec.writeMultiSheetXlsx(sheets)
+        val safeBase = fileBaseName.replace(Regex("[^A-Za-z0-9_-]+"), "_").take(46).ifBlank { "ZELVO-Report" }
+        return saveAndShareBytes(
+            context = context,
+            fileName = "$safeBase.xlsx",
+            bytes = bytes,
+            mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            chooserTitle = chooserTitle
+        )
+    }
+
+    /**
+     * Exports a polished multi-page A4 PDF business report with KPI cards and tabular sections.
+     */
+    fun exportStructuredReportPdf(
+        context: Context,
+        shopName: String,
+        reportTitle: String,
+        periodLabel: String,
+        filterSummary: String,
+        kpis: List<Pair<String, String>>,
+        sections: List<Triple<String, List<String>, List<List<String>>>>,
+        fileBaseName: String
+    ): Result<Boolean> = runCatching {
+        val pageW = 595
+        val pageH = 842
+        val margin = 32f
+        val doc = PdfDocument()
+        var pageNum = 1
+        var page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+        var c = page.canvas
+
+        val pTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1D4ED8"); textSize = 18f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
+        val pSub = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#475569"); textSize = 10f }
+        val pSec = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0F172A"); textSize = 12f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
+        val pCell = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0F172A"); textSize = 8.8f }
+        val pCellBold = Paint(pCell).apply { typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
+        val pTh = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 8.8f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
+        val pMuted = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#64748B"); textSize = 8.5f }
+        val pFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        val pStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.parseColor("#CBD5E1"); strokeWidth = 0.8f }
+        val pRule = Paint().apply { color = Color.parseColor("#E2E8F0"); strokeWidth = 0.6f }
+
+        var y = 42f
+        fun newPage() {
+            doc.finishPage(page)
+            pageNum++
+            page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+            c = page.canvas
+            y = 38f
+            c.drawText("$shopName — $reportTitle ($periodLabel) • Page $pageNum", margin, y, pMuted)
+            y += 16f
+        }
+        fun ensure(needed: Float) {
+            if (y + needed > pageH - 38f) newPage()
+        }
+
+        // Header
+        c.drawText(shopName, margin, y, pTitle)
+        c.drawText(periodLabel.take(32), pageW - margin, y, Paint(pCellBold).apply { textAlign = Paint.Align.RIGHT; textSize = 10f; color = Color.parseColor("#1E3A8A") })
+        y += 15f
+        c.drawText(reportTitle, margin, y, Paint(pSec).apply { textSize = 11.5f })
+        if (filterSummary.isNotBlank()) {
+            c.drawText(filterSummary.take(44), pageW - margin, y, Paint(pMuted).apply { textAlign = Paint.Align.RIGHT })
+        }
+        y += 9f
+        c.drawLine(margin, y, pageW - margin, y, Paint().apply { color = Color.parseColor("#1D4ED8"); strokeWidth = 1.5f })
+        y += 14f
+
+        // KPI grid (up to 4 across)
+        if (kpis.isNotEmpty()) {
+            val cols = minOf(4, kpis.size)
+            val gap = 7f
+            val boxW = (pageW - margin * 2f - gap * (cols - 1)) / cols
+            val boxH = 42f
+            kpis.chunked(cols).forEach { chunk ->
+                ensure(boxH + 10f)
+                chunk.forEachIndexed { idx, (lbl, v) ->
+                    val left = margin + idx * (boxW + gap)
+                    pFill.color = Color.parseColor("#F8FAFC")
+                    c.drawRoundRect(left, y, left + boxW, y + boxH, 6f, 6f, pFill)
+                    c.drawRoundRect(left, y, left + boxW, y + boxH, 6f, 6f, pStroke)
+                    c.drawText(lbl.take(20), left + 7f, y + 14f, pMuted)
+                    c.drawText(v.take(20), left + 7f, y + 31f, Paint(pCellBold).apply { textSize = 10.5f; color = Color.parseColor("#1D4ED8") })
+                }
+                y += boxH + 10f
+            }
+            y += 4f
+        }
+
+        // Sections with dynamic column widths
+        val tableW = pageW - margin * 2f
+        for ((secTitle, headers, rows) in sections) {
+            ensure(54f)
+            c.drawText(secTitle, margin, y, pSec)
+            y += 10f
+            if (headers.isEmpty()) continue
+            val colCount = headers.size
+            val colW = tableW / colCount
+
+            fun drawHeader() {
+                pFill.color = Color.parseColor("#1D4ED8")
+                c.drawRect(margin, y, pageW - margin, y + 19f, pFill)
+                headers.forEachIndexed { ci, h ->
+                    val clipped = android.text.TextUtils.ellipsize(h, android.text.TextPaint(pTh), colW - 8f, android.text.TextUtils.TruncateAt.END).toString()
+                    c.drawText(clipped, margin + ci * colW + 4f, y + 13f, pTh)
+                }
+                y += 19f
+            }
+
+            drawHeader()
+            if (rows.isEmpty()) {
+                c.drawText("No records in selected period / filter.", margin + 4f, y + 13f, pMuted)
+                y += 22f
+            } else {
+                rows.take(250).forEachIndexed { rIdx, row ->
+                    if (y + 18f > pageH - 42f) {
+                        newPage()
+                        drawHeader()
+                    }
+                    if (rIdx % 2 == 1) {
+                        pFill.color = Color.parseColor("#F8FAFC")
+                        c.drawRect(margin, y, pageW - margin, y + 17f, pFill)
+                    }
+                    for (ci in 0 until colCount) {
+                        val txt = row.getOrNull(ci).orEmpty()
+                        val paint = if (ci == 0) pCellBold else pCell
+                        val clipped = android.text.TextUtils.ellipsize(txt, android.text.TextPaint(paint), colW - 8f, android.text.TextUtils.TruncateAt.END).toString()
+                        c.drawText(clipped, margin + ci * colW + 4f, y + 12f, paint)
+                    }
+                    c.drawLine(margin, y + 17f, pageW - margin, y + 17f, pRule)
+                    y += 17f
+                }
+            }
+            y += 14f
+        }
+
+        ensure(18f)
+        c.drawText("Generated by ZELVO POS", pageW - margin, pageH - 22f, Paint(pMuted).apply { textAlign = Paint.Align.RIGHT })
+        doc.finishPage(page)
+
+        val baos = java.io.ByteArrayOutputStream()
+        doc.writeTo(baos)
+        doc.close()
+        val safeBase = fileBaseName.replace(Regex("[^A-Za-z0-9_-]+"), "_").take(46).ifBlank { "ZELVO-Report" }
+        saveAndShareBytes(
+            context = context,
+            fileName = "$safeBase.pdf",
+            bytes = baos.toByteArray(),
+            mime = "application/pdf",
+            chooserTitle = "Save / Share $reportTitle PDF"
+        ).getOrThrow()
+    }
+
     fun exportInvoicePdf(context: Context, shop: ShopEntity, sale: SaleEntity, items: List<SaleItemEntity>): Result<Unit> = runCatching {
         val cur = shop.currency
         val pageW = 595
@@ -818,9 +1200,7 @@ object ReceiptAndReportExporter {
             c.drawText("You Saved ${Money.format(disc, cur)} today!", pageW / 2f, y + 10f, pSave)
             y += 20f
         }
-        val footerText = if (shop.receiptFooter.isBlank() || shop.receiptFooter.trim() == "Thank you! Come again.") {
-            "ස්තූතියි! නැවත එන්න. • Thank you! Come again."
-        } else shop.receiptFooter
+        val footerText = shop.receiptFooter.trim().ifBlank { "Thank you! Come again." }
         c.drawText(footerText, pageW / 2f, y + 10f, pCenter); y += 18f
         if (shop.showAppBranding) c.drawText("Powered by ZELVO", pageW / 2f, y + 8f, pCenter)
 

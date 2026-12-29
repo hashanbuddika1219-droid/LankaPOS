@@ -230,7 +230,7 @@ fun MoreHubScreen(
                 Column {
                     HubRow(
                         Icons.Default.Store,
-                        if (businessProfile.isCompanyAttendanceMode) "Branches / Locations" else s.branches,
+                        if (businessProfile.isCompanyAttendanceMode) s.branchesLocations else s.branches,
                         BrandBlue,
                         BrandBlueSoft
                     ) { onNavigate(MoreRoute.BRANCHES) }
@@ -251,7 +251,7 @@ fun MoreHubScreen(
                     }
                     HubRow(
                         Icons.Default.Group,
-                        if (businessProfile.isCompanyAttendanceMode) "App Users & Admin PIN Roles" else s.staffRoles,
+                        if (businessProfile.isCompanyAttendanceMode) s.appUsersPinRoles else s.staffRoles,
                         BrandBlue,
                         BrandBlueSoft
                     ) { onNavigate(MoreRoute.STAFF) }

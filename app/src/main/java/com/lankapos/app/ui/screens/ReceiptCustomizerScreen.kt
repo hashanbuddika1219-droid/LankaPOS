@@ -168,7 +168,7 @@ fun ReceiptCustomizerScreen(
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(
                                 "Thank you! Come again.",
-                                "ස්තුතියි! නැවත පැමිණෙන්න.",
+                                "Thank you! Visit us again.",
                                 "நன்றி! மீண்டும் வருக.",
                                 "No returns after 7 days."
                             ).forEach { preset ->

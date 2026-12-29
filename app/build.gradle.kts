@@ -17,8 +17,8 @@ android {
         applicationId = "com.lankapos.app"
         minSdk = 24
         targetSdk = 37
-        versionCode = 27
-        versionName = "1.14.1"
+        versionCode = 28
+        versionName = "1.15.0"
 
         val gsFile = file("google-services.json")
         val extractedWebClientId = if (gsFile.exists()) {
@@ -76,7 +76,19 @@ android {
         buildConfig = true
     }
 
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = true
+        }
+    }
+
     packaging {
+        jniLibs {
+            excludes += listOf("**/x86/**", "**/x86_64/**")
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
@@ -117,6 +129,7 @@ dependencies {
     implementation(libs.androidx.camera.view)
     implementation(libs.mlkit.barcode.scanning)
     implementation(libs.mlkit.text.recognition)
+    implementation(libs.mlkit.face.detection)
     implementation(libs.zxing.core)
 
     implementation(platform(libs.firebase.bom))

@@ -541,7 +541,7 @@ fun InventoryScreen(
                     Icon(Icons.Default.TableChart, null, tint = BrandBlue)
                     Column {
                         Text("Bulk Import & Templates", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
-                        Text("Excel හා Phone මගින් එක පාර බඩු ඇඩ් කරන්න", fontSize = 11.5.sp, color = InkSubtle)
+                        Text("Bulk add products using Excel, CSV, or Phone Form", fontSize = 11.5.sp, color = InkSubtle)
                     }
                 }
             },
@@ -559,7 +559,7 @@ fun InventoryScreen(
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("1. Import Filled File (Excel / Phone)", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp, color = BrandBlueDark)
                             Text(
-                                "Fill කළ .xlsx (Excel / Sheets) හෝ Phone Form එකෙන් save කළ .csv file එක මෙතනින් තෝරන්න.",
+                                "Select your filled .xlsx (Excel / Google Sheets) or .csv file to import products.",
                                 fontSize = 12.sp,
                                 color = InkMuted
                             )
@@ -581,7 +581,7 @@ fun InventoryScreen(
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("2. Excel Sample File (PC / Excel)", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp)
                             Text(
-                                "Computer / Excel / Google Sheets වලින් බඩු ටික Type කරන්න පහසු Sample .xlsx file එක (උදාහරණ 5ක් + සිංහල Guide සහිතයි).",
+                                "Download a sample .xlsx template with example rows and guide for Excel or Google Sheets.",
                                 fontSize = 12.sp,
                                 color = InkSubtle
                             )
@@ -606,9 +606,9 @@ fun InventoryScreen(
                     // STEP 3: PHONE SAMPLE FILL FILES (HTML EASY-FILL + COMPACT MOBILE SHEET)
                     PosCard {
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("3. Phone Sample Fill (පෝන් එකෙන් Fill කරන්න)", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp)
+                            Text("3. Phone Quick-Fill Form", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp)
                             Text(
-                                "Excel නැතුව පෝන් එකේ Chrome වලින්ම බඩු Type කරලා Import File එක හදාගන්න (හෝ Mobile Sheet එක ගන්න).",
+                                "Create an import file right from your phone browser without needing Excel.",
                                 fontSize = 12.sp,
                                 color = InkSubtle
                             )

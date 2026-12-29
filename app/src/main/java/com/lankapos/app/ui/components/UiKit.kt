@@ -77,11 +77,17 @@ fun PosDropdownField(
     options: List<PosDropdownOption>,
     onSelect: (PosDropdownOption) -> Unit,
     modifier: Modifier = Modifier,
-    placeholder: String = "Select...",
+    placeholder: String = "",
     allowCustom: Boolean = false,
     customHint: String = "Type new value",
+    customValues: Set<String> = emptySet(),
+    onAddCustomOption: ((String) -> Unit)? = null,
+    onDeleteCustomOption: ((String) -> Unit)? = null,
+    onOpenAddCustomDialog: (() -> Unit)? = null,
     isError: Boolean = false
 ) {
+    val s = com.lankapos.app.i18n.LocalAppStrings.current
+    val resolvedPlaceholder = placeholder.ifBlank { s.selectOption }
     var expanded by remember { mutableStateOf(false) }
 
     Box(modifier = modifier) {
@@ -90,16 +96,15 @@ fun PosDropdownField(
             onValueChange = {},
             readOnly = true,
             label = if (label.isNotBlank()) ({ Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }) else null,
-            placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            placeholder = { Text(resolvedPlaceholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             trailingIcon = {
-                Icon(Icons.Default.ArrowDropDown, contentDescription = "Select $label", tint = BrandBlue)
+                Icon(Icons.Default.ArrowDropDown, contentDescription = "Select $label", tint = InkMuted)
             },
             isError = isError,
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth()
         )
-        // Full-field click overlay so tapping anywhere on the field opens the picker cleanly
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -118,39 +123,56 @@ fun PosDropdownField(
         AlertDialog(
             onDismissRequest = { expanded = false },
             containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text(label.ifBlank { placeholder }, fontWeight = FontWeight.Bold) },
+            title = {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(label.ifBlank { resolvedPlaceholder }, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (onOpenAddCustomDialog != null) {
+                        TextButton(
+                            onClick = {
+                                expanded = false
+                                onOpenAddCustomDialog()
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text("+ ${s.add}", color = BrandBlue, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            },
             text = {
                 Column(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (options.size > 5 || allowCustom) {
+                    if (options.size > 5 || allowCustom || onAddCustomOption != null) {
                         OutlinedTextField(
                             value = query,
                             onValueChange = { query = it },
-                            placeholder = { Text(if (allowCustom) "Search or $customHint" else "Search...") },
-                            leadingIcon = { Icon(Icons.Default.Search, null, tint = BrandBlue, modifier = Modifier.size(18.dp)) },
+                            placeholder = { Text(if (allowCustom || onAddCustomOption != null) "${s.search} / $customHint" else "${s.search}...") },
+                            leadingIcon = { Icon(Icons.Default.Search, null, tint = InkSubtle, modifier = Modifier.size(18.dp)) },
                             trailingIcon = if (query.isNotEmpty()) {
-                                { IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, "Clear", modifier = Modifier.size(16.dp)) } }
+                                { IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, s.clear, modifier = Modifier.size(16.dp)) } }
                             } else null,
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    if (allowCustom && query.trim().isNotBlank() && options.none { it.label.equals(query.trim(), true) }) {
+                    val trimmedQ = query.trim()
+                    if ((allowCustom || onAddCustomOption != null) && trimmedQ.isNotBlank() && options.none { it.label.equals(trimmedQ, true) || it.value.equals(trimmedQ, true) }) {
                         Surface(
                             onClick = {
-                                val custom = query.trim()
-                                onSelect(PosDropdownOption(custom, custom))
+                                onAddCustomOption?.invoke(trimmedQ)
+                                onSelect(PosDropdownOption(trimmedQ, trimmedQ))
                                 expanded = false
                             },
                             color = BrandBlueSoft,
                             shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, BrandBlueTint),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                "+ Use \"${query.trim()}\"",
+                                "+ ${s.save} \"$trimmedQ\"",
                                 color = BrandBlueDark,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
@@ -158,11 +180,12 @@ fun PosDropdownField(
                         }
                     }
                     if (filtered.isEmpty()) {
-                        Text("No matching options", color = InkSubtle, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
+                        Text(s.noMatchingOptions, color = InkSubtle, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
                     } else {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             items(filtered, key = { "${it.value}_${it.label}" }) { opt ->
                                 val isSelected = opt.label == selectedLabel || opt.value == selectedLabel
+                                val isCustomItem = opt.value in customValues || opt.label in customValues
                                 Surface(
                                     onClick = {
                                         onSelect(opt)
@@ -173,7 +196,7 @@ fun PosDropdownField(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -189,8 +212,18 @@ fun PosDropdownField(
                                                 Text(opt.subtitle, style = MaterialTheme.typography.labelSmall, color = InkSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                         }
-                                        if (isSelected) {
-                                            Icon(Icons.Default.Check, null, tint = BrandBlue, modifier = Modifier.size(18.dp))
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (isCustomItem && onDeleteCustomOption != null) {
+                                                IconButton(
+                                                    onClick = { onDeleteCustomOption(opt.value) },
+                                                    modifier = Modifier.size(30.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Close, s.delete, tint = InkSubtle, modifier = Modifier.size(16.dp))
+                                                }
+                                            }
+                                            if (isSelected) {
+                                                Icon(Icons.Default.Check, null, tint = BrandBlue, modifier = Modifier.size(18.dp))
+                                            }
                                         }
                                     }
                                 }
@@ -199,7 +232,7 @@ fun PosDropdownField(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { expanded = false }) { Text("Close") } }
+            confirmButton = { TextButton(onClick = { expanded = false }) { Text(s.close) } }
         )
     }
 }
@@ -214,7 +247,7 @@ fun PosCard(
     val shape = RoundedCornerShape(14.dp)
     val border = BorderStroke(
         width = if (borderColor != null) 1.5.dp else 1.dp,
-        color = borderColor ?: MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)
+        color = borderColor ?: MaterialTheme.colorScheme.outline.copy(alpha = 0.78f)
     )
     if (onClick != null) {
         Surface(
@@ -236,7 +269,7 @@ fun PosCard(
     }
 }
 
-/** Unified blue-tinted chip so ZERO random green Material3 defaults appear in the white/blue theme. */
+/** Balanced chip: neutral light-gray/outlined when unselected, BrandBlue accent strictly when selected. */
 @Composable
 fun PosChip(
     label: String,
@@ -247,7 +280,7 @@ fun PosChip(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(999.dp),
-        color = if (selected) BrandBlue else MaterialTheme.colorScheme.surface,
+        color = if (selected) BrandBlue else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
         border = BorderStroke(1.dp, if (selected) BrandBlue else MaterialTheme.colorScheme.outline),
         modifier = modifier.heightIn(min = 34.dp)
     ) {
@@ -257,7 +290,7 @@ fun PosChip(
         ) {
             Text(
                 text = label,
-                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                 ),
@@ -278,6 +311,26 @@ fun StatusBadge(text: String, fg: Color, bg: Color, modifier: Modifier = Modifie
             maxLines = 1,
             softWrap = false,
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+        )
+    }
+}
+
+/** Neutral light-gray badge for metadata tags (Emp No, counts, secondary info). */
+@Composable
+fun NeutralBadge(text: String, modifier: Modifier = Modifier) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+        modifier = modifier
+    ) {
+        Text(
+            text = text,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
         )
     }
 }
@@ -376,7 +429,7 @@ fun ReceiptPreviewCard(
     val totalDisc = sale.itemDiscountCents + sale.billDiscountCents
     val footerText = when {
         shop.receiptFooter.isBlank() || shop.receiptFooter.trim() == "Thank you! Come again." ->
-            "ස්තූතියි! නැවත එන්න.\nThank you! Come again."
+            "Thank you! Come again."
         else -> shop.receiptFooter
     }
 

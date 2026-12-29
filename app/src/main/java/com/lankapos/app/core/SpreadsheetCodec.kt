@@ -812,9 +812,235 @@ render();
         return writeMultiSheetXlsx(
             listOf(
                 XlsxSheet("Employees", headers, sampleRows),
-                XlsxSheet("Guide (උපදෙස්)", listOf("Column", "Status", "Instructions (සිංහල උපදෙස්)"), guideRows)
+                XlsxSheet("Guide", listOf("Column", "Status", "Instructions"), guideRows)
             )
         )
+    }
+
+    // =========================================================================
+    // COMPANY ATTENDANCE — PRE-FILLED TEMPLATE (.xlsx) & BULK IMPORT (.xlsx/.csv)
+    // =========================================================================
+
+    data class AttendanceImportRow(
+        val dateKey: String,
+        val empCode: String,
+        val empName: String,
+        val department: String = "",
+        val shiftNo: Int = 1,
+        val shiftLabel: String = "",
+        val status: String = CompanyAttendanceHelpers.STATUS_PRESENT,
+        val checkIn: String = "",
+        val checkOut: String = "",
+        val otHours: Double = 0.0,
+        val remark: String = ""
+    )
+
+    data class AttendanceImportParseResult(
+        val rows: List<AttendanceImportRow>,
+        val skipped: Int,
+        val errors: List<String>
+    )
+
+    /**
+     * Generates a pre-filled Attendance Excel (.xlsx) template already populated with the
+     * company's existing employees, Emp Nos, Departments, Designations, and default Shifts.
+     */
+    fun buildPreFilledAttendanceTemplateXlsx(
+        companyName: String,
+        dateKey: String,
+        employees: List<com.lankapos.app.data.local.TuitionStudentEntity>,
+        departments: List<com.lankapos.app.data.local.TuitionClassEntity>
+    ): ByteArray {
+        val deptMap = departments.associateBy { it.id }
+        val headers = listOf(
+            "Date (YYYY-MM-DD)",
+            "Emp No",
+            "Employee Name",
+            "Department",
+            "Designation",
+            "Shift No",
+            "Shift",
+            "Status (P/L/H/LV/A)",
+            "Check-In",
+            "Check-Out",
+            "OT Hours",
+            "Remarks"
+        )
+        val rows = if (employees.isNotEmpty()) {
+            employees.map { emp ->
+                val empDept = TuitionHelpers.parseEnrolledClassIds(emp.enrolledClassIds)
+                    .firstOrNull()?.let { deptMap[it] }
+                val defaultShift = empDept?.schedule?.takeIf { it.isNotBlank() }
+                    ?: BusinessProfileCatalog.COMPANY_SHIFTS.first()
+                listOf(
+                    dateKey,
+                    emp.studentCode,
+                    emp.name,
+                    empDept?.name.orEmpty(),
+                    emp.grade,
+                    "1",
+                    defaultShift,
+                    "P",
+                    "08:30",
+                    "17:00",
+                    "0",
+                    ""
+                )
+            }
+        } else {
+            val d1 = departments.firstOrNull()?.name ?: "Operations"
+            val s1 = departments.firstOrNull()?.schedule?.ifBlank { BusinessProfileCatalog.COMPANY_SHIFTS.first() }
+                ?: BusinessProfileCatalog.COMPANY_SHIFTS.first()
+            listOf(
+                listOf(dateKey, "EMP1001", "Sample Employee 1", d1, "Staff", "1", s1, "P", "08:30", "17:00", "0", ""),
+                listOf(dateKey, "EMP1002", "Sample Employee 2", d1, "Supervisor", "1", s1, "L", "08:50", "17:30", "1.5", "Traffic")
+            )
+        }
+        val guideRows = listOf(
+            listOf("Company", companyName.ifBlank { "ZELVO Company" }),
+            listOf("Date (YYYY-MM-DD)", "Use YYYY-MM-DD format (e.g. $dateKey). You can copy rows for multiple dates or shifts."),
+            listOf("Emp No / Employee Name", "Pre-filled from your app. Keep Emp No matching your employees for automatic linking."),
+            listOf("Shift No", "Use 1 for normal shift, 2 or 3 when an employee works multiple shifts on the same day."),
+            listOf("Status (P/L/H/LV/A)", "P = Present, L = Late, H = Half Day, LV = Leave, A = Absent."),
+            listOf("Check-In / Check-Out", "24h format HH:mm (e.g. 08:30, 17:00). Optional."),
+            listOf("OT Hours", "Number of overtime hours (e.g. 0, 1.5, 2)."),
+            listOf("How to Import", "Edit & save this .xlsx file, then open ZELVO -> Attendance -> Monthly Sheet -> Import Attendance (.xlsx).")
+        )
+        return writeMultiSheetXlsx(
+            listOf(
+                XlsxSheet("Attendance", headers, rows, numericColumns = setOf(5, 10)),
+                XlsxSheet("Guide", listOf("Field", "Instructions"), guideRows)
+            )
+        )
+    }
+
+    fun parseCompanyAttendanceFromBytes(bytes: ByteArray, fileName: String = ""): AttendanceImportParseResult {
+        if (bytes.isEmpty()) return AttendanceImportParseResult(emptyList(), 0, listOf("Selected file is empty."))
+        val rawRows = if (isZipBytes(bytes) || fileName.lowercase().endsWith(".xlsx")) {
+            runCatching { parseXlsxToRows(bytes) }.getOrElse { err ->
+                return AttendanceImportParseResult(emptyList(), 0, listOf("Could not read Excel (.xlsx): ${err.localizedMessage ?: "Invalid format"}"))
+            }
+        } else {
+            CsvCodec.parseRawCsvToRows(bytes.toString(Charsets.UTF_8))
+        }
+        return parseCompanyAttendanceRecords(rawRows)
+    }
+
+    fun parseCompanyAttendanceRecords(rawRecords: List<List<String>>): AttendanceImportParseResult {
+        val records = rawRecords.filter { row -> row.any { it.isNotBlank() } }
+        if (records.isEmpty()) return AttendanceImportParseResult(emptyList(), 0, listOf("File is empty."))
+
+        val headerIdx = records.indexOfFirst { row ->
+            val lower = row.map { it.trim().lowercase() }
+            lower.any { it.contains("emp no") || it.contains("employee") || it.contains("status") } &&
+                lower.any { it.contains("date") || it.contains("status") }
+        }.let { if (it >= 0) it else 0 }
+
+        val header = records[headerIdx].map { it.trim().lowercase() }
+        fun col(vararg aliases: String): Int {
+            for (alias in aliases) {
+                val exact = header.indexOfFirst { it == alias }
+                if (exact >= 0) return exact
+            }
+            for (alias in aliases) {
+                val partial = header.indexOfFirst { it.contains(alias) }
+                if (partial >= 0) return partial
+            }
+            return -1
+        }
+
+        val iDate = col("date (yyyy-mm-dd)", "date", "day")
+        val iCode = col("emp no", "emp id", "employee id", "employee no", "code", "epf")
+        val iName = col("employee name", "staff name", "worker name", "name")
+        val iDept = col("department", "dept", "team", "site")
+        val iShiftNo = col("shift no", "shift #", "shift number")
+        val iShiftLabel = col("shift", "working hours", "schedule")
+        val iStatus = col("status (p/l/h/lv/a)", "status", "attendance")
+        val iIn = col("check-in", "check in", "in time", "in")
+        val iOut = col("check-out", "check out", "out time", "out")
+        val iOt = col("ot hours", "ot", "overtime")
+        val iRemark = col("remarks", "remark", "notes", "note")
+
+        if (iStatus < 0 || (iCode < 0 && iName < 0)) {
+            return AttendanceImportParseResult(
+                emptyList(),
+                (records.size - 1).coerceAtLeast(0),
+                listOf("Missing required columns (Emp No / Employee Name & Status). Please use the ZELVO Attendance Template.")
+            )
+        }
+
+        val todayFallback = TuitionHelpers.todayDateKey()
+        val parsed = mutableListOf<AttendanceImportRow>()
+        var skipped = 0
+
+        for (rIdx in (headerIdx + 1) until records.size) {
+            val row = records[rIdx]
+            fun str(c: Int): String = if (c in row.indices) row[c].trim() else ""
+            val code = str(iCode).uppercase()
+            val name = str(iName)
+            if (code.isBlank() && name.isBlank()) {
+                skipped++
+                continue
+            }
+            val parsedStatus = CompanyAttendanceHelpers.parseStatusInput(str(iStatus))
+            if (parsedStatus == null) {
+                skipped++
+                continue
+            }
+            val rawDate = normalizeAttendanceDateKey(str(iDate), todayFallback)
+            val shiftNo = str(iShiftNo).toDoubleOrNull()?.toInt()?.coerceIn(1, 9) ?: 1
+            val shiftLabel = if (iShiftLabel >= 0 && iShiftLabel != iShiftNo) str(iShiftLabel).take(60) else ""
+            val ot = str(iOt).replace("h", "", true).trim().toDoubleOrNull()?.coerceIn(0.0, 24.0) ?: 0.0
+            parsed += AttendanceImportRow(
+                dateKey = rawDate,
+                empCode = code.take(40),
+                empName = name.take(120),
+                department = str(iDept).take(80),
+                shiftNo = shiftNo,
+                shiftLabel = shiftLabel,
+                status = parsedStatus,
+                checkIn = str(iIn).take(16),
+                checkOut = str(iOut).take(16),
+                otHours = ot,
+                remark = str(iRemark).take(140)
+            )
+        }
+        return AttendanceImportParseResult(parsed, skipped, emptyList())
+    }
+
+    private fun normalizeAttendanceDateKey(raw: String, fallback: String): String {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return fallback
+        // Standard YYYY-MM-DD or YYYY/MM/DD
+        val ymd = Regex("""^(\d{4})[-/](\d{1,2})[-/](\d{1,2})""").find(clean)
+        if (ymd != null) {
+            val y = ymd.groupValues[1].toIntOrNull() ?: return fallback
+            val m = (ymd.groupValues[2].toIntOrNull() ?: 1).coerceIn(1, 12)
+            val d = (ymd.groupValues[3].toIntOrNull() ?: 1).coerceIn(1, 31)
+            return "%04d-%02d-%02d".format(y, m, d)
+        }
+        // DD/MM/YYYY or DD-MM-YYYY
+        val dmy = Regex("""^(\d{1,2})[-/](\d{1,2})[-/](\d{4})""").find(clean)
+        if (dmy != null) {
+            val d = (dmy.groupValues[1].toIntOrNull() ?: 1).coerceIn(1, 31)
+            val m = (dmy.groupValues[2].toIntOrNull() ?: 1).coerceIn(1, 12)
+            val y = dmy.groupValues[3].toIntOrNull() ?: return fallback
+            return "%04d-%02d-%02d".format(y, m, d)
+        }
+        // Excel numeric serial date (days since 1899-12-30)
+        val serial = clean.toDoubleOrNull()
+        if (serial != null && serial in 30000.0..80000.0) {
+            val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+                set(1899, java.util.Calendar.DECEMBER, 30, 0, 0, 0)
+                add(java.util.Calendar.DAY_OF_YEAR, serial.toInt())
+            }
+            return "%04d-%02d-%02d".format(
+                cal.get(java.util.Calendar.YEAR),
+                cal.get(java.util.Calendar.MONTH) + 1,
+                cal.get(java.util.Calendar.DAY_OF_MONTH)
+            )
+        }
+        return fallback
     }
 
     fun buildPhoneCompactStudentTemplateXlsx(classNames: List<String> = emptyList()): ByteArray {

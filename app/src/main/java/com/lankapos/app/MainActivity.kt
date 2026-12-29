@@ -132,6 +132,10 @@ private fun ZelvoRoot(vm: MainViewModel) {
     val appUpdateState by vm.appUpdateState.collectAsStateWithLifecycle()
     val lastAutoBackupMs by vm.lastAutoBackupMs.collectAsStateWithLifecycle()
     val lastAutoBackupSummary by vm.lastAutoBackupSummary.collectAsStateWithLifecycle()
+    val customShifts by vm.customShifts.collectAsStateWithLifecycle()
+    val customDepartments by vm.customDepartments.collectAsStateWithLifecycle()
+    val customDesignations by vm.customDesignations.collectAsStateWithLifecycle()
+    val faceProfiles by vm.faceProfiles.collectAsStateWithLifecycle()
 
     val snackbar = remember { SnackbarHostState() }
     var tab by remember { mutableIntStateOf(0) } // 0=Dashboard, 1=POS/Attendance, 2=Inventory/Classes, 3=Customers/Students, 4=More
@@ -254,22 +258,22 @@ private fun ZelvoRoot(vm: MainViewModel) {
         val navItems = when {
             businessProfile.isCompanyAttendanceMode -> listOf(
                 Triple(s.navDashboard, Icons.Filled.Home, Icons.Outlined.Home),
-                Triple(terms.navPrimary, Icons.Filled.FactCheck, Icons.Outlined.FactCheck),
-                Triple(terms.navCatalog, Icons.Filled.Apartment, Icons.Outlined.Apartment),
-                Triple(terms.navPeople, Icons.Filled.People, Icons.Outlined.People),
+                Triple(s.translateTerm(terms.navPrimary), Icons.Filled.FactCheck, Icons.Outlined.FactCheck),
+                Triple(s.translateTerm(terms.navCatalog), Icons.Filled.Apartment, Icons.Outlined.Apartment),
+                Triple(s.translateTerm(terms.navPeople), Icons.Filled.People, Icons.Outlined.People),
                 Triple(s.navMore, Icons.Filled.MoreHoriz, Icons.Outlined.MoreHoriz)
             )
             businessProfile.isTuitionMode -> listOf(
                 Triple(s.navDashboard, Icons.Filled.Home, Icons.Outlined.Home),
-                Triple(terms.navPrimary, Icons.Filled.FactCheck, Icons.Outlined.FactCheck),
-                Triple(terms.navCatalog, Icons.Filled.School, Icons.Outlined.School),
-                Triple(terms.navPeople, Icons.Filled.People, Icons.Outlined.People),
+                Triple(s.translateTerm(terms.navPrimary), Icons.Filled.FactCheck, Icons.Outlined.FactCheck),
+                Triple(s.translateTerm(terms.navCatalog), Icons.Filled.School, Icons.Outlined.School),
+                Triple(s.translateTerm(terms.navPeople), Icons.Filled.People, Icons.Outlined.People),
                 Triple(s.navMore, Icons.Filled.MoreHoriz, Icons.Outlined.MoreHoriz)
             )
             else -> {
-                val tab1Label = if (businessProfile.mode == com.lankapos.app.core.BusinessWorkspaceMode.RETAIL) s.navPos else terms.navPrimary
-                val tab2Label = if (terms.navCatalog == "Inventory") s.navInventory else terms.navCatalog
-                val tab3Label = if (terms.navPeople == "Customers") s.navCustomers else terms.navPeople
+                val tab1Label = if (businessProfile.mode == com.lankapos.app.core.BusinessWorkspaceMode.RETAIL) s.navPos else s.translateTerm(terms.navPrimary)
+                val tab2Label = if (terms.navCatalog == "Inventory") s.navInventory else s.translateTerm(terms.navCatalog)
+                val tab3Label = if (terms.navPeople == "Customers") s.navCustomers else s.translateTerm(terms.navPeople)
                 listOf(
                     Triple(s.navDashboard, Icons.Filled.Home, Icons.Outlined.Home),
                     Triple(tab1Label, Icons.Filled.PointOfSale, Icons.Outlined.PointOfSale),
@@ -425,12 +429,18 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             departments = tuitionClasses,
                             employees = tuitionStudents,
                             attendance = tuitionAttendance,
+                            customShifts = customShifts,
+                            faceProfiles = faceProfiles,
                             initialSubTab = companySubTab,
                             initialDeptId = companyFocusDeptId,
                             onOpenDepartments = { tab = 2 },
                             onOpenEmployees = { tab = 3 },
+                            onAddCustomShift = vm::addCustomShift,
+                            onRemoveCustomShift = vm::removeCustomShift,
                             onMarkAttendance = vm::markCompanyAttendance,
                             onBulkMarkStatus = vm::bulkMarkCompanyAttendance,
+                            onMarkByQrOrFace = vm::markAttendanceByQrOrFace,
+                            onImportAttendanceSpreadsheet = vm::importCompanyAttendanceSpreadsheet,
                             onNotify = vm::notify
                         )
                         businessProfile.isTuitionMode -> TuitionAttendanceAndFeesScreen(
@@ -521,6 +531,12 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             departments = tuitionClasses,
                             employees = tuitionStudents,
                             attendance = tuitionAttendance,
+                            customShifts = customShifts,
+                            customDepartments = customDepartments,
+                            onAddCustomShift = vm::addCustomShift,
+                            onRemoveCustomShift = vm::removeCustomShift,
+                            onAddCustomDepartment = vm::addCustomDepartment,
+                            onRemoveCustomDepartment = vm::removeCustomDepartment,
                             onSaveDepartment = vm::saveCompanyDepartment,
                             onDeleteDepartment = vm::archiveCompanyDepartment,
                             onQuickSeedDepartments = vm::seedDefaultCompanyDepartments,
@@ -594,6 +610,13 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             profile = businessProfile,
                             departments = tuitionClasses,
                             employees = tuitionStudents,
+                            customDesignations = customDesignations,
+                            faceProfiles = faceProfiles,
+                            onAddCustomDesignation = vm::addCustomDesignation,
+                            onRemoveCustomDesignation = vm::removeCustomDesignation,
+                            onEnrollFaceId = vm::enrollEmployeeFaceId,
+                            onRemoveFaceId = vm::removeEmployeeFaceId,
+                            onPrintQrThermal = vm::printEmployeeQrCardsThermal,
                             onSaveEmployee = vm::saveCompanyEmployee,
                             onSaveEmployeesBatch = vm::saveCompanyEmployeesBatch,
                             onImportEmployeesSpreadsheet = vm::importCompanyEmployeesSpreadsheet,
@@ -713,11 +736,15 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             ReportsScreen(
                                 shop = curShop,
                                 products = pickerProds,
+                                batches = batches,
                                 sales = sales,
                                 saleItems = saleItems,
                                 expenses = expenses,
                                 customers = customers,
                                 suppliers = suppliers,
+                                sessions = sessions,
+                                drawerEntries = drawerEntries,
+                                staff = staff,
                                 onBack = { moreRoute = MoreRoute.HUB },
                                 onNotify = vm::notify
                             )
@@ -760,6 +787,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
                                 onLoadMore = vm::loadMoreBarcodeProducts,
                                 onSaveProduct = vm::saveProduct,
                                 onGenerateMissingInCategory = vm::generateMissingBarcodesForCategory,
+                                onFindByBarcode = vm::findProductByBarcodeAsync,
                                 onOpenScannerForBarcode = { cb -> scanTarget = cb; showScanner = true },
                                 onOpenPrinterSetup = { moreRoute = MoreRoute.PRINTER },
                                 onBack = { moreRoute = MoreRoute.HUB },

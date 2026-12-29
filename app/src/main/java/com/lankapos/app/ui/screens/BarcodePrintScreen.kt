@@ -33,6 +33,9 @@ import com.lankapos.app.core.Money
 import com.lankapos.app.data.local.ProductEntity
 import com.lankapos.app.data.local.ShopEntity
 import com.lankapos.app.export.ReceiptAndReportExporter
+import androidx.compose.ui.draw.clip
+import com.lankapos.app.hardware.EmbeddedBarcodeScanner
+import com.lankapos.app.hardware.ScannerFeedbackBanner
 import com.lankapos.app.hardware.PrinterWorkMode
 import com.lankapos.app.hardware.ThermalPrinter
 import com.lankapos.app.i18n.LocalAppStrings
@@ -48,10 +51,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * Category-driven Multi-Item Barcode Label Generator & Print Studio.
- * - Uses the shop's exact existing Categories (All, Grocery, Hardware, etc.) with SQLite pagination (50,000+ ready).
- * - Arrow Dropdown selector with 25×15, 30×15, 30×20, 35×25, 38×25, 40×20, 40×30, 50×25, 50×30, 50×40, 60×40, 70×40, 58mm, 80mm 2-Up & Custom W×H mm.
- * - Persistent Save button remembers the shop's sticker size & auto-customizes layout, fonts, and barcode height cleanly to every size!
+ * Category-driven Multi-Item Barcode Label Generator & Print Studio with Compact Split-View Camera Scanner.
  */
 @Composable
 fun BarcodePrintScreen(
@@ -70,6 +70,7 @@ fun BarcodePrintScreen(
     onLoadMore: () -> Unit,
     onSaveProduct: (ProductEntity) -> Unit,
     onGenerateMissingInCategory: (String) -> Unit,
+    onFindByBarcode: suspend (String) -> ProductEntity? = { null },
     onOpenScannerForBarcode: ((String) -> Unit) -> Unit = {},
     onOpenPrinterSetup: () -> Unit,
     onBack: () -> Unit,
@@ -77,6 +78,7 @@ fun BarcodePrintScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val s = LocalAppStrings.current
     val cur = shop.currency
     val listState = rememberLazyListState()
 
@@ -84,6 +86,8 @@ fun BarcodePrintScreen(
     var customWText by remember(savedConfig.customWidthMm) { mutableStateOf(savedConfig.safeCustomWidthMm.toString()) }
     var customHText by remember(savedConfig.customHeightMm) { mutableStateOf(savedConfig.safeCustomHeightMm.toString()) }
     var showPreviewCard by remember { mutableStateOf(true) }
+    var showSplitScanner by remember { mutableStateOf(true) }
+    var scannerFeedback by remember { mutableStateOf<ScannerFeedbackBanner?>(null) }
     var isPrinting by remember { mutableStateOf(false) }
 
     // Map of productId -> (ProductEntity, barcodeCode, copies)
@@ -137,6 +141,41 @@ fun BarcodePrintScreen(
         }
     }
 
+    fun handleSplitBarcodeScan(rawCode: String) {
+        val clean = rawCode.trim()
+        if (clean.isBlank()) return
+        scope.launch {
+            val found = products.firstOrNull {
+                it.barcode.equals(clean, ignoreCase = true) ||
+                    it.sku.equals(clean, ignoreCase = true) ||
+                    it.extraBarcodes.split(",", ";", "|").any { alt -> alt.trim().equals(clean, ignoreCase = true) }
+            } ?: onFindByBarcode(clean)
+            if (found != null) {
+                val nextCopies = (printQueue[found.id]?.copies ?: 0) + 1
+                setItemCopies(found, nextCopies)
+                previewProduct = found
+                showPreviewCard = true
+                onCategoryChange("All")
+                onSearchChange(found.barcode.ifBlank { found.name })
+                scannerFeedback = ScannerFeedbackBanner(
+                    barcode = found.barcode.ifBlank { clean },
+                    title = "${found.name} • ${Money.format(found.sellingPriceCents, cur)}",
+                    subtitle = "Barcode: ${found.barcode.ifBlank { clean }} • Queue: $nextCopies label${if (nextCopies == 1) "" else "s"}",
+                    found = true
+                )
+            } else {
+                onCategoryChange("All")
+                onSearchChange(clean)
+                scannerFeedback = ScannerFeedbackBanner(
+                    barcode = clean,
+                    title = "Not found: $clean",
+                    subtitle = "Filtered list by scanned code",
+                    found = false
+                )
+            }
+        }
+    }
+
     val totalLabels = printQueue.values.sumOf { it.copies }
     val selectedItemsCount = printQueue.size
     val activePreviewItem = previewProduct ?: printQueue.values.firstOrNull()?.product ?: products.firstOrNull()
@@ -158,14 +197,21 @@ fun BarcodePrintScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopBarHeader(
-                title = "Barcode Labels & Print",
+                title = s.barcodeLabels,
                 onBack = onBack,
                 actions = {
+                    IconButton(onClick = { showSplitScanner = !showSplitScanner }) {
+                        Icon(
+                            if (showSplitScanner) Icons.Default.VideocamOff else Icons.Default.QrCodeScanner,
+                            if (showSplitScanner) s.hideScanner else s.showScanner,
+                            tint = if (showSplitScanner) BrandBlue else InkMuted
+                        )
+                    }
                     IconButton(onClick = { showPreviewCard = !showPreviewCard }) {
-                        Icon(if (showPreviewCard) Icons.Default.VisibilityOff else Icons.Default.Visibility, "Toggle Preview", tint = BrandBlue)
+                        Icon(if (showPreviewCard) Icons.Default.VisibilityOff else Icons.Default.Visibility, "Toggle Preview", tint = InkMuted)
                     }
                     IconButton(onClick = onOpenPrinterSetup) {
-                        Icon(Icons.Default.Print, "Printer Setup", tint = BrandBlue)
+                        Icon(Icons.Default.Print, s.printerSetup, tint = InkMuted)
                     }
                 }
             )
@@ -265,6 +311,25 @@ fun BarcodePrintScreen(
         }
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad)) {
+            // Compact Split-View Camera Scanner docked at top so item details & live label preview stay visible right below!
+            if (showSplitScanner) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(188.dp)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                ) {
+                    EmbeddedBarcodeScanner(
+                        modifier = Modifier.fillMaxSize(),
+                        isPaused = customQtyTarget != null,
+                        feedback = scannerFeedback,
+                        onBarcodeDetected = { scanned -> handleSplitBarcodeScan(scanned) },
+                        onOpenCatalog = { showSplitScanner = false }
+                    )
+                }
+            }
+
             // Sticky 1-Tap Mode Switch + Arrow Dropdown Size Picker + Save + Search + Existing Category Chips
             Surface(color = MaterialTheme.colorScheme.surface) {
                 Column(
@@ -284,7 +349,7 @@ fun BarcodePrintScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         PosDropdownField(
-                            label = "Label Size (ලේබල් ප්‍රමාණය)",
+                            label = s.labelSize,
                             selectedLabel = selectedSizeLabel,
                             options = sizeOptions,
                             onSelect = { opt -> config = config.copy(size = BarcodeLabelSize.fromCode(opt.value)) },
@@ -302,7 +367,7 @@ fun BarcodePrintScreen(
                         ) {
                             Icon(if (hasUnsavedConfig) Icons.Default.Save else Icons.Default.Check, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text(if (hasUnsavedConfig) "Save" else "Saved", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                            Text(if (hasUnsavedConfig) s.save else "Saved", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                         }
                     }
 
@@ -342,26 +407,25 @@ fun BarcodePrintScreen(
                         }
                     }
 
-                    // Search box with 1-tap Barcode Scan icon
+                    // Search box with 1-tap Split-View Scanner toggle
                     OutlinedTextField(
                         value = search,
                         onValueChange = onSearchChange,
-                        placeholder = { Text("Search product name, barcode or SKU...") },
-                        leadingIcon = { Icon(Icons.Default.Search, null, tint = BrandBlue) },
+                        placeholder = { Text(s.searchPosHint) },
+                        leadingIcon = { Icon(Icons.Default.Search, null, tint = InkSubtle) },
                         trailingIcon = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (search.isNotEmpty()) {
                                     IconButton(onClick = { onSearchChange("") }) {
-                                        Icon(Icons.Default.Close, "Clear", modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Default.Close, s.clear, modifier = Modifier.size(18.dp))
                                     }
                                 }
-                                IconButton(onClick = {
-                                    onOpenScannerForBarcode { scanned ->
-                                        onCategoryChange("All")
-                                        onSearchChange(scanned.trim())
-                                    }
-                                }) {
-                                    Icon(Icons.Default.QrCodeScanner, "Scan Barcode to Search", tint = BrandBlue)
+                                IconButton(onClick = { showSplitScanner = !showSplitScanner }) {
+                                    Icon(
+                                        if (showSplitScanner) Icons.Default.VideocamOff else Icons.Default.QrCodeScanner,
+                                        if (showSplitScanner) s.hideScanner else s.showScanner,
+                                        tint = if (showSplitScanner) BrandBlue else InkMuted
+                                    )
                                 }
                             }
                         },

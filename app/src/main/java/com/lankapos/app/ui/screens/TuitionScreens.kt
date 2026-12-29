@@ -432,13 +432,13 @@ fun TuitionDashboardScreen(
                 PosCard(borderColor = BrandBlue.copy(alpha = 0.45f)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            "${profile.iconEmoji} ${profile.displayName} — ඉක්මනින් ආරම්භ කරන්න",
+                            "${profile.iconEmoji} ${profile.displayName} — Quick Start",
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 15.sp,
                             color = BrandBlueDark
                         )
                         Text(
-                            "1) මුලින්ම ${terms.itemPlural} (පන්ති / මාසික ගාස්තුව) ඇඩ් කරන්න.\n2) ඉන්පසු ${terms.partyPlural} ලියාපදිංචි කරන්න — QR/Barcode ID පත්‍රය ඉබේම හැදේ.\n3) පන්තියට එද්දී ID එක scan කළ ගමන් පැමිණීම + පන්ති ගාස්තු ගෙවා ඇත්දැයි පෙන්වයි!",
+                            "1) Add your ${terms.itemPlural} and monthly fees.\n2) Register ${terms.partyPlural} — ID codes are generated automatically.\n3) Scan or tap to mark attendance and track monthly fee payments.",
                             fontSize = 12.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -615,7 +615,7 @@ fun TuitionAttendanceAndFeesScreen(
             Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        if (subTab == 0) "${terms.navPrimary} (පැමිණීම)" else "Class Fees (පන්ති සල්ලි)",
+                        if (subTab == 0) terms.navPrimary else "Class Fees",
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold)
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -623,13 +623,13 @@ fun TuitionAttendanceAndFeesScreen(
                             subTab = 0
                             if (selectedClassId.isBlank() && classes.isNotEmpty()) selectedClassId = classes.first().id
                         })
-                        PosChip("Fees (සල්ලි)", subTab == 1, { subTab = 1 })
+                        PosChip("Fees", subTab == 1, { subTab = 1 })
                     }
                 }
 
                 if (classes.isNotEmpty()) {
                     PosDropdownField(
-                        label = "${terms.itemSingular} (▼ තෝරන්න)",
+                        label = terms.itemSingular,
                         selectedLabel = selectedClass?.name ?: if (subTab == 1) "All ${terms.itemPlural}" else "Select ${terms.itemSingular}",
                         options = classOptions,
                         onSelect = { opt -> selectedClassId = opt.value }
@@ -1070,7 +1070,7 @@ fun TuitionAttendanceAndFeesScreen(
                                         if (reminderPhone.isNotBlank()) {
                                             OutlinedButton(
                                                 onClick = {
-                                                    val msg = "ආයුබෝවන්!\n${shop.name} — ${row.cls.name} පන්තියේ ${TuitionHelpers.formatMonthLabel(monthKey)} මාසික ගාස්තුව (${Money.format(row.netFeeCents, cur)}) ${row.student.name} (${row.student.studentCode}) සඳහා තවම ගෙවා නොමැති බව කාරුණිකව මතක් කරමු.\nස්තූතියි!"
+                                                    val msg = "Hello! Friendly reminder from ${shop.name}: ${TuitionHelpers.formatMonthLabel(monthKey)} fee (${Money.format(row.netFeeCents, cur)}) for ${row.student.name} (${row.student.studentCode}) in ${row.cls.name} is currently due. Thank you!"
                                                     openWhatsAppMessage(context, reminderPhone, msg, onNotify)
                                                 },
                                                 shape = RoundedCornerShape(10.dp),
@@ -1102,7 +1102,7 @@ fun TuitionAttendanceAndFeesScreen(
             onDismissRequest = { feeDialogTarget = null },
             title = {
                 Column {
-                    Text("Collect Class Fee (පන්ති ගාස්තු)", fontWeight = FontWeight.ExtraBold)
+                    Text("Collect Class Fee", fontWeight = FontWeight.ExtraBold)
                     Text("${student.name} (${student.studentCode}) • ${cls.name}", style = MaterialTheme.typography.labelMedium, color = BrandBlue)
                 }
             },
@@ -1509,7 +1509,7 @@ fun TuitionStudentsScreen(
                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("${terms.partyPlural} (සිසුන්)", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold))
+                            Text(terms.partyPlural, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold))
                             Text("${students.size} registered • Rapid Add & Excel/Phone Import", style = MaterialTheme.typography.labelSmall, color = InkSubtle)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1704,7 +1704,7 @@ fun TuitionStudentsScreen(
                     Icon(Icons.Default.TableChart, null, tint = BrandBlue)
                     Column {
                         Text("Bulk Student Import & Templates", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
-                        Text("Excel හා Phone මගින් සිසුන් ඔක්කොම එක පාර Import කරන්න", fontSize = 11.5.sp, color = InkSubtle)
+                        Text("Bulk import students via Excel, CSV, or Phone Form", fontSize = 11.5.sp, color = InkSubtle)
                     }
                 }
             },
@@ -1722,7 +1722,7 @@ fun TuitionStudentsScreen(
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("1. Import Filled File (Excel / Phone)", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp, color = BrandBlueDark)
                             Text(
-                                "Fill කළ .xlsx (Excel / Sheets) හෝ Phone Form එකෙන් save කළ .csv file එක මෙතනින් තෝරන්න. නැති පන්ති පවා ඉබේම සෑදේ!",
+                                "Select your filled .xlsx or .csv file. Missing classes are created automatically!",
                                 fontSize = 12.sp,
                                 color = InkMuted
                             )
@@ -1744,7 +1744,7 @@ fun TuitionStudentsScreen(
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("2. Excel Sample File (PC / Excel)", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp)
                             Text(
-                                "Computer / Excel / Google Sheets වලින් සිසුන් ටික Type කරන්න පහසු Sample .xlsx file එක (උදාහරණ + සිංහල Guide සහිතයි).",
+                                "Download a sample .xlsx template with example rows for Excel or Google Sheets.",
                                 fontSize = 12.sp,
                                 color = InkSubtle
                             )
@@ -1769,9 +1769,9 @@ fun TuitionStudentsScreen(
                     // 3. PHONE SAMPLE FILL FILES
                     PosCard {
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("3. Phone Sample Fill (පෝන් එකෙන් Fill කරන්න)", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp)
+                            Text("3. Phone Quick-Fill Form", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp)
                             Text(
-                                "Excel නැතුව පෝන් එකේ Chrome වලින්ම සිසුන් Type කරලා Import File එක හදාගන්න (හෝ Mobile Sheet එක ගන්න).",
+                                "Fill student details directly in your phone browser without needing Excel.",
                                 fontSize = 12.sp,
                                 color = InkSubtle
                             )
@@ -2175,7 +2175,7 @@ private fun RapidStudentEntryScreen(
                             Column {
                                 Text("Rapid Add ${terms.partyPlural}", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                                 Text(
-                                    "Saved this session: $totalSavedSession • පහළට එක දිගට ඇඩ් කරන්න",
+                                    "Saved this session: $totalSavedSession • Add continuously below",
                                     fontSize = 11.sp,
                                     color = EmeraldPay,
                                     fontWeight = FontWeight.SemiBold
@@ -2321,7 +2321,7 @@ private fun RapidStudentEntryScreen(
                         OutlinedTextField(
                             value = row.name,
                             onValueChange = { v -> updateRow { it.copy(name = v) } },
-                            label = { Text("${terms.partySingular} Name* (සිසුවාගේ නම)") },
+                            label = { Text("${terms.partySingular} Name*") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )

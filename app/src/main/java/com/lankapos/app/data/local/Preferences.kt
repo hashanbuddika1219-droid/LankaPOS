@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.lankapos.app.i18n.AppLanguage
 import kotlinx.coroutines.flow.Flow
@@ -61,6 +62,10 @@ class AppPreferences(private val context: Context) {
         val BARCODE_SHOW_CODE = booleanPreferencesKey("barcode_show_code")
         // Pending 4-digit Sales Rep referral code entered before/during sign-in
         val PENDING_REP_CODE = stringPreferencesKey("pending_rep_code")
+        // User-saved custom dropdown values (permanently persisted across restarts)
+        val CUSTOM_SHIFTS = stringSetPreferencesKey("custom_shifts")
+        val CUSTOM_DEPARTMENTS = stringSetPreferencesKey("custom_departments")
+        val CUSTOM_DESIGNATIONS = stringSetPreferencesKey("custom_designations")
     }
 
     val languageFlow: Flow<AppLanguage> = context.lankaDataStore.data.map {
@@ -79,6 +84,15 @@ class AppPreferences(private val context: Context) {
     val lastAutoBackupMsFlow: Flow<Long> = context.lankaDataStore.data.map { it[Keys.LAST_AUTO_BACKUP_MS] ?: 0L }
     val lastAutoBackupSummaryFlow: Flow<String> = context.lankaDataStore.data.map { it[Keys.LAST_AUTO_BACKUP_SUMMARY] ?: "" }
     val pendingRepCodeFlow: Flow<String> = context.lankaDataStore.data.map { it[Keys.PENDING_REP_CODE] ?: "" }
+    val customShiftsFlow: Flow<List<String>> = context.lankaDataStore.data.map {
+        (it[Keys.CUSTOM_SHIFTS] ?: emptySet()).filter { s -> s.isNotBlank() }.sorted()
+    }
+    val customDepartmentsFlow: Flow<List<String>> = context.lankaDataStore.data.map {
+        (it[Keys.CUSTOM_DEPARTMENTS] ?: emptySet()).filter { s -> s.isNotBlank() }.sorted()
+    }
+    val customDesignationsFlow: Flow<List<String>> = context.lankaDataStore.data.map {
+        (it[Keys.CUSTOM_DESIGNATIONS] ?: emptySet()).filter { s -> s.isNotBlank() }.sorted()
+    }
 
     val barcodeLabelConfigFlow: Flow<com.lankapos.app.core.BarcodeLabelConfig> = context.lankaDataStore.data.map { p ->
         com.lankapos.app.core.BarcodeLabelConfig(
@@ -206,4 +220,56 @@ class AppPreferences(private val context: Context) {
             it[Keys.LAST_CUSTOMER_PULL_MS] = 0L
         }
     }
+
+    suspend fun addCustomShift(value: String) {
+        val clean = value.trim().take(80)
+        if (clean.isEmpty()) return
+        context.lankaDataStore.edit { prefs ->
+            val cur = prefs[Keys.CUSTOM_SHIFTS] ?: emptySet()
+            prefs[Keys.CUSTOM_SHIFTS] = cur + clean
+        }
+    }
+
+    suspend fun removeCustomShift(value: String) {
+        val clean = value.trim()
+        context.lankaDataStore.edit { prefs ->
+            val cur = prefs[Keys.CUSTOM_SHIFTS] ?: emptySet()
+            prefs[Keys.CUSTOM_SHIFTS] = cur.filterNot { it.equals(clean, ignoreCase = true) }.toSet()
+        }
+    }
+
+    suspend fun addCustomDepartment(value: String) {
+        val clean = value.trim().take(80)
+        if (clean.isEmpty()) return
+        context.lankaDataStore.edit { prefs ->
+            val cur = prefs[Keys.CUSTOM_DEPARTMENTS] ?: emptySet()
+            prefs[Keys.CUSTOM_DEPARTMENTS] = cur + clean
+        }
+    }
+
+    suspend fun removeCustomDepartment(value: String) {
+        val clean = value.trim()
+        context.lankaDataStore.edit { prefs ->
+            val cur = prefs[Keys.CUSTOM_DEPARTMENTS] ?: emptySet()
+            prefs[Keys.CUSTOM_DEPARTMENTS] = cur.filterNot { it.equals(clean, ignoreCase = true) }.toSet()
+        }
+    }
+
+    suspend fun addCustomDesignation(value: String) {
+        val clean = value.trim().take(80)
+        if (clean.isEmpty()) return
+        context.lankaDataStore.edit { prefs ->
+            val cur = prefs[Keys.CUSTOM_DESIGNATIONS] ?: emptySet()
+            prefs[Keys.CUSTOM_DESIGNATIONS] = cur + clean
+        }
+    }
+
+    suspend fun removeCustomDesignation(value: String) {
+        val clean = value.trim()
+        context.lankaDataStore.edit { prefs ->
+            val cur = prefs[Keys.CUSTOM_DESIGNATIONS] ?: emptySet()
+            prefs[Keys.CUSTOM_DESIGNATIONS] = cur.filterNot { it.equals(clean, ignoreCase = true) }.toSet()
+        }
+    }
 }
+

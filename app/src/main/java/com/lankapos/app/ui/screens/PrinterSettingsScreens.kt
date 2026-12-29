@@ -98,7 +98,7 @@ fun PrinterModeQuickToggleBar(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (isLabel) "බිල් එක දිගට යන්නේ නැත • ස්ටිකර් & බිල් OK" else "Standard POS Receipt Roll (58/80mm)",
+                        text = if (isLabel) "Continuous bill & sticker printing OK" else "Standard POS Receipt Roll (58/80mm)",
                         fontSize = 10.5.sp,
                         color = InkMuted,
                         maxLines = 1,
@@ -184,7 +184,7 @@ fun PrinterSetupScreen(
         val built = buildShop()
         val resolved = ThermalPrinter.resolveEffectiveWorkMode(built, target)
         val labelMsg = if (resolved == PrinterWorkMode.LABEL_TSPL) {
-            "Label Mode (TSPL) Active — බිල් GAP 0 නිසා එක දිගට යන්නේ නැත ✓"
+            "Label Mode (TSPL) Active — GAP 0 continuous receipt ready ✓"
         } else {
             "Receipt Mode (ESC/POS) Active — Standard POS Bill Mode ✓"
         }
@@ -230,7 +230,7 @@ fun PrinterSetupScreen(
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text("1-Tap Printer Mode (බිල් ↔ ස්ටිකර්)", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                                Text("1-Tap Printer Mode (Receipt ↔ Sticker)", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
                                 Text(
                                     text = if (isLabelMode) "Active: Label Mode (TSPL) — XP-365B" else "Active: Receipt Mode (ESC/POS)",
                                     fontSize = 12.sp,
@@ -263,7 +263,7 @@ fun PrinterSetupScreen(
                             Icon(Icons.Default.SwapHoriz, null, modifier = Modifier.size(22.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (isLabelMode) "Switch to Receipt Mode (ESC/POS බිල්)" else "Switch to Label Mode (TSPL ස්ටිකර්)",
+                                text = if (isLabelMode) "Switch to Receipt Mode (ESC/POS)" else "Switch to Label Mode (TSPL Stickers)",
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 14.sp
                             )
@@ -273,9 +273,9 @@ fun PrinterSetupScreen(
                         Surface(color = softBg, shape = RoundedCornerShape(10.dp)) {
                             Text(
                                 text = if (isLabelMode) {
-                                    "✓ XP-365B Label Mode එකේදීම බිල් පේපර් (GAP 0 — එක දිගට යන්නේ නැත) සහ ස්ටිකර් (GAP 2mm) දෙකම හරියටම Print වේ!"
+                                    "✓ In Label Mode, both receipt paper (GAP 0) and barcode stickers (GAP 2mm) print accurately!"
                                 } else {
-                                    "✓ Standard POS Receipt Printer හෝ Receipt Mode දාපු XP-365B සඳහා වේගවත් ESC/POS බිල් සහ 2-Up බාර්කෝඩ් Print වේ!"
+                                    "✓ Fast ESC/POS receipts and 2-Up barcode labels for standard POS printers!"
                                 },
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -289,7 +289,7 @@ fun PrinterSetupScreen(
                                 onClick = {
                                     scope.launch {
                                         ThermalPrinter.fixEndlessFeedContinuousPaper(context, buildShop())
-                                            .onSuccess { onNotify("GAP 0 Continuous Bill Mode යැව්වා — දැන් බිල් එක දිගට යන්නේ නැත ✓") }
+                                            .onSuccess { onNotify("Sent GAP 0 Continuous Receipt Mode ✓") }
                                             .onFailure { onNotify(it.localizedMessage ?: "Printer not connected") }
                                     }
                                 },
@@ -304,7 +304,7 @@ fun PrinterSetupScreen(
                                 onClick = {
                                     scope.launch {
                                         ThermalPrinter.calibrateLabelGapSensor(context, buildShop())
-                                            .onSuccess { onNotify("Sticker Gap Calibration (GAPDETECT) යැව්වා ✓") }
+                                            .onSuccess { onNotify("Sent Sticker Gap Calibration (GAPDETECT) ✓") }
                                             .onFailure { onNotify(it.localizedMessage ?: "Printer not connected") }
                                     }
                                 },
@@ -324,17 +324,17 @@ fun PrinterSetupScreen(
                         ) {
                             Icon(if (showXp365Guide) Icons.Default.ExpandLess else Icons.Default.HelpOutline, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("XP-365B Printer එකේම Mode මාරු කරන විදිහ (PAUSE + FEED)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("How to switch hardware mode on XP-365B (PAUSE + FEED)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                         if (showXp365Guide) {
                             Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(10.dp)) {
                                 Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("XP-365B Hardware Mode Switch (අවශ්‍ය නම් පමණක්):", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                    Text("1. Printer එක OFF කරන්න.", fontSize = 12.sp)
-                                    Text("2. PAUSE බටන් එක ඔබාගෙනම Power ON කරන්න.", fontSize = 12.sp)
-                                    Text("3. Beep 2ක් ඇහුනම PAUSE අතහරින්න (දැන් Mode එක print වේ).", fontSize = 12.sp)
-                                    Text("4. FEED බටන් එක ඔබලා Receipt ↔ Label මාරු කරලා Printer එක Restart කරන්න.", fontSize = 12.sp)
-                                    Text("5. ඉන්පසු ඉහත 1-Tap Switch එකෙන් ඒ Mode එකම තෝරන්න.", fontSize = 12.sp, color = BrandBlue, fontWeight = FontWeight.SemiBold)
+                                    Text("XP-365B Hardware Mode Switch (if needed):", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    Text("1. Turn the printer OFF.", fontSize = 12.sp)
+                                    Text("2. Hold the PAUSE button and turn Power ON.", fontSize = 12.sp)
+                                    Text("3. Release PAUSE after 2 beeps (current mode prints).", fontSize = 12.sp)
+                                    Text("4. Press FEED to toggle Receipt ↔ Label, then restart the printer.", fontSize = 12.sp)
+                                    Text("5. Select the matching mode using the 1-Tap Switch above.", fontSize = 12.sp, color = BrandBlue, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -548,24 +548,25 @@ fun AppSettingsScreen(
         }
     }
 
+    val s = com.lankapos.app.i18n.LocalAppStrings.current
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        TopBarHeader("Business & App Settings", onBack)
+        TopBarHeader(s.appSettings, onBack)
         LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 PosCard {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Language (English / සිංහල / தமிழ்)", fontWeight = FontWeight.Bold)
+                        Text(s.languageLabel, fontWeight = FontWeight.Bold)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             AppLanguage.entries.forEach { l ->
                                 PosChip(l.label, language == l, { onLanguage(l) })
                             }
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Dark Mode (Optional)")
+                            Text(s.darkModeLabel)
                             Switch(checked = darkMode, onCheckedChange = onDarkMode)
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Auto Cloud Sync (when online)")
+                            Text(s.autoCloudSyncLabel)
                             Switch(checked = autoSync, onCheckedChange = {
                                 autoSync = it
                                 onSaveShop(shop.copy(autoSyncEnabled = it))
@@ -578,19 +579,19 @@ fun AppSettingsScreen(
                 PosCard {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            if (selectedBusinessProfile.isCompanyAttendanceMode) "Company Profile & Registration Details"
-                            else "Shop Profile & Sri Lanka Receipt Details",
+                            if (selectedBusinessProfile.isCompanyAttendanceMode) s.companyProfileTitle
+                            else s.shopProfileTitle,
                             fontWeight = FontWeight.Bold
                         )
                         OutlinedTextField(
                             value = shopName,
                             onValueChange = { shopName = it },
-                            label = { Text(if (selectedBusinessProfile.isCompanyAttendanceMode) "Company / Organization Name" else "Business Name") },
+                            label = { Text(if (selectedBusinessProfile.isCompanyAttendanceMode) s.companyNameLabel else s.businessNameLabel) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                         com.lankapos.app.ui.components.PosDropdownField(
-                            label = "Business Type (▼ Auto-Customize)",
+                            label = s.businessTypeLabel,
                             selectedLabel = "${selectedBusinessProfile.iconEmoji} ${selectedBusinessProfile.displayName}",
                             options = businessTypeOptions,
                             allowCustom = true,
@@ -604,19 +605,20 @@ fun AppSettingsScreen(
                         )
                         val isSpecialSettingMode = selectedBusinessProfile.isTuitionMode || selectedBusinessProfile.isCompanyAttendanceMode
                         Surface(
-                            color = if (isSpecialSettingMode) EmeraldBg else BrandBlueSoft,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                             shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
                                 "${selectedBusinessProfile.iconEmoji} ${selectedBusinessProfile.featureSummary}",
                                 fontSize = 11.5.sp,
-                                color = if (isSpecialSettingMode) EmeraldPay else BrandBlueDark,
+                                color = if (isSpecialSettingMode) EmeraldPay else InkMuted,
                                 modifier = Modifier.padding(10.dp)
                             )
                         }
-                        OutlinedTextField(value = addr, onValueChange = { addr = it }, label = { Text("Address") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = addr, onValueChange = { addr = it }, label = { Text(s.address) }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text(s.phone) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(value = brn, onValueChange = { brn = it }, label = { Text("BRN") }, singleLine = true, modifier = Modifier.weight(1f))
                             OutlinedTextField(value = tin, onValueChange = { tin = it }, label = { Text("TIN") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -634,7 +636,7 @@ fun AppSettingsScreen(
                             OutlinedButton(onClick = onOpenReceiptDesigner, modifier = Modifier.fillMaxWidth()) {
                                 Icon(Icons.Default.Palette, null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Customize Receipt & Shop Logo")
+                                Text(s.receiptDesign)
                             }
                         }
                         Button(onClick = {
@@ -653,21 +655,21 @@ fun AppSettingsScreen(
                                     autoSyncEnabled = autoSync
                                 )
                             )
-                        }, modifier = Modifier.fillMaxWidth()) { Text("Save Business Settings") }
+                        }, modifier = Modifier.fillMaxWidth()) { Text(s.saveSettings) }
                     }
                 }
             }
             item {
                 PosCard {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Lock Screen PIN (Salted SHA-256)", fontWeight = FontWeight.Bold)
+                        Text(s.lockScreen, fontWeight = FontWeight.Bold)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(if (hasOwnerPin) "PIN configured ✓" else "No PIN set yet")
                             Switch(checked = lockEnabled, onCheckedChange = onLockEnabled)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(value = pinInput, onValueChange = { pinInput = it.filter { c -> c.isDigit() }.take(8) }, label = { Text("4–8 Digit Owner PIN") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), singleLine = true, modifier = Modifier.weight(1f))
-                            Button(onClick = { if (onSetOwnerPin(pinInput)) pinInput = "" }) { Text("Set PIN") }
+                            Button(onClick = { if (onSetOwnerPin(pinInput)) pinInput = "" }) { Text(s.save) }
                         }
                     }
                 }
@@ -677,7 +679,7 @@ fun AppSettingsScreen(
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text("ZELVO App Updates & Data Safety", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                                Text(s.checkUpdates, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
                                 Text(
                                     "Installed: ZELVO v${com.lankapos.app.BuildConfig.VERSION_NAME} (Code ${com.lankapos.app.BuildConfig.VERSION_CODE})",
                                     style = MaterialTheme.typography.labelSmall,
@@ -688,7 +690,7 @@ fun AppSettingsScreen(
                             StatusBadge("100% Data Safe", EmeraldPay, EmeraldBg)
                         }
                         Text(
-                            "අලුත් Update එකක් ආවම App එක ඇතුළෙන්ම Auto Backup + Cloud Sync වී, පරණ දත්ත කිසිවක් නැති නොවී update වේ.",
+                            s.updateAutoBackup,
                             fontSize = 12.sp,
                             color = InkMuted
                         )

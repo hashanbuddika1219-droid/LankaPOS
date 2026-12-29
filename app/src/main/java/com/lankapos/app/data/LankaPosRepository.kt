@@ -482,9 +482,11 @@ class LankaPosRepository(val db: LankaPosDatabase) {
         paidCents: Long,
         receiveImmediately: Boolean,
         notes: String,
-        actorName: String
+        actorName: String,
+        purchaseDateMs: Long = System.currentTimeMillis()
     ) {
         val now = System.currentTimeMillis()
+        val poTime = if (purchaseDateMs > 0L) purchaseDateMs else now
         val total = items.sumOf { Money.multiplyQtyCents(it.second.first, it.second.second) }
         val safePaid = paidCents.coerceIn(0L, total)
         val due = (total - safePaid).coerceAtLeast(0L)
@@ -497,7 +499,7 @@ class LankaPosRepository(val db: LankaPosDatabase) {
                     supplierId = supplier.id, supplierName = supplier.name,
                     status = if (receiveImmediately) "CONFIRMED" else "ORDERED",
                     totalCents = total, paidCents = safePaid, outstandingCents = due,
-                    notes = notes, createdAt = now, updatedAt = now
+                    notes = notes, createdAt = poTime, updatedAt = now
                 )
             )
             db.purchaseDao().insertItems(

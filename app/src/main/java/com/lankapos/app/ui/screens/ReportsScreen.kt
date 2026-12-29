@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -19,19 +18,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.lankapos.app.core.CategoryReportData
-import com.lankapos.app.core.Money
-import com.lankapos.app.core.ReportAnalytics
+import com.lankapos.app.core.*
 import com.lankapos.app.data.local.*
 import com.lankapos.app.export.ReceiptAndReportExporter
-import com.lankapos.app.ui.components.PosCard
-import com.lankapos.app.ui.components.PosChip
-import com.lankapos.app.ui.components.TopBarHeader
+import com.lankapos.app.i18n.LocalAppStrings
+import com.lankapos.app.ui.components.*
 import com.lankapos.app.ui.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -45,65 +43,87 @@ private val CategoryPalette = listOf(
     Color(0xFFDB2777),
     Color(0xFF0891B2),
     Color(0xFFEA580C),
-    Color(0xFF4F46E5),
-    Color(0xFF16A34A),
-    Color(0xFFDC2626)
+    Color(0xFF4F46E5)
 )
 
 private enum class DateFilterMode { TODAY, YESTERDAY, DAYS_7, THIS_MONTH, ALL, SINGLE_DAY, CUSTOM_RANGE }
 
-private fun startOfDay(millis: Long): Long {
-    val c = Calendar.getInstance().apply {
-        timeInMillis = millis
-        set(Calendar.HOUR_OF_DAY, 0)
-        set(Calendar.MINUTE, 0)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-    }
-    return c.timeInMillis
-}
+private fun startOfDay(millis: Long): Long = Calendar.getInstance().apply {
+    timeInMillis = millis
+    set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+}.timeInMillis
 
-private fun endOfDay(millis: Long): Long {
-    val c = Calendar.getInstance().apply {
-        timeInMillis = millis
-        set(Calendar.HOUR_OF_DAY, 23)
-        set(Calendar.MINUTE, 59)
-        set(Calendar.SECOND, 59)
-        set(Calendar.MILLISECOND, 999)
-    }
-    return c.timeInMillis
-}
+private fun endOfDay(millis: Long): Long = Calendar.getInstance().apply {
+    timeInMillis = millis
+    set(Calendar.HOUR_OF_DAY, 23); set(Calendar.MINUTE, 59); set(Calendar.SECOND, 59); set(Calendar.MILLISECOND, 999)
+}.timeInMillis
 
 @Composable
 fun ReportsScreen(
     shop: ShopEntity,
     products: List<ProductEntity>,
+    batches: List<ProductBatchEntity> = emptyList(),
     sales: List<SaleEntity>,
     saleItems: List<SaleItemEntity>,
     expenses: List<ExpenseEntity>,
     customers: List<CustomerEntity>,
     suppliers: List<SupplierEntity>,
+    sessions: List<CashDrawerSessionEntity> = emptyList(),
+    drawerEntries: List<CashDrawerEntryEntity> = emptyList(),
+    staff: List<StaffEntity> = emptyList(),
     onBack: () -> Unit,
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val s = LocalAppStrings.current
+    val scope = rememberCoroutineScope()
     val cur = shop.currency
     val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.US) }
 
     var filterMode by remember { mutableStateOf(DateFilterMode.THIS_MONTH) }
     var singleDayMs by remember { mutableLongStateOf(startOfDay(System.currentTimeMillis())) }
     var rangeFromMs by remember {
-        mutableLongStateOf(
-            Calendar.getInstance().apply {
-                set(Calendar.DAY_OF_MONTH, 1)
-            }.timeInMillis.let { startOfDay(it) }
-        )
+        mutableLongStateOf(Calendar.getInstance().apply { set(Calendar.DAY_OF_MONTH, 1) }.timeInMillis.let { startOfDay(it) })
     }
     var rangeToMs by remember { mutableLongStateOf(endOfDay(System.currentTimeMillis())) }
 
-    // 0=By Category (Visual Chart + Table), 1=P&L & Payments, 2=Best & Slow, 3=Low / Expiry, 4=Credit / Due, 5=Returns
+    // Advanced Filters: Category, Payment Method, Supplier, Staff
+    var showFilters by remember { mutableStateOf(false) }
+    var selectedCategory by remember { mutableStateOf("All") }
+    var selectedPayment by remember { mutableStateOf("All") }
+    var selectedSupplier by remember { mutableStateOf("All") }
+    var selectedStaff by remember { mutableStateOf("All") }
+
+    // 6 Comprehensive Business Reports:
+    // 0=Sales & Performance, 1=Stock Valuation, 2=Receivables & Payables, 3=Cash Drawer / Z-Report, 4=Tax / VAT, 5=Expense & P&L
     var activeTab by remember { mutableIntStateOf(0) }
-    val tabTitles = listOf("By Category", "P&L & Payments", "Best & Slow", "Low / Expiry", "Credit / Due", "Returns")
+    val tabTitles = listOf(
+        s.salesPerformance,
+        s.stockValuation,
+        s.receivablesPayables,
+        s.cashDrawerZReport,
+        s.taxVatSummary,
+        s.expensePnl
+    )
+
+    val categoryOptions = remember(products) {
+        (listOf("All") + products.map { it.category.ifBlank { "General" } }.distinct().sorted()).map { PosDropdownOption(it, it) }
+    }
+    val paymentOptions = remember {
+        listOf("All", "CASH", "CARD", "BANK", "CREDIT", "SPLIT").map { PosDropdownOption(it, it) }
+    }
+    val supplierOptions = remember(suppliers, products) {
+        val names = (suppliers.map { it.name } + products.map { it.supplierName })
+            .map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+        (listOf("All") + names).map { PosDropdownOption(it, it) }
+    }
+    val staffOptions = remember(staff, sales) {
+        val names = (listOf("Owner") + staff.map { it.name } + sales.map { it.cashierName })
+            .map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+        (listOf("All") + names).map { PosDropdownOption(it, it) }
+    }
+
+    val activeFilterCount = listOf(selectedCategory, selectedPayment, selectedSupplier, selectedStaff).count { it != "All" }
 
     val (startMs, endMs, periodLabel) = remember(filterMode, singleDayMs, rangeFromMs, rangeToMs) {
         val now = System.currentTimeMillis()
@@ -114,19 +134,15 @@ fun ReportsScreen(
                 Triple(startOfDay(y), endOfDay(y), "Yesterday (${dateFmt.format(Date(y))})")
             }
             DateFilterMode.DAYS_7 -> {
-                val s = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -6) }.timeInMillis
-                Triple(startOfDay(s), endOfDay(now), "Last 7 Days (${dateFmt.format(Date(s))} - ${dateFmt.format(Date(now))})")
+                val st = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -6) }.timeInMillis
+                Triple(startOfDay(st), endOfDay(now), "Last 7 Days")
             }
             DateFilterMode.THIS_MONTH -> {
-                val s = Calendar.getInstance().apply { set(Calendar.DAY_OF_MONTH, 1) }.timeInMillis
-                Triple(startOfDay(s), endOfDay(now), "This Month (${dateFmt.format(Date(s))} - ${dateFmt.format(Date(now))})")
+                val st = Calendar.getInstance().apply { set(Calendar.DAY_OF_MONTH, 1) }.timeInMillis
+                Triple(startOfDay(st), endOfDay(now), "This Month")
             }
             DateFilterMode.ALL -> Triple(0L, Long.MAX_VALUE / 2, "All Time")
-            DateFilterMode.SINGLE_DAY -> Triple(
-                startOfDay(singleDayMs),
-                endOfDay(singleDayMs),
-                dateFmt.format(Date(singleDayMs))
-            )
+            DateFilterMode.SINGLE_DAY -> Triple(startOfDay(singleDayMs), endOfDay(singleDayMs), dateFmt.format(Date(singleDayMs)))
             DateFilterMode.CUSTOM_RANGE -> {
                 val lo = minOf(startOfDay(rangeFromMs), startOfDay(rangeToMs))
                 val hi = maxOf(endOfDay(rangeFromMs), endOfDay(rangeToMs))
@@ -135,15 +151,26 @@ fun ReportsScreen(
         }
     }
 
-    val report: CategoryReportData = remember(periodLabel, startMs, endMs, sales, saleItems, products, expenses) {
-        ReportAnalytics.computeCategoryReport(
+    val filters = remember(selectedCategory, selectedPayment, selectedSupplier, selectedStaff) {
+        ReportFilterOptions(selectedCategory, selectedPayment, selectedSupplier, selectedStaff)
+    }
+
+    val bundle = remember(periodLabel, startMs, endMs, filters, shop.taxRate, products, batches, sales, saleItems, expenses, customers, suppliers, sessions, drawerEntries) {
+        ReportAnalytics.computeComprehensiveReport(
             periodLabel = periodLabel,
             startMillis = startMs,
             endMillis = endMs,
+            filters = filters,
+            shopTaxRate = shop.taxRate,
+            products = products,
+            batches = batches,
             sales = sales,
             saleItems = saleItems,
-            products = products,
-            expenses = expenses
+            expenses = expenses,
+            customers = customers,
+            suppliers = suppliers,
+            sessions = sessions,
+            drawerEntries = drawerEntries
         )
     }
 
@@ -152,11 +179,7 @@ fun ReportsScreen(
         DatePickerDialog(
             context,
             { _, year, month, day ->
-                val picked = Calendar.getInstance().apply {
-                    set(Calendar.YEAR, year)
-                    set(Calendar.MONTH, month)
-                    set(Calendar.DAY_OF_MONTH, day)
-                }.timeInMillis
+                val picked = Calendar.getInstance().apply { set(year, month, day) }.timeInMillis
                 onPicked(picked)
             },
             cal.get(Calendar.YEAR),
@@ -165,519 +188,937 @@ fun ReportsScreen(
         ).show()
     }
 
+    // Individual Export Dispatchers for whichever of the 6 reports is active
+    fun exportActivePdf() {
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                when (activeTab) {
+                    0 -> ReceiptAndReportExporter.exportStructuredReportPdf(
+                        context = context,
+                        shopName = shop.name,
+                        reportTitle = "Item-Wise & Bill-Wise Sales Report",
+                        periodLabel = periodLabel,
+                        filterSummary = filters.summaryTag(),
+                        kpis = listOf(
+                            "Net Sales" to Money.format(bundle.categoryReport.netRevenueCents, cur),
+                            "Bills" to bundle.categoryReport.billsCount.toString(),
+                            "Discounts" to Money.format(bundle.totalDiscountCents, cur),
+                            "Returns / Voids" to "${Money.format(bundle.totalReturnedCents, cur)} (${bundle.voidedSales.size})"
+                        ),
+                        sections = listOf(
+                            Triple(
+                                "Item-Wise Sales",
+                                listOf("Item", "Category", "Qty", "Revenue", "Profit"),
+                                bundle.itemSales.take(80).map { r ->
+                                    listOf(r.name, r.category, "${Money.formatQty(r.qtySold)} ${r.unit}", Money.formatPlain(r.revenueCents), Money.formatPlain(r.profitCents))
+                                }
+                            ),
+                            Triple(
+                                "Cashier / Staff Performance",
+                                listOf("Staff", "Bills", "Net Sales", "Discounts", "Avg Bill"),
+                                bundle.staffPerformance.map { st ->
+                                    listOf(st.staffName, st.billsCount.toString(), Money.formatPlain(st.netSalesCents), Money.formatPlain(st.discountCents), Money.formatPlain(st.avgBillCents))
+                                }
+                            ),
+                            Triple(
+                                "Bill-Wise Register",
+                                listOf("Invoice", "Staff", "Pay", "Status", "Total"),
+                                bundle.allPeriodSales.take(80).map { sl ->
+                                    listOf(sl.invoiceNumber, sl.cashierName, sl.paymentMethod, sl.status, Money.formatPlain(sl.grandTotalCents))
+                                }
+                            )
+                        ),
+                        fileBaseName = "ZELVO-Sales-Report-$periodLabel"
+                    )
+                    1 -> {
+                        val sv = bundle.stockValuation
+                        ReceiptAndReportExporter.exportStructuredReportPdf(
+                            context = context,
+                            shopName = shop.name,
+                            reportTitle = "Stock & Inventory Valuation Report",
+                            periodLabel = periodLabel,
+                            filterSummary = filters.summaryTag(),
+                            kpis = listOf(
+                                "Cost Value" to Money.format(sv.totalCostValueCents, cur),
+                                "Retail Value" to Money.format(sv.totalRetailValueCents, cur),
+                                "Low / Out" to "${sv.lowStockItems.size} / ${sv.outOfStockItems.size}",
+                                "Expiring / Exp" to "${sv.expiringProducts.size + sv.expiringBatches.size} / ${sv.expiredProducts.size + sv.expiredBatches.size}"
+                            ),
+                            sections = listOf(
+                                Triple(
+                                    "Inventory Valuation",
+                                    listOf("Item", "Category", "Stock", "Cost Val", "Retail Val"),
+                                    sv.filteredProducts.sortedByDescending { Money.multiplyQtyCents(it.stockQty.coerceAtLeast(0.0), it.sellingPriceCents) }.take(120).map { p ->
+                                        listOf(
+                                            p.name, p.category, "${Money.formatQty(p.stockQty)} ${p.unit}",
+                                            Money.formatPlain(Money.multiplyQtyCents(p.stockQty.coerceAtLeast(0.0), p.purchasePriceCents)),
+                                            Money.formatPlain(Money.multiplyQtyCents(p.stockQty.coerceAtLeast(0.0), p.sellingPriceCents))
+                                        )
+                                    }
+                                ),
+                                Triple(
+                                    "Low & Out of Stock Alerts",
+                                    listOf("Item", "Stock", "Min Stock", "Supplier", "Status"),
+                                    (sv.outOfStockItems + sv.lowStockItems).take(60).map { p ->
+                                        listOf(p.name, Money.formatQty(p.stockQty), Money.formatQty(p.minStock), p.supplierName.ifBlank { "-" }, if (p.stockQty <= 0) "OUT" else "LOW")
+                                    }
+                                )
+                            ),
+                            fileBaseName = "ZELVO-Stock-Valuation-$periodLabel"
+                        )
+                    }
+                    2 -> {
+                        val rp = bundle.receivablesPayables
+                        ReceiptAndReportExporter.exportStructuredReportPdf(
+                            context = context,
+                            shopName = shop.name,
+                            reportTitle = "Customer Receivables & Supplier Payables",
+                            periodLabel = periodLabel,
+                            filterSummary = filters.summaryTag(),
+                            kpis = listOf(
+                                "Receivables" to Money.format(rp.totalCustomerReceivableCents, cur),
+                                "Payables" to Money.format(rp.totalSupplierPayableCents, cur),
+                                "Net Credit" to Money.format(rp.netPositionCents, cur),
+                                "Accounts" to "${rp.debtorCustomers.size} / ${rp.creditorSuppliers.size}"
+                            ),
+                            sections = listOf(
+                                Triple(
+                                    "Customer Receivables (Due to Shop)",
+                                    listOf("Customer", "Phone", "Total Bought", "Paid", "Due Balance"),
+                                    rp.debtorCustomers.map { c ->
+                                        listOf(c.name, c.phone, Money.formatPlain(c.totalPurchasesCents), Money.formatPlain(c.totalPaidCents), Money.formatPlain(c.outstandingCents))
+                                    }
+                                ),
+                                Triple(
+                                    "Supplier Payables (Shop Owes)",
+                                    listOf("Supplier", "Phone", "Purchased", "Paid", "Payable Due"),
+                                    rp.creditorSuppliers.map { sp ->
+                                        listOf(sp.name, sp.phone, Money.formatPlain(sp.totalPurchasedCents), Money.formatPlain(sp.totalPaidCents), Money.formatPlain(sp.outstandingCents))
+                                    }
+                                )
+                            ),
+                            fileBaseName = "ZELVO-Receivables-Payables-$periodLabel"
+                        )
+                    }
+                    3 -> {
+                        val z = bundle.zReport
+                        ReceiptAndReportExporter.exportStructuredReportPdf(
+                            context = context,
+                            shopName = shop.name,
+                            reportTitle = "Cash Drawer / Day-End Z-Report",
+                            periodLabel = periodLabel,
+                            filterSummary = filters.summaryTag(),
+                            kpis = listOf(
+                                "Opening" to Money.format(z.totalOpeningCents, cur),
+                                "Cash Sales" to Money.format(z.totalCashSalesCents, cur),
+                                "Expected Cash" to Money.format(z.totalExpectedCashCents, cur),
+                                "Variance" to Money.format(z.totalVarianceCents, cur)
+                            ),
+                            sections = listOf(
+                                Triple(
+                                    "Shift / Drawer Sessions",
+                                    listOf("Cashier", "Status", "Opening", "Expected", "Variance"),
+                                    z.sessions.map { sn ->
+                                        val exp = sn.expectedCashCents ?: (sn.openingCashCents + sn.cashSalesCents + sn.cashInCents - sn.cashOutCents - sn.refundCents)
+                                        listOf(sn.cashierName, sn.status, Money.formatPlain(sn.openingCashCents), Money.formatPlain(exp), Money.formatPlain(sn.varianceCents))
+                                    }
+                                ),
+                                Triple(
+                                    "Payment Reconciliation",
+                                    listOf("Channel", "Amount ($cur)"),
+                                    listOf(
+                                        listOf("Cash Sales", Money.formatPlain(z.totalCashSalesCents)),
+                                        listOf("Card Sales", Money.formatPlain(z.totalCardSalesCents)),
+                                        listOf("Bank / QR Sales", Money.formatPlain(z.totalBankSalesCents)),
+                                        listOf("Credit Sales", Money.formatPlain(z.totalCreditSalesCents)),
+                                        listOf("Cash In (+)", Money.formatPlain(z.totalCashInCents)),
+                                        listOf("Cash Out (-)", Money.formatPlain(z.totalCashOutCents)),
+                                        listOf("Refunds (-)", Money.formatPlain(z.totalRefundCents))
+                                    )
+                                )
+                            ),
+                            fileBaseName = "ZELVO-Z-Report-$periodLabel"
+                        )
+                    }
+                    4 -> {
+                        val tx = bundle.taxSummary
+                        ReceiptAndReportExporter.exportStructuredReportPdf(
+                            context = context,
+                            shopName = shop.name,
+                            reportTitle = "Tax / VAT Summary Report",
+                            periodLabel = periodLabel,
+                            filterSummary = filters.summaryTag(),
+                            kpis = listOf(
+                                "Taxable Sales" to Money.format(tx.taxableSalesExTaxCents, cur),
+                                "Tax / VAT" to Money.format(tx.totalTaxCollectedCents, cur),
+                                "Gross Incl Tax" to Money.format(tx.grossSalesInclTaxCents, cur),
+                                "Effective Rate" to String.format(Locale.US, "%.2f%%", tx.effectiveTaxPercent)
+                            ),
+                            sections = listOf(
+                                Triple(
+                                    "Taxable Invoices",
+                                    listOf("Invoice", "Date", "Ex-Tax", "Tax/VAT", "Gross Total"),
+                                    tx.taxedSales.take(120).map { sl ->
+                                        val net = (sl.grandTotalCents - sl.returnedTotalCents - sl.taxCents).coerceAtLeast(0L)
+                                        listOf(sl.invoiceNumber, Money.formatDate(sl.createdAt), Money.formatPlain(net), Money.formatPlain(sl.taxCents), Money.formatPlain(sl.grandTotalCents))
+                                    }
+                                )
+                            ),
+                            fileBaseName = "ZELVO-Tax-VAT-$periodLabel"
+                        )
+                    }
+                    else -> {
+                        val p = bundle.pnl
+                        ReceiptAndReportExporter.exportStructuredReportPdf(
+                            context = context,
+                            shopName = shop.name,
+                            reportTitle = "Expense & Profit / Loss (P&L) Statement",
+                            periodLabel = periodLabel,
+                            filterSummary = filters.summaryTag(),
+                            kpis = listOf(
+                                "Net Sales" to Money.format(p.netRevenueExTaxCents, cur),
+                                "Gross Profit" to Money.format(p.grossProfitCents, cur),
+                                "Expenses" to Money.format(p.totalExpensesCents, cur),
+                                "Net Profit" to Money.format(p.netProfitCents, cur)
+                            ),
+                            sections = listOf(
+                                Triple(
+                                    "Profit & Loss Summary",
+                                    listOf("Line Item", "Amount ($cur)"),
+                                    listOf(
+                                        listOf("Gross Sales", Money.formatPlain(p.grossSalesCents)),
+                                        listOf("Less: Discounts", "-${Money.formatPlain(p.totalDiscountCents)}"),
+                                        listOf("Less: Returns / Refunds", "-${Money.formatPlain(p.totalReturnedCents)}"),
+                                        listOf("Net Sales Revenue (Ex-Tax)", Money.formatPlain(p.netRevenueExTaxCents)),
+                                        listOf("Less: Cost of Goods Sold (COGS)", "-${Money.formatPlain(p.cogsCents)}"),
+                                        listOf("Gross Profit (${String.format(Locale.US, "%.1f%%", p.grossMarginPercent)})", Money.formatPlain(p.grossProfitCents)),
+                                        listOf("Less: Operating Expenses", "-${Money.formatPlain(p.totalExpensesCents)}"),
+                                        listOf("NET PROFIT (${String.format(Locale.US, "%.1f%%", p.netMarginPercent)})", Money.formatPlain(p.netProfitCents))
+                                    )
+                                ),
+                                Triple(
+                                    "Expenses by Category",
+                                    listOf("Category", "Entries", "Amount ($cur)", "Share %"),
+                                    p.expenseByCategory.map { e ->
+                                        listOf(e.category, e.count.toString(), Money.formatPlain(e.totalCents), String.format(Locale.US, "%.1f%%", e.sharePercent))
+                                    }
+                                )
+                            ),
+                            fileBaseName = "ZELVO-PnL-Expenses-$periodLabel"
+                        )
+                    }
+                }
+            }
+            res.onFailure { onNotify(it.localizedMessage ?: "PDF export failed") }
+        }
+    }
+
+    fun exportActiveExcel() {
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                when (activeTab) {
+                    0 -> ReceiptAndReportExporter.exportStructuredReportExcelXlsx(
+                        context = context,
+                        fileBaseName = "ZELVO-Sales-Report-$periodLabel",
+                        sheets = listOf(
+                            XlsxSheet(
+                                name = "Item Sales",
+                                headers = listOf("Item", "Category", "Unit", "Qty Sold", "Revenue ($cur)", "Cost ($cur)", "Profit ($cur)", "Discounts ($cur)"),
+                                rows = bundle.itemSales.map { r ->
+                                    listOf(r.name, r.category, r.unit, Money.formatQty(r.qtySold), Money.formatPlain(r.revenueCents), Money.formatPlain(r.costCents), Money.formatPlain(r.profitCents), Money.formatPlain(r.discountCents))
+                                },
+                                numericColumns = setOf(3, 4, 5, 6, 7)
+                            ),
+                            XlsxSheet(
+                                name = "Bill Register",
+                                headers = listOf("Invoice", "Date", "Customer", "Cashier", "Status", "Payment", "Discounts", "Returned", "Total ($cur)"),
+                                rows = bundle.allPeriodSales.map { sl ->
+                                    listOf(sl.invoiceNumber, Money.formatDateTime(sl.createdAt, shop.timeZone), sl.customerName.ifBlank { "Walk-in" }, sl.cashierName, sl.status, sl.paymentMethod, Money.formatPlain(sl.itemDiscountCents + sl.billDiscountCents), Money.formatPlain(sl.returnedTotalCents), Money.formatPlain(sl.grandTotalCents))
+                                },
+                                numericColumns = setOf(6, 7, 8)
+                            ),
+                            XlsxSheet(
+                                name = "Staff Performance",
+                                headers = listOf("Staff / Cashier", "Bills", "Net Sales ($cur)", "Discounts ($cur)", "Returned ($cur)", "Voids", "Avg Bill ($cur)"),
+                                rows = bundle.staffPerformance.map { st ->
+                                    listOf(st.staffName, st.billsCount.toString(), Money.formatPlain(st.netSalesCents), Money.formatPlain(st.discountCents), Money.formatPlain(st.returnedCents), st.voidedCount.toString(), Money.formatPlain(st.avgBillCents))
+                                },
+                                numericColumns = setOf(1, 2, 3, 4, 5, 6)
+                            )
+                        )
+                    )
+                    1 -> {
+                        val sv = bundle.stockValuation
+                        ReceiptAndReportExporter.exportStructuredReportExcelXlsx(
+                            context = context,
+                            fileBaseName = "ZELVO-Stock-Valuation-$periodLabel",
+                            sheets = listOf(
+                                XlsxSheet(
+                                    name = "Stock Valuation",
+                                    headers = listOf("Product", "Category", "Supplier", "Stock", "Min Stock", "Unit", "Cost ($cur)", "Sell ($cur)", "Cost Value", "Retail Value"),
+                                    rows = sv.filteredProducts.map { p ->
+                                        listOf(
+                                            p.name, p.category, p.supplierName, Money.formatQty(p.stockQty), Money.formatQty(p.minStock), p.unit,
+                                            Money.formatPlain(p.purchasePriceCents), Money.formatPlain(p.sellingPriceCents),
+                                            Money.formatPlain(Money.multiplyQtyCents(p.stockQty.coerceAtLeast(0.0), p.purchasePriceCents)),
+                                            Money.formatPlain(Money.multiplyQtyCents(p.stockQty.coerceAtLeast(0.0), p.sellingPriceCents))
+                                        )
+                                    },
+                                    numericColumns = setOf(3, 4, 6, 7, 8, 9),
+                                    footerRow = listOf("TOTAL (${sv.totalItems})", "", "", Money.formatQty(sv.totalUnits), "", "", "", "", Money.formatPlain(sv.totalCostValueCents), Money.formatPlain(sv.totalRetailValueCents))
+                                ),
+                                XlsxSheet(
+                                    name = "Low & Expiring",
+                                    headers = listOf("Alert Type", "Item", "Qty", "Threshold / Expiry"),
+                                    rows = sv.outOfStockItems.map { listOf("OUT OF STOCK", it.name, Money.formatQty(it.stockQty), "Min ${Money.formatQty(it.minStock)}") } +
+                                        sv.lowStockItems.map { listOf("LOW STOCK", it.name, Money.formatQty(it.stockQty), "Min ${Money.formatQty(it.minStock)}") } +
+                                        sv.expiredProducts.map { listOf("EXPIRED", it.name, Money.formatQty(it.stockQty), it.expiryDateMillis?.let { ms -> Money.formatDate(ms) }.orEmpty()) } +
+                                        sv.expiringProducts.map { listOf("EXPIRING SOON", it.name, Money.formatQty(it.stockQty), it.expiryDateMillis?.let { ms -> Money.formatDate(ms) }.orEmpty()) }
+                                )
+                            )
+                        )
+                    }
+                    2 -> {
+                        val rp = bundle.receivablesPayables
+                        ReceiptAndReportExporter.exportStructuredReportExcelXlsx(
+                            context = context,
+                            fileBaseName = "ZELVO-Receivables-Payables-$periodLabel",
+                            sheets = listOf(
+                                XlsxSheet(
+                                    name = "Customer Receivables",
+                                    headers = listOf("Customer", "Phone", "Total Purchases ($cur)", "Paid ($cur)", "Outstanding Due ($cur)"),
+                                    rows = rp.debtorCustomers.map { c ->
+                                        listOf(c.name, c.phone, Money.formatPlain(c.totalPurchasesCents), Money.formatPlain(c.totalPaidCents), Money.formatPlain(c.outstandingCents))
+                                    },
+                                    numericColumns = setOf(2, 3, 4),
+                                    footerRow = listOf("TOTAL RECEIVABLES", "", "", "", Money.formatPlain(rp.totalCustomerReceivableCents))
+                                ),
+                                XlsxSheet(
+                                    name = "Supplier Payables",
+                                    headers = listOf("Supplier", "Phone", "Total Purchased ($cur)", "Paid ($cur)", "Outstanding Payable ($cur)"),
+                                    rows = rp.creditorSuppliers.map { sp ->
+                                        listOf(sp.name, sp.phone, Money.formatPlain(sp.totalPurchasedCents), Money.formatPlain(sp.totalPaidCents), Money.formatPlain(sp.outstandingCents))
+                                    },
+                                    numericColumns = setOf(2, 3, 4),
+                                    footerRow = listOf("TOTAL PAYABLES", "", "", "", Money.formatPlain(rp.totalSupplierPayableCents))
+                                )
+                            )
+                        )
+                    }
+                    3 -> {
+                        val z = bundle.zReport
+                        ReceiptAndReportExporter.exportStructuredReportExcelXlsx(
+                            context = context,
+                            fileBaseName = "ZELVO-Z-Report-$periodLabel",
+                            sheets = listOf(
+                                XlsxSheet(
+                                    name = "Drawer Sessions",
+                                    headers = listOf("Opened", "Cashier", "Status", "Opening", "Cash Sales", "Cash In", "Cash Out", "Refunds", "Expected", "Counted", "Variance"),
+                                    rows = z.sessions.map { sn ->
+                                        val exp = sn.expectedCashCents ?: (sn.openingCashCents + sn.cashSalesCents + sn.cashInCents - sn.cashOutCents - sn.refundCents)
+                                        listOf(Money.formatDateTime(sn.openedAt, shop.timeZone), sn.cashierName, sn.status, Money.formatPlain(sn.openingCashCents), Money.formatPlain(sn.cashSalesCents), Money.formatPlain(sn.cashInCents), Money.formatPlain(sn.cashOutCents), Money.formatPlain(sn.refundCents), Money.formatPlain(exp), Money.formatPlain(sn.closingCashCents ?: 0L), Money.formatPlain(sn.varianceCents))
+                                    },
+                                    numericColumns = setOf(3, 4, 5, 6, 7, 8, 9, 10)
+                                ),
+                                XlsxSheet(
+                                    name = "Cash Movements",
+                                    headers = listOf("Date", "Type", "Amount ($cur)", "Reason", "Staff"),
+                                    rows = z.entries.map { e ->
+                                        listOf(Money.formatDateTime(e.createdAt, shop.timeZone), e.type, Money.formatPlain(e.amountCents), e.reason, e.actorName)
+                                    },
+                                    numericColumns = setOf(2)
+                                )
+                            )
+                        )
+                    }
+                    4 -> {
+                        val tx = bundle.taxSummary
+                        ReceiptAndReportExporter.exportStructuredReportExcelXlsx(
+                            context = context,
+                            fileBaseName = "ZELVO-Tax-VAT-$periodLabel",
+                            sheets = listOf(
+                                XlsxSheet(
+                                    name = "Tax Summary",
+                                    headers = listOf("Metric", "Value"),
+                                    rows = listOf(
+                                        listOf("Configured Tax Rate", "${tx.taxRatePercent}%"),
+                                        listOf("Effective Tax Rate", String.format(Locale.US, "%.2f%%", tx.effectiveTaxPercent)),
+                                        listOf("Taxable Sales (Ex-Tax) ($cur)", Money.formatPlain(tx.taxableSalesExTaxCents)),
+                                        listOf("Total Tax / VAT Collected ($cur)", Money.formatPlain(tx.totalTaxCollectedCents)),
+                                        listOf("Gross Sales (Incl. Tax) ($cur)", Money.formatPlain(tx.grossSalesInclTaxCents))
+                                    )
+                                ),
+                                XlsxSheet(
+                                    name = "Taxed Invoices",
+                                    headers = listOf("Invoice", "Date", "Customer", "Ex-Tax ($cur)", "Tax / VAT ($cur)", "Grand Total ($cur)"),
+                                    rows = tx.taxedSales.map { sl ->
+                                        val net = (sl.grandTotalCents - sl.returnedTotalCents - sl.taxCents).coerceAtLeast(0L)
+                                        listOf(sl.invoiceNumber, Money.formatDateTime(sl.createdAt, shop.timeZone), sl.customerName.ifBlank { "Walk-in" }, Money.formatPlain(net), Money.formatPlain(sl.taxCents), Money.formatPlain(sl.grandTotalCents))
+                                    },
+                                    numericColumns = setOf(3, 4, 5)
+                                )
+                            )
+                        )
+                    }
+                    else -> {
+                        val p = bundle.pnl
+                        ReceiptAndReportExporter.exportStructuredReportExcelXlsx(
+                            context = context,
+                            fileBaseName = "ZELVO-PnL-Expenses-$periodLabel",
+                            sheets = listOf(
+                                XlsxSheet(
+                                    name = "P&L Statement",
+                                    headers = listOf("Line Item", "Amount ($cur)"),
+                                    rows = listOf(
+                                        listOf("Gross Sales", Money.formatPlain(p.grossSalesCents)),
+                                        listOf("Discounts", Money.formatPlain(p.totalDiscountCents)),
+                                        listOf("Returns / Refunds", Money.formatPlain(p.totalReturnedCents)),
+                                        listOf("Net Revenue (Ex-Tax)", Money.formatPlain(p.netRevenueExTaxCents)),
+                                        listOf("Cost of Goods Sold", Money.formatPlain(p.cogsCents)),
+                                        listOf("Gross Profit", Money.formatPlain(p.grossProfitCents)),
+                                        listOf("Operating Expenses", Money.formatPlain(p.totalExpensesCents)),
+                                        listOf("Net Profit", Money.formatPlain(p.netProfitCents))
+                                    ),
+                                    numericColumns = setOf(1)
+                                ),
+                                XlsxSheet(
+                                    name = "Expense Breakdown",
+                                    headers = listOf("Date", "Category", "Description", "Amount ($cur)", "Staff"),
+                                    rows = p.filteredExpenses.map { e ->
+                                        listOf(Money.formatDateTime(e.createdAt, shop.timeZone), e.category, e.description, Money.formatPlain(e.amountCents), e.actorName)
+                                    },
+                                    numericColumns = setOf(3),
+                                    footerRow = listOf("TOTAL", "", "", Money.formatPlain(p.totalExpensesCents), "")
+                                )
+                            )
+                        )
+                    }
+                }
+            }
+            res.onFailure { onNotify(it.localizedMessage ?: "Excel export failed") }
+        }
+    }
+
+    fun shareActiveWhatsApp() {
+        val msg = buildString {
+            appendLine("*${shop.name} — ${tabTitles[activeTab]}*")
+            appendLine("Period: $periodLabel")
+            if (activeFilterCount > 0) appendLine("Filters: ${filters.summaryTag()}")
+            appendLine("--------------------")
+            when (activeTab) {
+                0 -> {
+                    val cr = bundle.categoryReport
+                    appendLine("Net Sales: *${Money.format(cr.netRevenueCents, cur)}* (${cr.billsCount} bills)")
+                    appendLine("Gross Profit: ${Money.format(cr.grossProfitCents, cur)} (${String.format(Locale.US, "%.1f%%", cr.marginPercent)})")
+                    appendLine("Discounts: ${Money.format(bundle.totalDiscountCents, cur)} | Returns: ${Money.format(bundle.totalReturnedCents, cur)} | Voids: ${bundle.voidedSales.size}")
+                    appendLine("Top Items:")
+                    bundle.itemSales.take(6).forEachIndexed { idx, it ->
+                        appendLine("${idx + 1}. ${it.name} — ${Money.formatQty(it.qtySold)} ${it.unit} (${Money.format(it.revenueCents, cur)})")
+                    }
+                }
+                1 -> {
+                    val sv = bundle.stockValuation
+                    appendLine("Total Items: ${sv.totalItems} | Units: ${Money.formatQty(sv.totalUnits)}")
+                    appendLine("Cost Valuation: *${Money.format(sv.totalCostValueCents, cur)}*")
+                    appendLine("Retail Valuation: *${Money.format(sv.totalRetailValueCents, cur)}*")
+                    appendLine("Potential Profit: ${Money.format(sv.potentialProfitCents, cur)}")
+                    appendLine("Low Stock: ${sv.lowStockItems.size} | Out of Stock: ${sv.outOfStockItems.size}")
+                    appendLine("Expiring (30d): ${sv.expiringProducts.size + sv.expiringBatches.size} | Expired: ${sv.expiredProducts.size + sv.expiredBatches.size}")
+                }
+                2 -> {
+                    val rp = bundle.receivablesPayables
+                    appendLine("Customer Receivables: *${Money.format(rp.totalCustomerReceivableCents, cur)}* (${rp.debtorCustomers.size})")
+                    appendLine("Supplier Payables: *${Money.format(rp.totalSupplierPayableCents, cur)}* (${rp.creditorSuppliers.size})")
+                    appendLine("Net Position: ${Money.format(rp.netPositionCents, cur)}")
+                }
+                3 -> {
+                    val z = bundle.zReport
+                    appendLine("Sessions: ${z.sessionCount}")
+                    appendLine("Opening: ${Money.format(z.totalOpeningCents, cur)}")
+                    appendLine("Cash Sales: ${Money.format(z.totalCashSalesCents, cur)} | Card: ${Money.format(z.totalCardSalesCents, cur)} | Bank: ${Money.format(z.totalBankSalesCents, cur)}")
+                    appendLine("Cash In: ${Money.format(z.totalCashInCents, cur)} | Cash Out: ${Money.format(z.totalCashOutCents, cur)} | Refunds: ${Money.format(z.totalRefundCents, cur)}")
+                    appendLine("*Expected Cash: ${Money.format(z.totalExpectedCashCents, cur)}*")
+                    appendLine("Counted: ${Money.format(z.totalCountedCashCents, cur)} | Variance: ${Money.format(z.totalVarianceCents, cur)}")
+                }
+                4 -> {
+                    val tx = bundle.taxSummary
+                    appendLine("Taxable Sales (Ex-Tax): ${Money.format(tx.taxableSalesExTaxCents, cur)}")
+                    appendLine("*Total Tax / VAT: ${Money.format(tx.totalTaxCollectedCents, cur)}*")
+                    appendLine("Gross Incl. Tax: ${Money.format(tx.grossSalesInclTaxCents, cur)}")
+                    appendLine("Taxed Invoices: ${tx.taxableBillsCount} / ${tx.totalBillsCount}")
+                }
+                else -> {
+                    val p = bundle.pnl
+                    appendLine("Gross Sales: ${Money.format(p.grossSalesCents, cur)}")
+                    appendLine("Discounts: -${Money.format(p.totalDiscountCents, cur)} | Returns: -${Money.format(p.totalReturnedCents, cur)}")
+                    appendLine("Net Revenue: ${Money.format(p.netRevenueExTaxCents, cur)}")
+                    appendLine("COGS: -${Money.format(p.cogsCents, cur)}")
+                    appendLine("Gross Profit: ${Money.format(p.grossProfitCents, cur)}")
+                    appendLine("Expenses: -${Money.format(p.totalExpensesCents, cur)}")
+                    appendLine("*NET PROFIT: ${Money.format(p.netProfitCents, cur)}*")
+                }
+            }
+            appendLine("Powered by ZELVO")
+        }
+        ReceiptAndReportExporter.shareWhatsAppText(context, msg, s.shareWhatsApp)
+            .onFailure { onNotify(it.localizedMessage ?: "Share failed") }
+    }
+
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        TopBarHeader("Reports & Analytics", onBack)
+        TopBarHeader(s.reportsAnalytics, onBack)
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 1. DATE FILTER CARD (Quick Presets + Single Day Picker + Date Range Picker)
+            // 1. DATE PERIOD + ADVANCED FILTERS CARD
             item {
                 PosCard {
                     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Icon(Icons.Default.DateRange, null, tint = BrandBlue, modifier = Modifier.size(18.dp))
-                                Text("Report Period", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                                Text(periodLabel, fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Surface(color = BrandBlueSoft, shape = RoundedCornerShape(999.dp)) {
-                                Text(
-                                    text = periodLabel,
-                                    color = BrandBlueDark,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                            Surface(
+                                onClick = { showFilters = !showFilters },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (activeFilterCount > 0 || showFilters) BrandBlueSoft else NeutralPillBg,
+                                border = BorderStroke(1.dp, if (activeFilterCount > 0 || showFilters) BrandBlue else NeutralBorder)
+                            ) {
+                                Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Icon(Icons.Default.FilterList, null, tint = if (activeFilterCount > 0) BrandBlue else InkMuted, modifier = Modifier.size(14.dp))
+                                    Text(
+                                        if (activeFilterCount > 0) "${s.filters} ($activeFilterCount)" else s.filters,
+                                        color = if (activeFilterCount > 0) BrandBlueDark else InkMuted,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
 
-                        // Quick presets
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            item { PosChip("Today", filterMode == DateFilterMode.TODAY, { filterMode = DateFilterMode.TODAY }) }
+                            item { PosChip(s.today, filterMode == DateFilterMode.TODAY, { filterMode = DateFilterMode.TODAY }) }
                             item { PosChip("Yesterday", filterMode == DateFilterMode.YESTERDAY, { filterMode = DateFilterMode.YESTERDAY }) }
-                            item { PosChip("7 Days", filterMode == DateFilterMode.DAYS_7, { filterMode = DateFilterMode.DAYS_7 }) }
-                            item { PosChip("This Month", filterMode == DateFilterMode.THIS_MONTH, { filterMode = DateFilterMode.THIS_MONTH }) }
-                            item { PosChip("All Time", filterMode == DateFilterMode.ALL, { filterMode = DateFilterMode.ALL }) }
+                            item { PosChip(s.last7Days, filterMode == DateFilterMode.DAYS_7, { filterMode = DateFilterMode.DAYS_7 }) }
+                            item { PosChip(s.thisMonth, filterMode == DateFilterMode.THIS_MONTH, { filterMode = DateFilterMode.THIS_MONTH }) }
+                            item { PosChip(s.all, filterMode == DateFilterMode.ALL, { filterMode = DateFilterMode.ALL }) }
                         }
 
-                        // Single Day + Date Range buttons
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             OutlinedButton(
-                                onClick = {
-                                    openDatePicker(singleDayMs) { picked ->
-                                        singleDayMs = startOfDay(picked)
-                                        filterMode = DateFilterMode.SINGLE_DAY
-                                    }
-                                },
+                                onClick = { openDatePicker(singleDayMs) { singleDayMs = startOfDay(it); filterMode = DateFilterMode.SINGLE_DAY } },
                                 shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(
-                                    width = if (filterMode == DateFilterMode.SINGLE_DAY) 1.8.dp else 1.dp,
-                                    color = if (filterMode == DateFilterMode.SINGLE_DAY) BrandBlue else MaterialTheme.colorScheme.outline
-                                ),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = if (filterMode == DateFilterMode.SINGLE_DAY) BrandBlueSoft else Color.Transparent
-                                ),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Default.CalendarToday, null, modifier = Modifier.size(14.dp), tint = BrandBlue)
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    if (filterMode == DateFilterMode.SINGLE_DAY) dateFmt.format(Date(singleDayMs)) else "Single Day",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Text(if (filterMode == DateFilterMode.SINGLE_DAY) dateFmt.format(Date(singleDayMs)) else "Day", fontSize = 11.5.sp, maxLines = 1)
                             }
-
                             OutlinedButton(
-                                onClick = {
-                                    openDatePicker(rangeFromMs) { picked ->
-                                        rangeFromMs = startOfDay(picked)
-                                        filterMode = DateFilterMode.CUSTOM_RANGE
-                                    }
-                                },
+                                onClick = { openDatePicker(rangeFromMs) { rangeFromMs = startOfDay(it); filterMode = DateFilterMode.CUSTOM_RANGE } },
                                 shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(
-                                    width = if (filterMode == DateFilterMode.CUSTOM_RANGE) 1.8.dp else 1.dp,
-                                    color = if (filterMode == DateFilterMode.CUSTOM_RANGE) BrandBlue else MaterialTheme.colorScheme.outline
-                                ),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = if (filterMode == DateFilterMode.CUSTOM_RANGE) BrandBlueSoft else Color.Transparent
-                                ),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text(
-                                    "From: ${dateFmt.format(Date(rangeFromMs))}",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Text("${s.fromDate}: ${dateFmt.format(Date(rangeFromMs)).take(6)}", fontSize = 11.sp, maxLines = 1)
                             }
-
                             OutlinedButton(
-                                onClick = {
-                                    openDatePicker(rangeToMs) { picked ->
-                                        rangeToMs = endOfDay(picked)
-                                        filterMode = DateFilterMode.CUSTOM_RANGE
-                                    }
-                                },
+                                onClick = { openDatePicker(rangeToMs) { rangeToMs = endOfDay(it); filterMode = DateFilterMode.CUSTOM_RANGE } },
                                 shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(
-                                    width = if (filterMode == DateFilterMode.CUSTOM_RANGE) 1.8.dp else 1.dp,
-                                    color = if (filterMode == DateFilterMode.CUSTOM_RANGE) BrandBlue else MaterialTheme.colorScheme.outline
-                                ),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = if (filterMode == DateFilterMode.CUSTOM_RANGE) BrandBlueSoft else Color.Transparent
-                                ),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text(
-                                    "To: ${dateFmt.format(Date(rangeToMs))}",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Text("${s.toDate}: ${dateFmt.format(Date(rangeToMs)).take(6)}", fontSize = 11.sp, maxLines = 1)
                             }
                         }
 
-                        // Save & Share Bar: WhatsApp | PDF | Excel (.xlsx)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = {
-                                    ReceiptAndReportExporter.shareCategoryReportWhatsApp(context, shop, report)
-                                        .onFailure { onNotify("Could not open WhatsApp") }
-                                },
-                                shape = RoundedCornerShape(11.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A), contentColor = Color.White),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 9.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Default.Share, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("WhatsApp", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
+                        if (showFilters) {
+                            HorizontalDivider(color = NeutralBorder)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.weight(1f)) {
+                                    PosDropdownField(s.category, selectedCategory, categoryOptions, onSelect = { selectedCategory = it.value })
+                                }
+                                Box(Modifier.weight(1f)) {
+                                    PosDropdownField(s.paymentMethod, selectedPayment, paymentOptions, onSelect = { selectedPayment = it.value })
+                                }
                             }
-                            Button(
-                                onClick = {
-                                    ReceiptAndReportExporter.exportCategoryReportPdf(context, shop, report)
-                                        .onSuccess { saved ->
-                                            onNotify(if (saved) "Saved PDF in Downloads/ZELVO & ready to share ✓" else "PDF ready to share ✓")
-                                        }
-                                        .onFailure { onNotify("PDF export failed") }
-                                },
-                                shape = RoundedCornerShape(11.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626), contentColor = Color.White),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 9.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Default.PictureAsPdf, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("PDF", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.weight(1f)) {
+                                    PosDropdownField(s.supplier, selectedSupplier, supplierOptions, onSelect = { selectedSupplier = it.value })
+                                }
+                                Box(Modifier.weight(1f)) {
+                                    PosDropdownField(s.staffFilter, selectedStaff, staffOptions, onSelect = { selectedStaff = it.value })
+                                }
                             }
-                            Button(
-                                onClick = {
-                                    ReceiptAndReportExporter.exportCategoryReportExcelXlsx(context, shop, report)
-                                        .onSuccess { saved ->
-                                            onNotify(if (saved) "Saved Excel (.xlsx) in Downloads/ZELVO ✓" else "Excel (.xlsx) ready to share ✓")
-                                        }
-                                        .onFailure { onNotify("Excel export failed") }
-                                },
-                                shape = RoundedCornerShape(11.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 9.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Default.TableChart, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("Excel", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
+                            if (activeFilterCount > 0) {
+                                TextButton(
+                                    onClick = {
+                                        selectedCategory = "All"
+                                        selectedPayment = "All"
+                                        selectedSupplier = "All"
+                                        selectedStaff = "All"
+                                    },
+                                    modifier = Modifier.align(Alignment.End)
+                                ) {
+                                    Text(s.clear, color = RoseDanger, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // 2. KPI 2x2 SUMMARY STRIP
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        KpiMiniBox(
-                            title = "Net Sales (${report.billsCount} bills)",
-                            value = Money.format(report.netRevenueCents, cur),
-                            accent = BrandBlue,
-                            modifier = Modifier.weight(1f)
-                        )
-                        KpiMiniBox(
-                            title = "Net Profit",
-                            value = Money.format(report.netProfitCents, cur),
-                            accent = if (report.netProfitCents >= 0L) EmeraldPay else RoseDanger,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        KpiMiniBox(
-                            title = "Gross Profit (${String.format(Locale.US, "%.1f", report.marginPercent)}%)",
-                            value = Money.format(report.grossProfitCents, cur),
-                            accent = Color(0xFF0F172A),
-                            modifier = Modifier.weight(1f)
-                        )
-                        KpiMiniBox(
-                            title = "Expenses",
-                            value = Money.format(report.expensesCents, cur),
-                            accent = RoseDanger,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            }
-
-            // 3. REPORT SUB-TABS
+            // 2. REPORT SECTION TABS
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(tabTitles.indices.toList()) { i ->
-                        PosChip(tabTitles[i], activeTab == i, { activeTab = i })
+                    items(tabTitles.size) { idx ->
+                        PosChip(tabTitles[idx], activeTab == idx, { activeTab = idx })
                     }
                 }
             }
 
-            // 4. ACTIVE TAB CONTENT
+            // 3. INDIVIDUAL EXPORT BAR FOR ACTIVE REPORT (PDF / EXCEL / WHATSAPP)
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Button(
+                        onClick = { exportActivePdf() },
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.PictureAsPdf, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(s.exportPdf, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    Button(
+                        onClick = { exportActiveExcel() },
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPay, contentColor = Color.White),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.TableChart, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(s.exportExcel, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { shareActiveWhatsApp() },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, NeutralBorder),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Share, null, tint = EmeraldPay, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(s.whatsapp, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = InkDark, maxLines = 1)
+                    }
+                }
+            }
+
+            // 4. ACTIVE REPORT BODY
             when (activeTab) {
-                // TAB 0: CATEGORY-WISE VISUAL BAR CHART + STRUCTURED TABLE
                 0 -> {
+                    val cr = bundle.categoryReport
                     item {
-                        PosCard {
-                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Category Sales Chart", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                                    Text("${report.categories.size} Categories", fontSize = 12.sp, color = InkSubtle, fontWeight = FontWeight.SemiBold)
-                                }
-
-                                if (report.categories.isEmpty()) {
-                                    Text(
-                                        "No sales recorded for the selected date period.",
-                                        color = InkSubtle,
-                                        fontSize = 13.sp,
-                                        modifier = Modifier.padding(vertical = 12.dp)
-                                    )
-                                } else {
-                                    val maxRev = report.categories.maxOf { it.revenueCents }.coerceAtLeast(1L)
-                                    report.categories.forEachIndexed { idx, row ->
-                                        val barColor = CategoryPalette[idx % CategoryPalette.size]
-                                        val frac = (row.revenueCents.toFloat() / maxRev.toFloat()).coerceIn(0.03f, 1f)
-                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Row(
-                                                Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    modifier = Modifier.weight(1f)
-                                                ) {
-                                                    Box(Modifier.size(10.dp).clip(CircleShape).background(barColor))
-                                                    Text(
-                                                        row.category,
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 13.sp,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    Text(
-                                                        "${String.format(Locale.US, "%.1f", row.sharePercent)}%",
-                                                        fontSize = 11.5.sp,
-                                                        color = barColor,
-                                                        fontWeight = FontWeight.ExtraBold
-                                                    )
-                                                }
-                                                Text(
-                                                    Money.format(row.revenueCents, cur),
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    fontSize = 13.sp,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                            }
-                                            Box(
-                                                Modifier
-                                                    .fillMaxWidth()
-                                                    .height(11.dp)
-                                                    .clip(RoundedCornerShape(999.dp))
-                                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                                            ) {
-                                                Box(
-                                                    Modifier
-                                                        .fillMaxWidth(frac)
-                                                        .fillMaxHeight()
-                                                        .clip(RoundedCornerShape(999.dp))
-                                                        .background(barColor)
-                                                )
-                                            }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ReportKpiTile("Net Sales", Money.format(cr.netRevenueCents, cur), "${cr.billsCount} bills", BrandBlue, Modifier.weight(1f))
+                            ReportKpiTile("Discounts", Money.format(bundle.totalDiscountCents, cur), "Returns: ${Money.formatPlain(bundle.totalReturnedCents)}", AmberWarn, Modifier.weight(1f))
+                        }
+                    }
+                    item {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ReportKpiTile("Gross Profit", Money.format(cr.grossProfitCents, cur), "${String.format(Locale.US, "%.1f%%", cr.marginPercent)} margin", EmeraldPay, Modifier.weight(1f))
+                            ReportKpiTile("Voided Bills", "${bundle.voidedSales.size}", Money.format(bundle.pnl.voidedAmountCents, cur), RoseDanger, Modifier.weight(1f))
+                        }
+                    }
+                    // Category Breakdown Visual Bars
+                    if (cr.categories.isNotEmpty()) {
+                        item {
+                            PosCard {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Sales by Category", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                                    val maxRev = cr.categories.maxOf { it.revenueCents }.coerceAtLeast(1L)
+                                    cr.categories.take(8).forEachIndexed { idx, row ->
+                                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text("Qty: ${Money.formatQty(row.qtySold)}  •  ${row.itemCount} items", fontSize = 11.sp, color = InkSubtle)
-                                                Text(
-                                                    "Profit: ${Money.format(row.profitCents, cur)} (${String.format(Locale.US, "%.0f", row.marginPercent)}%)",
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = if (row.profitCents >= 0L) EmeraldPay else RoseDanger
-                                                )
+                                                Text("${row.category} (${String.format(Locale.US, "%.1f%%", row.sharePercent)})", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                                Text(Money.format(row.revenueCents, cur), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = BrandBlueDark)
                                             }
+                                            LinearProgressIndicator(
+                                                progress = { (row.revenueCents.toFloat() / maxRev.toFloat()).coerceIn(0.03f, 1f) },
+                                                modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
+                                                color = CategoryPalette[idx % CategoryPalette.size],
+                                                trackColor = NeutralPillBg
+                                            )
                                         }
                                     }
                                 }
                             }
                         }
                     }
+                    // Staff / Cashier Performance
+                    if (bundle.staffPerformance.isNotEmpty()) {
+                        item {
+                            PosCard {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Cashier / Staff Performance", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                                    bundle.staffPerformance.forEach { st ->
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(st.staffName, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                                Text("${st.billsCount} bills • Avg ${Money.format(st.avgBillCents, cur)} • Voids: ${st.voidedCount}", fontSize = 11.sp, color = InkSubtle)
+                                            }
+                                            Text(Money.format(st.netSalesCents, cur), fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = BrandBlueDark)
+                                        }
+                                        HorizontalDivider(color = NeutralBorder.copy(alpha = 0.6f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // Item-Wise Sales
+                    item {
+                        Text("Item-Wise Sales (${bundle.itemSales.size})", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                    }
+                    if (bundle.itemSales.isEmpty()) {
+                        item { PosCard { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { Text("No sales in selected period", color = InkSubtle) } } }
+                    } else {
+                        items(bundle.itemSales.take(50), key = { it.productId.ifBlank { it.name } }) { item ->
+                            PosCard {
+                                Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(item.name, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${item.category} • Qty ${Money.formatQty(item.qtySold)} ${item.unit} • Profit ${Money.format(item.profitCents, cur)}", fontSize = 11.5.sp, color = InkSubtle)
+                                    }
+                                    Text(Money.format(item.revenueCents, cur), fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp, color = BrandBlueDark)
+                                }
+                            }
+                        }
+                    }
+                }
 
-                    // Structured Category Table Card
+                1 -> {
+                    val sv = bundle.stockValuation
+                    item {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ReportKpiTile("Cost Value", Money.format(sv.totalCostValueCents, cur), "${sv.totalItems} items", BrandBlue, Modifier.weight(1f))
+                            ReportKpiTile("Retail Value", Money.format(sv.totalRetailValueCents, cur), "Margin: ${Money.format(sv.potentialProfitCents, cur)}", EmeraldPay, Modifier.weight(1f))
+                        }
+                    }
+                    item {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ReportKpiTile("Low / Out Stock", "${sv.lowStockItems.size} / ${sv.outOfStockItems.size}", "Total units: ${Money.formatQty(sv.totalUnits)}", AmberWarn, Modifier.weight(1f))
+                            ReportKpiTile("Expiring / Expired", "${sv.expiringProducts.size + sv.expiringBatches.size} / ${sv.expiredProducts.size + sv.expiredBatches.size}", "Next 30 days", RoseDanger, Modifier.weight(1f))
+                        }
+                    }
+                    if (sv.outOfStockItems.isNotEmpty() || sv.lowStockItems.isNotEmpty()) {
+                        item { Text("Low & Out-of-Stock Items", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp) }
+                        items((sv.outOfStockItems + sv.lowStockItems).take(30), key = { "stk_${it.id}" }) { p ->
+                            PosCard {
+                                Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(p.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${p.category} • Min ${Money.formatQty(p.minStock)} ${p.unit}", fontSize = 11.5.sp, color = InkSubtle)
+                                    }
+                                    StatusBadge(
+                                        "${Money.formatQty(p.stockQty)} ${p.unit}",
+                                        if (p.stockQty <= 0) RoseDanger else AmberWarn,
+                                        if (p.stockQty <= 0) RoseBg else AmberBg
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (sv.expiredProducts.isNotEmpty() || sv.expiringProducts.isNotEmpty() || sv.expiredBatches.isNotEmpty() || sv.expiringBatches.isNotEmpty()) {
+                        item { Text("Expiring & Expired Stock", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp) }
+                        items((sv.expiredProducts + sv.expiringProducts).take(25), key = { "exp_${it.id}" }) { p ->
+                            val isExp = (p.expiryDateMillis ?: Long.MAX_VALUE) < System.currentTimeMillis()
+                            PosCard {
+                                Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(p.name, fontWeight = FontWeight.Bold)
+                                        Text("Expiry: ${p.expiryDateMillis?.let { Money.formatDate(it) } ?: "-"} • Qty ${Money.formatQty(p.stockQty)}", fontSize = 11.5.sp, color = InkSubtle)
+                                    }
+                                    StatusBadge(if (isExp) "Expired" else "Expiring", if (isExp) RoseDanger else AmberWarn, if (isExp) RoseBg else AmberBg)
+                                }
+                            }
+                        }
+                        items((sv.expiredBatches + sv.expiringBatches).take(25), key = { "bexp_${it.id}" }) { b ->
+                            val isExp = (b.expiryDateMillis ?: Long.MAX_VALUE) < System.currentTimeMillis()
+                            PosCard {
+                                Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("${b.productName} (Batch ${b.batchNumber})", fontWeight = FontWeight.Bold)
+                                        Text("Expiry: ${b.expiryDateMillis?.let { Money.formatDate(it) } ?: "-"} • Qty ${Money.formatQty(b.qty)}", fontSize = 11.5.sp, color = InkSubtle)
+                                    }
+                                    StatusBadge(if (isExp) "Expired" else "Expiring", if (isExp) RoseDanger else AmberWarn, if (isExp) RoseBg else AmberBg)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                2 -> {
+                    val rp = bundle.receivablesPayables
+                    item {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ReportKpiTile("Receivables", Money.format(rp.totalCustomerReceivableCents, cur), "${rp.debtorCustomers.size} customers", EmeraldPay, Modifier.weight(1f))
+                            ReportKpiTile("Payables", Money.format(rp.totalSupplierPayableCents, cur), "${rp.creditorSuppliers.size} suppliers", RoseDanger, Modifier.weight(1f))
+                        }
+                    }
+                    item { Text("Customer Receivables (${rp.debtorCustomers.size})", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp) }
+                    if (rp.debtorCustomers.isEmpty()) {
+                        item { PosCard { Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { Text("No pending customer credit balances", color = InkSubtle) } } }
+                    } else {
+                        items(rp.debtorCustomers, key = { "cr_${it.id}" }) { c ->
+                            PosCard {
+                                Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(c.name, fontWeight = FontWeight.Bold)
+                                        Text("${c.phone.ifBlank { "No phone" }} • Paid ${Money.format(c.totalPaidCents, cur)}", fontSize = 11.5.sp, color = InkSubtle)
+                                    }
+                                    Text(Money.format(c.outstandingCents, cur), fontWeight = FontWeight.ExtraBold, color = EmeraldPay)
+                                }
+                            }
+                        }
+                    }
+                    item { Text("Supplier Payables (${rp.creditorSuppliers.size})", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp) }
+                    if (rp.creditorSuppliers.isEmpty()) {
+                        item { PosCard { Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { Text("No pending supplier payables", color = InkSubtle) } } }
+                    } else {
+                        items(rp.creditorSuppliers, key = { "sp_${it.id}" }) { sp ->
+                            PosCard {
+                                Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(sp.name, fontWeight = FontWeight.Bold)
+                                        Text("${sp.phone.ifBlank { "No phone" }} • Paid ${Money.format(sp.totalPaidCents, cur)}", fontSize = 11.5.sp, color = InkSubtle)
+                                    }
+                                    Text(Money.format(sp.outstandingCents, cur), fontWeight = FontWeight.ExtraBold, color = RoseDanger)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                3 -> {
+                    val z = bundle.zReport
+                    item {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ReportKpiTile("Expected Cash", Money.format(z.totalExpectedCashCents, cur), "${z.sessionCount} sessions", BrandBlue, Modifier.weight(1f))
+                            ReportKpiTile("Variance", Money.format(z.totalVarianceCents, cur), "Counted: ${Money.formatPlain(z.totalCountedCashCents)}", if (z.totalVarianceCents < 0) RoseDanger else EmeraldPay, Modifier.weight(1f))
+                        }
+                    }
                     item {
                         PosCard {
-                            Column(Modifier.fillMaxWidth()) {
-                                Row(
-                                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Category Breakdown Table", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                                    Text("All values in $cur", fontSize = 11.sp, color = InkSubtle)
-                                }
-
-                                // Table Header
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .background(BrandBlue)
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Category", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.5.sp, modifier = Modifier.weight(1.45f))
-                                    Text("Qty", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.5.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.65f))
-                                    Text("Sales", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.5.sp, textAlign = TextAlign.End, modifier = Modifier.weight(1.05f))
-                                    Text("Profit", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.5.sp, textAlign = TextAlign.End, modifier = Modifier.weight(1.0f))
-                                    Text("%", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.5.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.55f))
-                                }
-
-                                if (report.categories.isEmpty()) {
-                                    Text(
-                                        "No category sales in selected period.",
-                                        color = InkSubtle,
-                                        fontSize = 13.sp,
-                                        modifier = Modifier.padding(16.dp)
-                                    )
-                                } else {
-                                    report.categories.forEachIndexed { idx, row ->
-                                        val rowBg = if (idx % 2 == 1) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f) else Color.Transparent
-                                        Row(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .background(rowBg)
-                                                .padding(horizontal = 10.dp, vertical = 9.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                row.category,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 12.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1.45f)
-                                            )
-                                            Text(
-                                                Money.formatQty(row.qtySold),
-                                                fontSize = 11.5.sp,
-                                                textAlign = TextAlign.End,
-                                                modifier = Modifier.weight(0.65f)
-                                            )
-                                            Text(
-                                                Money.formatPlain(row.revenueCents),
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 11.5.sp,
-                                                textAlign = TextAlign.End,
-                                                modifier = Modifier.weight(1.05f)
-                                            )
-                                            Text(
-                                                Money.formatPlain(row.profitCents),
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 11.5.sp,
-                                                color = if (row.profitCents >= 0L) EmeraldPay else RoseDanger,
-                                                textAlign = TextAlign.End,
-                                                modifier = Modifier.weight(1.0f)
-                                            )
-                                            Text(
-                                                String.format(Locale.US, "%.0f%%", row.sharePercent),
-                                                fontSize = 11.sp,
-                                                color = InkSubtle,
-                                                textAlign = TextAlign.End,
-                                                modifier = Modifier.weight(0.55f)
-                                            )
-                                        }
-                                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Z-Report Reconciliation", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                                ReportLineRow("Opening Float", Money.format(z.totalOpeningCents, cur))
+                                ReportLineRow("Cash Sales", Money.format(z.totalCashSalesCents, cur), EmeraldPay)
+                                ReportLineRow("Card Sales", Money.format(z.totalCardSalesCents, cur))
+                                ReportLineRow("Bank / LankaQR", Money.format(z.totalBankSalesCents, cur))
+                                ReportLineRow("Credit Sales", Money.format(z.totalCreditSalesCents, cur))
+                                ReportLineRow("Cash In (+)", Money.format(z.totalCashInCents, cur), EmeraldPay)
+                                ReportLineRow("Cash Out (-)", "-${Money.format(z.totalCashOutCents, cur)}", RoseDanger)
+                                ReportLineRow("Refunds (-)", "-${Money.format(z.totalRefundCents, cur)}", RoseDanger)
+                                HorizontalDivider(color = NeutralBorder)
+                                ReportLineRow("Expected Drawer Cash", Money.format(z.totalExpectedCashCents, cur), BrandBlueDark, bold = true)
+                            }
+                        }
+                    }
+                    if (z.sessions.isNotEmpty()) {
+                        item { Text("Drawer Sessions (${z.sessions.size})", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp) }
+                        items(z.sessions, key = { it.id }) { sn ->
+                            val exp = sn.expectedCashCents ?: (sn.openingCashCents + sn.cashSalesCents + sn.cashInCents - sn.cashOutCents - sn.refundCents)
+                            PosCard {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("${sn.cashierName} • ${Money.formatDateTime(sn.openedAt, shop.timeZone)}", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                                        NeutralBadge(sn.status)
                                     }
-
-                                    // Grand Total Footer
-                                    Row(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .background(BrandBlueSoft)
-                                            .padding(horizontal = 10.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("TOTAL", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, color = BrandBlueDark, modifier = Modifier.weight(1.45f))
-                                        Text(Money.formatQty(report.totalQtySold), fontWeight = FontWeight.ExtraBold, fontSize = 11.5.sp, color = BrandBlueDark, textAlign = TextAlign.End, modifier = Modifier.weight(0.65f))
-                                        Text(Money.formatPlain(report.netRevenueCents), fontWeight = FontWeight.ExtraBold, fontSize = 11.5.sp, color = BrandBlueDark, textAlign = TextAlign.End, modifier = Modifier.weight(1.05f))
-                                        Text(
-                                            Money.formatPlain(report.grossProfitCents),
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 11.5.sp,
-                                            color = if (report.grossProfitCents >= 0L) EmeraldPay else RoseDanger,
-                                            textAlign = TextAlign.End,
-                                            modifier = Modifier.weight(1.0f)
-                                        )
-                                        Text("100%", fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, color = BrandBlueDark, textAlign = TextAlign.End, modifier = Modifier.weight(0.55f))
-                                    }
+                                    Text("Open ${Money.format(sn.openingCashCents, cur)} • Expected ${Money.format(exp, cur)} • Variance ${Money.format(sn.varianceCents, cur)}", fontSize = 11.5.sp, color = InkSubtle)
                                 }
                             }
                         }
                     }
                 }
 
-                // TAB 1: P&L & PAYMENTS
-                1 -> {
-                    val plRows = listOf(
-                        "Bills Count" to report.billsCount.toString(),
-                        "Net Revenue (Excl. Tax)" to Money.format(report.netRevenueCents, cur),
-                        "Cost of Goods Sold" to Money.format(report.totalCostCents, cur),
-                        "Gross Profit" to Money.format(report.grossProfitCents, cur),
-                        "Operating Expenses" to Money.format(report.expensesCents, cur),
-                        "Net Profit (Gross - Exp)" to Money.format(report.netProfitCents, cur),
-                        "— Payment Methods —" to "",
-                        "Cash Collected" to Money.format(report.cashCents, cur),
-                        "Bank / LankaQR" to Money.format(report.bankCents, cur),
-                        "Card" to Money.format(report.cardCents, cur),
-                        "Credit / Unpaid" to Money.format(report.creditCents, cur),
-                        "— Stock Valuation —" to "",
-                        "Inventory Cost Value" to Money.format(
-                            products.sumOf { if (it.stockQty > 0) Money.multiplyQtyCents(it.stockQty, it.purchasePriceCents) else 0L },
-                            cur
-                        ),
-                        "Inventory Retail Value" to Money.format(
-                            products.sumOf { if (it.stockQty > 0) Money.multiplyQtyCents(it.stockQty, it.sellingPriceCents) else 0L },
-                            cur
-                        )
-                    )
-                    items(plRows) { (k, v) -> ReportKeyValRow(k, v) }
-                }
-
-                // TAB 2: BEST & SLOW
-                2 -> {
-                    val list = buildList {
-                        add("— Best Selling —" to "")
-                        products.filter { it.soldCount > 0 }.sortedByDescending { it.soldCount }.take(15).forEach {
-                            add("${it.name} (${it.category})" to "${Money.formatQty(it.soldCount)} ${it.unit}")
-                        }
-                        add("— Slow Moving (≤2 sold) —" to "")
-                        products.filter { it.stockQty > 0 && it.soldCount <= 2.0 }.take(15).forEach {
-                            add("${it.name} (${it.category})" to "Stock ${Money.formatQty(it.stockQty)}")
-                        }
-                    }
-                    items(list) { (k, v) -> ReportKeyValRow(k, v) }
-                }
-
-                // TAB 3: LOW / EXPIRY
-                3 -> {
-                    val now = System.currentTimeMillis()
-                    val list = buildList {
-                        add("Out of Stock Items" to products.count { it.stockQty <= 0 }.toString())
-                        add("Low Stock Items" to products.count { it.stockQty > 0 && it.stockQty <= it.minStock }.toString())
-                        products.filter { it.expiryDateMillis != null && it.expiryDateMillis in 1 until now }.forEach {
-                            add("EXPIRED: ${it.name}" to Money.formatDate(it.expiryDateMillis))
-                        }
-                        products.filter { it.expiryDateMillis != null && it.expiryDateMillis in now..(now + 30L * 86_400_000L) }.forEach {
-                            add("Expiring: ${it.name}" to Money.formatDate(it.expiryDateMillis))
-                        }
-                    }
-                    items(list) { (k, v) -> ReportKeyValRow(k, v) }
-                }
-
-                // TAB 4: CREDIT / DUE
                 4 -> {
-                    val list = buildList {
-                        add("Total Customer Receivable" to Money.format(customers.sumOf { it.outstandingCents }, cur))
-                        add("Total Supplier Payable" to Money.format(suppliers.sumOf { it.outstandingCents }, cur))
-                        customers.filter { it.outstandingCents > 0 }.sortedByDescending { it.outstandingCents }.take(20).forEach {
-                            add(it.name to Money.format(it.outstandingCents, cur))
+                    val tx = bundle.taxSummary
+                    item {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ReportKpiTile("Tax / VAT Collected", Money.format(tx.totalTaxCollectedCents, cur), "${tx.taxableBillsCount} taxed bills", BrandBlue, Modifier.weight(1f))
+                            ReportKpiTile("Taxable Sales", Money.format(tx.taxableSalesExTaxCents, cur), "Eff. ${String.format(Locale.US, "%.2f%%", tx.effectiveTaxPercent)}", EmeraldPay, Modifier.weight(1f))
                         }
                     }
-                    items(list) { (k, v) -> ReportKeyValRow(k, v) }
+                    item {
+                        PosCard {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Tax / VAT Summary", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                                ReportLineRow("Shop Tax Rate", "${tx.taxRatePercent}%")
+                                ReportLineRow("Taxable Sales (Ex-Tax)", Money.format(tx.taxableSalesExTaxCents, cur))
+                                ReportLineRow("Total Tax / VAT", Money.format(tx.totalTaxCollectedCents, cur), BrandBlueDark, bold = true)
+                                ReportLineRow("Gross Sales (Incl. Tax)", Money.format(tx.grossSalesInclTaxCents, cur))
+                            }
+                        }
+                    }
+                    if (tx.taxedSales.isNotEmpty()) {
+                        item { Text("Taxed Invoices (${tx.taxedSales.size})", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp) }
+                        items(tx.taxedSales.take(50), key = { "tx_${it.id}" }) { sl ->
+                            PosCard {
+                                Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(sl.invoiceNumber, fontWeight = FontWeight.Bold)
+                                        Text("${Money.formatDate(sl.createdAt)} • Total ${Money.format(sl.grandTotalCents, cur)}", fontSize = 11.5.sp, color = InkSubtle)
+                                    }
+                                    Text(Money.format(sl.taxCents, cur), fontWeight = FontWeight.ExtraBold, color = BrandBlueDark)
+                                }
+                            }
+                        }
+                    }
                 }
 
-                // TAB 5: RETURNS
                 else -> {
-                    val rets = sales.filter {
-                        it.createdAt in startMs..endMs &&
-                            (it.status == "RETURNED" || it.status == "PARTIAL_RETURN" || it.returnedTotalCents > 0)
+                    val p = bundle.pnl
+                    item {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ReportKpiTile("Net Profit", Money.format(p.netProfitCents, cur), "${String.format(Locale.US, "%.1f%%", p.netMarginPercent)} net margin", if (p.netProfitCents >= 0) EmeraldPay else RoseDanger, Modifier.weight(1f))
+                            ReportKpiTile("Expenses", Money.format(p.totalExpensesCents, cur), "${p.filteredExpenses.size} entries", RoseDanger, Modifier.weight(1f))
+                        }
                     }
-                    val list = buildList {
-                        add("Returned Bills" to rets.size.toString())
-                        add("Total Refunded" to Money.format(rets.sumOf { if (it.status == "RETURNED") it.grandTotalCents else it.returnedTotalCents }, cur))
-                        rets.take(20).forEach { add("${it.invoiceNumber} (${it.status})" to Money.format(it.returnedTotalCents, cur)) }
+                    item {
+                        PosCard {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Profit & Loss (P&L) Statement", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                                ReportLineRow("Gross Sales", Money.format(p.grossSalesCents, cur))
+                                ReportLineRow("Less: Discounts", "-${Money.format(p.totalDiscountCents, cur)}", AmberWarn)
+                                ReportLineRow("Less: Returns / Refunds", "-${Money.format(p.totalReturnedCents, cur)}", RoseDanger)
+                                ReportLineRow("Net Revenue (Ex-Tax)", Money.format(p.netRevenueExTaxCents, cur), BrandBlueDark, bold = true)
+                                ReportLineRow("Less: Cost of Goods (COGS)", "-${Money.format(p.cogsCents, cur)}")
+                                ReportLineRow("Gross Profit (${String.format(Locale.US, "%.1f%%", p.grossMarginPercent)})", Money.format(p.grossProfitCents, cur), EmeraldPay, bold = true)
+                                ReportLineRow("Less: Operating Expenses", "-${Money.format(p.totalExpensesCents, cur)}", RoseDanger)
+                                HorizontalDivider(color = NeutralBorder)
+                                ReportLineRow("NET PROFIT", Money.format(p.netProfitCents, cur), if (p.netProfitCents >= 0) EmeraldPay else RoseDanger, bold = true)
+                            }
+                        }
                     }
-                    items(list) { (k, v) -> ReportKeyValRow(k, v) }
+                    if (p.expenseByCategory.isNotEmpty()) {
+                        item {
+                            PosCard {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Expenses by Category", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                                    p.expenseByCategory.forEach { e ->
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("${e.category} (${e.count}) • ${String.format(Locale.US, "%.1f%%", e.sharePercent)}", fontSize = 12.5.sp)
+                                            Text(Money.format(e.totalCents, cur), fontWeight = FontWeight.Bold, color = RoseDanger)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -685,26 +1126,20 @@ fun ReportsScreen(
 }
 
 @Composable
-private fun KpiMiniBox(title: String, value: String, accent: Color, modifier: Modifier = Modifier) {
+private fun ReportKpiTile(label: String, value: String, sub: String, accent: Color, modifier: Modifier) {
     PosCard(modifier = modifier) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, fontSize = 11.5.sp, color = InkSubtle, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(value, fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(label, fontSize = 11.sp, color = InkSubtle, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(value, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sub, fontSize = 10.5.sp, color = InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
 @Composable
-private fun ReportKeyValRow(k: String, v: String) {
-    PosCard {
-        Row(Modifier.fillMaxWidth().padding(13.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(
-                k,
-                modifier = Modifier.weight(1f),
-                fontWeight = if (k.startsWith("—")) FontWeight.ExtraBold else FontWeight.Medium,
-                color = if (k.startsWith("—")) BrandBlue else MaterialTheme.colorScheme.onSurface
-            )
-            Text(v, fontWeight = FontWeight.Bold, color = if (k.contains("Net Profit")) EmeraldPay else BrandBlue)
-        }
+private fun ReportLineRow(label: String, value: String, color: Color = InkDark, bold: Boolean = false) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 12.5.sp, fontWeight = if (bold) FontWeight.ExtraBold else FontWeight.Medium, color = if (bold) InkDark else InkMuted)
+        Text(value, fontSize = 13.sp, fontWeight = if (bold) FontWeight.ExtraBold else FontWeight.SemiBold, color = color)
     }
 }

@@ -160,6 +160,7 @@ fun AppUpdateDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                val s = com.lankapos.app.i18n.LocalAppStrings.current
                 // Header: ZELVO Logo + Title + Version pill
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -173,16 +174,18 @@ fun AppUpdateDialog(
                     )
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = if (mandatory) "Required ZELVO Update" else "New ZELVO Update Ready",
+                            text = if (mandatory) s.mandatoryUpdateTitle else s.updateAvailableTitle,
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 17.sp
                         )
-                        Text(
-                            text = if (mandatory) "අනිවාර්ය ZELVO යාවත්කාලීනය" else "අලුත් ZELVO සංස්කරණය ලබාගන්න",
-                            fontSize = 12.sp,
-                            color = if (mandatory) RoseDanger else BrandBlue,
-                            fontWeight = FontWeight.Bold
-                        )
+                        if (info?.isDeltaPatch == true) {
+                            Text(
+                                text = "⚡ ${s.smartPatchBadge}${if (info.savedBytes > 0L) " • Saves ${formatMb(info.savedBytes)}" else ""}",
+                                fontSize = 12.sp,
+                                color = EmeraldPay,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
 
@@ -203,8 +206,13 @@ fun AppUpdateDialog(
                                 color = BrandBlueDark,
                                 fontSize = 13.5.sp
                             )
-                            if (info.apkSizeBytes > 0L) {
-                                StatusBadge(formatMb(info.apkSizeBytes), BrandBlueDark, Color.White)
+                            val dlSize = info.effectiveDownloadBytes
+                            if (dlSize > 0L) {
+                                StatusBadge(
+                                    text = if (info.isDeltaPatch) "⚡ ${formatMb(dlSize)}" else formatMb(dlSize),
+                                    fg = if (info.isDeltaPatch) EmeraldPay else BrandBlueDark,
+                                    bg = Color.White
+                                )
                             }
                         }
                     }
@@ -231,17 +239,17 @@ fun AppUpdateDialog(
                             )
                         }
                         Text(
-                            "✓ ඔබගේ සියලුම Stock, බිල්පත්, ණය විස්තර සහ ගිණුම් දත්ත කිසිවක් මැකෙන්නේ නැත.",
+                            "✓ ${s.updateZeroDataLoss}",
                             fontSize = 11.5.sp,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            "✓ Update වීමට පෙර Auto Local Backup + Cloud Sync ඉබේම සිදු වේ.",
+                            "✓ ${s.updateAutoBackup}",
                             fontSize = 11.5.sp,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            "✓ Verified Signature check නිසා පරණ App එක uninstall නොකර උඩින්ම update වේ.",
+                            "✓ ${s.updateVerifiedSignature}",
                             fontSize = 11.5.sp,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -274,7 +282,7 @@ fun AppUpdateDialog(
                         ) {
                             Icon(Icons.Default.SecurityUpdateGood, null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Backup & Update Now", fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
+                            Text(s.backupAndUpdateNow, fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
                         }
 
                         if (!mandatory) {
@@ -282,7 +290,7 @@ fun AppUpdateDialog(
                                 onClick = { onDismissOptional(state.info) },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Later (පසුව update කරන්නම්)", color = InkMuted, fontWeight = FontWeight.SemiBold)
+                                Text(s.laterUpdate, color = InkMuted, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -301,7 +309,7 @@ fun AppUpdateDialog(
                                 textAlign = TextAlign.Center
                             )
                             Text(
-                                "කරුණාකර App එක close නොකර තත්පර කිහිපයක් රැඳී සිටින්න...",
+                                s.pleaseWaitUpdating,
                                 fontSize = 11.5.sp,
                                 color = InkSubtle,
                                 textAlign = TextAlign.Center
@@ -326,7 +334,11 @@ fun AppUpdateDialog(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Downloading & Verifying APK...", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text(
+                                    if (state.info.isDeltaPatch) "Downloading Smart Patch..." else "Downloading & Verifying Update...",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
                                 Text(
                                     if (pct != null) "$pct%" else formatMb(state.downloadedBytes),
                                     fontWeight = FontWeight.ExtraBold,
@@ -367,7 +379,7 @@ fun AppUpdateDialog(
                             }
                             Surface(color = AmberBg, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                                 Text(
-                                    "APK එක සාර්ථකව download සහ verify වුණා! Install කිරීමට පහත බටන් එක ඔබා 'Allow from this source' ON කර Back එන්න — ඉබේම Install වේ.",
+                                    s.allowInstallHint,
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.padding(11.dp)
@@ -389,7 +401,7 @@ fun AppUpdateDialog(
                             }
                             if (!mandatory) {
                                 TextButton(onClick = { onDismissOptional(state.info) }, modifier = Modifier.fillMaxWidth()) {
-                                    Text("Cancel", color = InkMuted)
+                                    Text(s.cancel, color = InkMuted)
                                 }
                             }
                         }

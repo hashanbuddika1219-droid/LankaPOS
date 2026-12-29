@@ -220,7 +220,7 @@ fun RepPortalScreen(
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Text(
-                                        "YOUR 4-DIGIT REFERRAL CODE (ඔබේ Rep කේතය)",
+                                        "YOUR 4-DIGIT REFERRAL CODE",
                                         color = Color.White.copy(alpha = 0.85f),
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold
@@ -234,7 +234,7 @@ fun RepPortalScreen(
                                         letterSpacing = 6.sp
                                     )
                                     Text(
-                                        "අලුත් ශොප් එකක් Register වෙද්දී මේ ඉලක්කම් 4 ඇතුළත් කරවන්න.",
+                                        "Have new shops enter this 4-digit code when signing in to ZELVO.",
                                         color = Color(0xFFD1FAE5),
                                         fontSize = 11.sp
                                     )

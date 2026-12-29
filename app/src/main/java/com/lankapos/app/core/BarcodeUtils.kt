@@ -425,4 +425,125 @@ object BarcodeUtils {
         }
         return row
     }
+
+    /**
+     * Generates a crisp, standard-sized square QR code bitmap with Medium error correction.
+     */
+    fun generateQrBitmap(
+        content: String,
+        sizePx: Int = 320,
+        quietMargin: Int = 2
+    ): Bitmap? {
+        val clean = content.trim()
+        if (clean.isEmpty()) return null
+        val safeSize = sizePx.coerceIn(120, 768)
+        return try {
+            val hints = mapOf(
+                EncodeHintType.MARGIN to quietMargin.coerceIn(1, 4),
+                EncodeHintType.ERROR_CORRECTION to com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.M,
+                EncodeHintType.CHARACTER_SET to "UTF-8"
+            )
+            val matrix = MultiFormatWriter().encode(clean, BarcodeFormat.QR_CODE, safeSize, safeSize, hints)
+            val pixels = IntArray(safeSize * safeSize)
+            for (y in 0 until safeSize) {
+                val offset = y * safeSize
+                for (x in 0 until safeSize) {
+                    pixels[offset + x] = if (matrix.get(x, y)) Color.BLACK else Color.WHITE
+                }
+            }
+            Bitmap.createBitmap(safeSize, safeSize, Bitmap.Config.ARGB_8888).apply {
+                setPixels(pixels, 0, safeSize, 0, 0, safeSize, safeSize)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Renders a clean, standard-sized Employee Attendance QR ID Card bitmap
+     * suitable for thermal printers (58mm/80mm) and A4 multi-card PDF sheets.
+     */
+    fun generateEmployeeQrCardBitmap(
+        companyName: String,
+        employeeName: String,
+        empCode: String,
+        department: String = "",
+        designation: String = "",
+        widthPx: Int = 384,
+        heightPx: Int = 430
+    ): Bitmap {
+        val w = widthPx.coerceIn(240, 640)
+        val h = heightPx.coerceIn(280, 720)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(Color.WHITE)
+
+        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#CBD5E1")
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+        }
+        canvas.drawRoundRect(4f, 4f, w - 4f, h - 4f, 14f, 14f, border)
+
+        val maxW = (w - 28).toFloat()
+        fun fit(txt: String, p: TextPaint, minPx: Float): String {
+            val clean = txt.trim()
+            while (p.textSize > minPx && p.measureText(clean) > maxW) {
+                p.textSize -= 1f
+            }
+            return TextUtils.ellipsize(clean, p, maxW, TextUtils.TruncateAt.END).toString()
+        }
+
+        var y = 26f
+        val compPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#475569")
+            textSize = (w * 0.048f).coerceIn(13f, 22f)
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        if (companyName.isNotBlank()) {
+            val cTxt = fit(companyName.uppercase(), compPaint, 11f)
+            canvas.drawText(cTxt, w / 2f, y, compPaint)
+            y += compPaint.textSize + 8f
+        }
+
+        val qrSize = (minOf(w - 56, h - 165)).coerceIn(140, 320)
+        val qrPayload = CompanyAttendanceHelpers.buildEmployeeQrPayload(empCode)
+        generateQrBitmap(qrPayload, qrSize, quietMargin = 2)?.let { qr ->
+            canvas.drawBitmap(qr, (w - qr.width) / 2f, y, null)
+            qr.recycle()
+        }
+        y += qrSize + 24f
+
+        val namePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            textSize = (w * 0.064f).coerceIn(16f, 28f)
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(fit(employeeName.ifBlank { "Employee" }, namePaint, 13f), w / 2f, y, namePaint)
+        y += namePaint.textSize + 6f
+
+        val codePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#1D4ED8")
+            textSize = (w * 0.052f).coerceIn(14f, 22f)
+            typeface = Typeface.MONOSPACE
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(fit(empCode.trim().uppercase(), codePaint, 12f), w / 2f, y, codePaint)
+        y += codePaint.textSize + 6f
+
+        val subLine = listOf(designation.trim(), department.trim()).filter { it.isNotBlank() }.joinToString(" • ")
+        if (subLine.isNotBlank()) {
+            val subPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#475569")
+                textSize = (w * 0.042f).coerceIn(12f, 18f)
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText(fit(subLine, subPaint, 10f), w / 2f, y, subPaint)
+        }
+        return bmp
+    }
 }
+

@@ -82,19 +82,19 @@ private fun friendlyAuthError(e: Throwable): String {
     val msg = e.localizedMessage ?: "Authentication failed"
     return when (code) {
         "ERROR_INVALID_CREDENTIAL", "INVALID_LOGIN_CREDENTIALS", "ERROR_WRONG_PASSWORD" ->
-            "Email හෝ Password වැරදියි (or account not created yet). අලුත් කෙනෙක් නම් 'Create Account' හෝ 'Continue with Google' tap කරන්න. [$code]"
+            "Invalid email or password (or account not created yet). Tap Create Account or Continue with Google. [$code]"
         "ERROR_USER_NOT_FOUND" ->
-            "මේ email එකට account එකක් නැහැ. මුලින් 'Create Account' හෝ 'Continue with Google' tap කරන්න. [$code]"
+            "No account found for this email. Tap Create Account or Continue with Google first. [$code]"
         "ERROR_EMAIL_ALREADY_IN_USE" ->
-            "මේ email එකට දැනටමත් account එකක් තියෙනවා. 'Sign In' tab එකට ගිහින් Sign In වෙන්න. [$code]"
+            "An account already exists for this email. Switch to the Sign In tab. [$code]"
         "ERROR_INVALID_EMAIL" ->
-            "Email address එක නිවැරදි නැහැ (check spaces/spelling). [$code]"
+            "Invalid email address. Please check spelling and spaces. [$code]"
         "ERROR_WEAK_PASSWORD" ->
-            "Password එක අවම අකුරු/ඉලක්කම් 6ක් වෙන්න ඕන. [$code]"
+            "Password must be at least 6 characters. [$code]"
         "ERROR_NETWORK_REQUEST_FAILED" ->
-            "Internet connection එක check කරලා නැවත try කරන්න. [$code]"
+            "Please check your internet connection and try again. [$code]"
         "ERROR_TOO_MANY_REQUESTS" ->
-            "ගොඩක් වාර try කළා. ටික වෙලාවකින් නැවත try කරන්න. [$code]"
+            "Too many attempts. Please wait a moment and try again. [$code]"
         "ERROR_OPERATION_NOT_ALLOWED" ->
             "Firebase sign-in method disabled. [$code]"
         else -> if (code.isNotBlank()) "$msg [$code]" else msg
@@ -228,7 +228,7 @@ fun AuthSignInPanel(
                     }
                 }
                 Text(
-                    "Rep කෙනෙක් හරහා register වෙනවා නම් ඉලක්කම් 4 කේතය දාන්න (Sign-In වූ විගස ස්වයංක්‍රීයව සම්බන්ධ වේ).",
+                    "Enter your Sales Rep's 4-digit code if referred (automatically linked after Sign-In).",
                     style = MaterialTheme.typography.labelSmall,
                     color = InkMuted
                 )
@@ -541,7 +541,7 @@ fun WelcomeLoginScreen(
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
                     )
                     Text(
-                        "Cloud backup & multi-device sync සඳහා Google හෝ Email ගිණුමෙන් පිවිසෙන්න.",
+                        "Sign in with Google or Email for automatic cloud backup & multi-device sync.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -566,7 +566,7 @@ fun WelcomeLoginScreen(
                 Text(s.continueOffline, fontWeight = FontWeight.SemiBold)
             }
             Text(
-                "Offline මාදිලියෙන් වුණත් බිල් දැමීම 100% වැඩ කරයි. ඕනෑම වෙලාවක Dashboard හෝ More වලින් Sign In විය හැක.",
+                "Offline mode works 100% without internet. You can sign in anytime from Dashboard or More.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -913,7 +913,7 @@ private fun SalesRepLinkCard(
                 }
             } else {
                 Text(
-                    "ඔබට ZELVO හදුන්වා දුන් Sales Rep ගේ ඉලක්කම් 4 කේතය තියෙනවා නම් මෙහි ඇතුළත් කර සම්බන්ධ කරන්න (එක් වරක් පමණි).",
+                    "If a Sales Rep introduced ZELVO to you, enter their 4-digit referral code here (one-time).",
                     style = MaterialTheme.typography.bodySmall,
                     color = InkMuted
                 )
@@ -1033,7 +1033,7 @@ fun BusinessProfilesScreen(
                         Column(Modifier.weight(1f)) {
                             Text("Auto-Customize by Business Type", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp, color = BrandBlueDark)
                             Text(
-                                "ව්‍යාපාර වර්ගය තේරූ විගස ඇප් එක ඒකටම ගැලපෙන ලෙස වෙනස් වේ (උදා: Tuition Class → සිසුන්, පැමිණීම & පන්ති සල්ලි).",
+                                "Choosing your Business Type automatically tailors the entire workspace (e.g. Retail, Tuition, Company Attendance).",
                                 fontSize = 11.5.sp,
                                 color = InkMuted
                             )
@@ -1120,7 +1120,7 @@ fun BusinessProfilesScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     com.lankapos.app.ui.components.PosDropdownField(
-                        label = "Business Type (▼ තෝරන්න)",
+                        label = "Business Type",
                         selectedLabel = "${selectedProfile.iconEmoji} ${selectedProfile.displayName}",
                         options = businessTypeOptions,
                         allowCustom = true,
@@ -1187,7 +1187,7 @@ fun BusinessProfilesScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(sh.name, fontWeight = FontWeight.Bold, color = BrandBlue)
                     com.lankapos.app.ui.components.PosDropdownField(
-                        label = "Business Type (▼ තෝරන්න)",
+                        label = "Business Type",
                         selectedLabel = "${selectedProfile.iconEmoji} ${selectedProfile.displayName}",
                         options = businessTypeOptions,
                         allowCustom = true,

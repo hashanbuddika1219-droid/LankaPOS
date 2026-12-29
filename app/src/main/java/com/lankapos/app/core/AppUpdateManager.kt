@@ -29,8 +29,16 @@ data class AppUpdateInfo(
     val releasePageUrl: String,
     val releaseNotes: String,
     val apkSizeBytes: Long = 0L,
-    val isMandatory: Boolean = false
-)
+    val isMandatory: Boolean = false,
+    val patchUrl: String = "",
+    val patchSizeBytes: Long = 0L,
+    val fullApkSizeBytes: Long = 0L,
+    val selectedAbi: String = "universal"
+) {
+    val isDeltaPatch: Boolean get() = patchUrl.isNotBlank() && patchSizeBytes > 0L
+    val effectiveDownloadBytes: Long get() = if (isDeltaPatch) patchSizeBytes else apkSizeBytes
+    val savedBytes: Long get() = if (isDeltaPatch && fullApkSizeBytes > patchSizeBytes) fullApkSizeBytes - patchSizeBytes else 0L
+}
 
 /**
  * Pure, JVM-testable version comparison and release payload parser for ZELVO Auto-Update.
@@ -102,9 +110,80 @@ object AppUpdateUtils {
             apkUrl = apkUrl,
             releasePageUrl = pageUrl,
             releaseNotes = notes,
-            apkSizeBytes = size
+            apkSizeBytes = size,
+            fullApkSizeBytes = size
         )
     }.getOrNull()
+
+    /**
+     * Applies `zelvo-update-manifest.json` (uploaded to GitHub Releases) to select:
+     * 1) A tiny binary delta patch (`.zpatch`) if [installedApkSha256] matches a published base hash
+     * 2) Otherwise the smallest per-CPU Slim APK matching [supportedAbis] (`arm64-v8a` / `armeabi-v7a`)
+     * 3) Otherwise the universal ARM APK fallback.
+     */
+    fun applySmartUpdateManifest(
+        baseInfo: AppUpdateInfo,
+        manifestJson: String,
+        supportedAbis: List<String>,
+        installedApkSha256: String?
+    ): AppUpdateInfo = runCatching {
+        val obj = JSONObject(manifestJson)
+        val apksObj = obj.optJSONObject("apks")
+
+        // Pick best matching Slim APK for this phone's CPU architecture
+        var bestAbi = baseInfo.selectedAbi
+        var bestApkUrl = baseInfo.apkUrl
+        var bestApkSize = baseInfo.apkSizeBytes
+        if (apksObj != null) {
+            val preferredAbis = supportedAbis + "universal"
+            for (abi in preferredAbis) {
+                val entry = apksObj.optJSONObject(abi) ?: continue
+                val url = entry.optString("url").trim()
+                val size = entry.optLong("size", 0L).coerceAtLeast(0L)
+                if (url.isNotBlank()) {
+                    bestAbi = abi
+                    bestApkUrl = url
+                    bestApkSize = size
+                    break
+                }
+            }
+        }
+
+        // Check if an exact Smart Delta Patch exists for this phone's installed APK SHA-256
+        var matchedPatchUrl = ""
+        var matchedPatchSize = 0L
+        var matchedTargetSize = bestApkSize
+        if (!installedApkSha256.isNullOrBlank()) {
+            val patchesArr = obj.optJSONArray("patches")
+            if (patchesArr != null) {
+                var smallestPatch = Long.MAX_VALUE
+                for (i in 0 until patchesArr.length()) {
+                    val p = patchesArr.optJSONObject(i) ?: continue
+                    val pBase = p.optString("baseSha256").trim()
+                    val pAbi = p.optString("abi").trim()
+                    val pUrl = p.optString("patchUrl").trim()
+                    val pSize = p.optLong("patchSize", 0L)
+                    val pTargetSize = p.optLong("targetSize", 0L)
+                    val abiCompatible = pAbi == "universal" || pAbi in supportedAbis
+                    if (abiCompatible && pBase.equals(installedApkSha256, ignoreCase = true) && pUrl.isNotBlank() && pSize in 1L until smallestPatch) {
+                        smallestPatch = pSize
+                        matchedPatchUrl = pUrl
+                        matchedPatchSize = pSize
+                        if (pTargetSize > 0L) matchedTargetSize = pTargetSize
+                    }
+                }
+            }
+        }
+
+        baseInfo.copy(
+            apkUrl = bestApkUrl,
+            apkSizeBytes = bestApkSize,
+            fullApkSizeBytes = if (matchedTargetSize > 0L) matchedTargetSize else bestApkSize,
+            patchUrl = matchedPatchUrl,
+            patchSizeBytes = matchedPatchSize,
+            selectedAbi = bestAbi
+        )
+    }.getOrDefault(baseInfo)
 
     /** Parses GitHub Releases `/releases/latest` JSON as a zero-maintenance fallback. */
     fun parseGitHubReleaseJson(rawJson: String): AppUpdateInfo? = runCatching {
@@ -139,7 +218,8 @@ object AppUpdateUtils {
             apkUrl = apkUrl,
             releasePageUrl = pageUrl,
             releaseNotes = body,
-            apkSizeBytes = apkSize
+            apkSizeBytes = apkSize,
+            fullApkSizeBytes = apkSize
         )
     }.getOrNull()
 }
@@ -183,10 +263,13 @@ object AppUpdateManager {
 
     /**
      * Checks if a strictly newer ZELVO APK release is live and downloadable.
-     * Also incorporates Admin `minAppVersion` for optional vs mandatory (force) update.
+     * Also fetches `zelvo-update-manifest.json` (static release CDN, zero API rate limit) to pick:
+     * 1) A tiny binary Delta Patch (`.zpatch`) matching the phone's installed APK SHA-256
+     * 2) Otherwise the smallest per-CPU Slim APK (`arm64-v8a` / `armeabi-v7a`) for this phone.
      */
     suspend fun checkForUpdate(
-        minRequiredVersion: String = ""
+        minRequiredVersion: String = "",
+        context: Context? = null
     ): Result<AppUpdateInfo?> = withContext(Dispatchers.IO) {
         runCatching {
             val currentName = BuildConfig.VERSION_NAME
@@ -224,17 +307,34 @@ object AppUpdateManager {
                 return@runCatching null
             }
 
-            // 4. Verify the APK asset URL is actually live on GitHub (prevents 404 during CI build window!)
-            val headInfo = probeApkLive(candidate.apkUrl)
+            // 4. Enrich with Smart Delta Patch & per-CPU Slim APK manifest from GitHub Release CDN
+            val manifestUrl = "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v${candidate.versionName}/zelvo-update-manifest.json"
+            val smartJson = fetchUrlTextFollowRedirects(manifestUrl)
+            if (!smartJson.isNullOrBlank()) {
+                val abis = Build.SUPPORTED_ABIS?.toList().orEmpty()
+                val installedSha = context?.let { ctx ->
+                    runCatching {
+                        val src = File(ctx.applicationInfo.sourceDir)
+                        if (src.exists() && src.canRead()) ZelvoDeltaPatch.sha256Hex(src) else null
+                    }.getOrNull()
+                }
+                candidate = AppUpdateUtils.applySmartUpdateManifest(candidate, smartJson, abis, installedSha)
+            }
+
+            // 5. Verify target URL is actually live on GitHub (prevents 404 during CI build window!)
+            val primaryCheckUrl = if (candidate.isDeltaPatch) candidate.patchUrl else candidate.apkUrl
+            val headInfo = probeApkLive(primaryCheckUrl)
             if (!headInfo.first) {
-                // If specific tag APK is still building on CI, don't nag users yet (unless forceRequired, then try latest)
-                if (forceRequired && probeApkLive(FALLBACK_LATEST_APK_URL).first) {
-                    candidate = candidate.copy(apkUrl = FALLBACK_LATEST_APK_URL)
+                // If patch URL failed, check fallback Slim/Universal APK URL
+                if (candidate.isDeltaPatch && probeApkLive(candidate.apkUrl).first) {
+                    candidate = candidate.copy(patchUrl = "", patchSizeBytes = 0L)
+                } else if (forceRequired && probeApkLive(FALLBACK_LATEST_APK_URL).first) {
+                    candidate = candidate.copy(apkUrl = FALLBACK_LATEST_APK_URL, patchUrl = "", patchSizeBytes = 0L)
                 } else {
                     return@runCatching null
                 }
-            } else if (candidate.apkSizeBytes <= 0L && headInfo.second > 0L) {
-                candidate = candidate.copy(apkSizeBytes = headInfo.second)
+            } else if (!candidate.isDeltaPatch && candidate.apkSizeBytes <= 0L && headInfo.second > 0L) {
+                candidate = candidate.copy(apkSizeBytes = headInfo.second, fullApkSizeBytes = headInfo.second)
             }
 
             candidate.copy(isMandatory = forceRequired)
@@ -242,8 +342,8 @@ object AppUpdateManager {
     }
 
     /**
-     * Downloads and cryptographically verifies the ZELVO APK before installation.
-     * Reuses an already-verified cached APK if the user is returning from granting Android's install permission!
+     * Downloads (using Smart Delta Patch when available, with automatic Slim APK fallback)
+     * and cryptographically verifies the ZELVO APK before installation.
      */
     suspend fun downloadAndVerifyApk(
         context: Context,
@@ -267,44 +367,40 @@ object AppUpdateManager {
             val partFile = File(updatesDir(context), "ZELVO-v$safeVer.apk.part")
             if (partFile.exists()) partFile.delete()
 
-            val conn = openSafeConnection(info.apkUrl, maxRedirects = 6)
-            try {
-                val status = conn.responseCode
-                require(status in 200..299) { "Download server returned HTTP $status. Please try again." }
-                val totalBytes = conn.contentLengthLong.takeIf { it > 0L } ?: info.apkSizeBytes
-                conn.inputStream.use { input ->
-                    FileOutputStream(partFile).use { output ->
-                        val buffer = ByteArray(32 * 1024)
-                        var downloaded = 0L
-                        var lastEmitMs = 0L
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            output.write(buffer, 0, read)
-                            downloaded += read
-                            val now = System.currentTimeMillis()
-                            if (now - lastEmitMs >= 120L) {
-                                lastEmitMs = now
-                                onProgress(downloaded, totalBytes)
-                            }
-                        }
-                        output.flush()
-                        onProgress(downloaded, if (totalBytes > 0L) totalBytes else downloaded)
+            // Fast Path: Try Smart Delta Patch (downloads ONLY changed ~3-5 MB!)
+            var patchedOk = false
+            if (info.isDeltaPatch) {
+                val baseApk = File(context.applicationInfo.sourceDir)
+                val patchFile = File(updatesDir(context), "ZELVO-v$safeVer.zpatch.part")
+                if (baseApk.exists() && baseApk.canRead()) {
+                    val patchAttempt = runCatching {
+                        if (patchFile.exists()) patchFile.delete()
+                        streamDownloadToFile(info.patchUrl, info.patchSizeBytes, patchFile, onProgress)
+                        ZelvoDeltaPatch.applyPatch(baseApk, patchFile, partFile).getOrThrow()
+                        verifyDownloadedApk(context, partFile).getOrThrow()
+                    }
+                    runCatching { patchFile.delete() }
+                    if (patchAttempt.isSuccess) {
+                        patchedOk = true
+                    } else {
+                        // Seamless fallback to full Slim APK if patch fails for any reason
+                        runCatching { partFile.delete() }
+                        onProgress(0L, info.apkSizeBytes)
                     }
                 }
-            } finally {
-                conn.disconnect()
             }
 
-            require(partFile.length() > 1_000_000L) {
-                partFile.delete()
-                "Downloaded APK is incomplete (${partFile.length()} bytes). Please retry on stable internet."
-            }
-
-            // Verify integrity, packageName, versionCode, and signing certificate BEFORE renaming
-            verifyDownloadedApk(context, partFile).getOrElse { err ->
-                partFile.delete()
-                throw err
+            // Fallback / First-time Slim APK Path
+            if (!patchedOk) {
+                streamDownloadToFile(info.apkUrl, info.apkSizeBytes, partFile, onProgress)
+                require(partFile.length() > 1_000_000L) {
+                    partFile.delete()
+                    "Downloaded APK is incomplete (${partFile.length()} bytes). Please retry on stable internet."
+                }
+                verifyDownloadedApk(context, partFile).getOrElse { err ->
+                    partFile.delete()
+                    throw err
+                }
             }
 
             if (finalFile.exists()) finalFile.delete()
@@ -315,6 +411,52 @@ object AppUpdateManager {
             finalFile
         }
     }
+
+    private fun streamDownloadToFile(
+        url: String,
+        expectedBytes: Long,
+        targetFile: File,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
+    ) {
+        val conn = openSafeConnection(url, maxRedirects = 6)
+        try {
+            val status = conn.responseCode
+            require(status in 200..299) { "Download server returned HTTP $status. Please try again." }
+            val totalBytes = conn.contentLengthLong.takeIf { it > 0L } ?: expectedBytes
+            conn.inputStream.use { input ->
+                FileOutputStream(targetFile).use { output ->
+                    val buffer = ByteArray(32 * 1024)
+                    var downloaded = 0L
+                    var lastEmitMs = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmitMs >= 120L) {
+                            lastEmitMs = now
+                            onProgress(downloaded, totalBytes)
+                        }
+                    }
+                    output.flush()
+                    onProgress(downloaded, if (totalBytes > 0L) totalBytes else downloaded)
+                }
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun fetchUrlTextFollowRedirects(urlStr: String): String? = runCatching {
+        val conn = openSafeConnection(urlStr, maxRedirects = 6)
+        try {
+            if (conn.responseCode !in 200..299) return@runCatching null
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrNull()
 
     /**
      * Verifies:

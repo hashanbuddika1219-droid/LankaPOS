@@ -93,26 +93,26 @@ fun AccountAccessGateScreen(
         "PENDING" -> GateStyle(
             AmberWarn, AmberBg, Icons.Default.HourglassTop,
             "Waiting for Admin Approval",
-            "Admin අනුමැතිය බලාපොරොත්තුවෙන්",
-            "ඔබගේ ZELVO ගිණුම ලියාපදිංචි වී ඇත. App අයිතිකරු විසින් Activate කළ වහාම මෙම පිටුව ඉබේම විවෘත වේ."
+            "Account Pending Approval",
+            "Your ZELVO account is registered. This screen will unlock automatically as soon as the administrator activates your account."
         )
         "EXPIRED" -> GateStyle(
             RoseDanger, RoseBg, Icons.Default.EventBusy,
             "Subscription Expired",
-            "ගිණුමේ කාලය අවසන් වී ඇත",
-            "ඔබගේ ZELVO ශොප් ගිණුමේ වලංගු කාලය (${Money.formatDate(expiresAt)}) අවසන් වී ඇත. නැවත Activate කර ගැනීමට Admin සම්බන්ධ කරගන්න."
+            "Account Subscription Expired",
+            "Your ZELVO subscription expired on ${Money.formatDate(expiresAt)}. Please contact the administrator below to renew."
         )
         "MAINTENANCE" -> GateStyle(
             BrandBlue, BrandBlueSoft, Icons.Default.BuildCircle,
             "System Maintenance",
-            "පද්ධති නඩත්තු කටයුතු සිදුවේ",
-            "ZELVO පද්ධතිය යාවත්කාලීන කරමින් පවතී. කරුණාකර සුළු වේලාවකින් නැවත උත්සාහ කරන්න."
+            "System Maintenance in Progress",
+            "ZELVO is currently under scheduled maintenance. Please try again shortly."
         )
         else -> GateStyle(
             RoseDanger, RoseBg, Icons.Default.Block,
             "Shop Account Deactivated",
-            "ශොප් ගිණුම අක්‍රිය (Deactivate) කර ඇත",
-            "ඔබගේ ZELVO ශොප් ගිණුම Admin විසින් තාවකාලිකව අක්‍රිය කර ඇත. නැවත සක්‍රිය කර ගැනීමට පහත Admin අංකය/ඊමේල් හරහා සම්බන්ධ වන්න."
+            "Shop Account Deactivated",
+            "Your ZELVO account has been temporarily deactivated by the administrator. Please contact support below to reactivate."
         )
     }
 
@@ -516,7 +516,7 @@ fun OwnerAdminPanelScreen(
                         )
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             PosDropdownField(
-                                label = "Filter by Sales Rep (Rep යටතේ ශොප්)",
+                                label = "Filter by Sales Rep",
                                 selectedLabel = selectedRepFilterLabel,
                                 options = repFilterOptions,
                                 onSelect = { selectedRepFilter = it.value },
@@ -534,7 +534,7 @@ fun OwnerAdminPanelScreen(
                         if (categoryFilterOptions.size > 2) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 PosDropdownField(
-                                    label = "Filter by Business Category (ව්‍යාපාර වර්ගය)",
+                                    label = "Filter by Business Category",
                                     selectedLabel = selectedCategoryFilterLabel,
                                     options = categoryFilterOptions,
                                     onSelect = { selectedCategoryFilter = it.value },
@@ -851,7 +851,7 @@ fun OwnerAdminPanelScreen(
                                     Column(Modifier.weight(1f)) {
                                         Text("Sales Reps & Referral Partners", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                                         Text(
-                                            "හැම Rep කෙනෙක්ටම අනන්‍ය ඉලක්කම් 4 කේතයක් + එයාලගේම Rep Portal එකක්!",
+                                            "Every Sales Rep gets a unique 4-digit referral code and dedicated Rep Portal.",
                                             color = Color.White.copy(alpha = 0.85f),
                                             fontSize = 11.5.sp
                                         )
@@ -1101,7 +1101,7 @@ fun OwnerAdminPanelScreen(
                             StatusBadge("$upToDateCount/${shops.size} Updated", EmeraldPay, EmeraldBg)
                         }
                         Text(
-                            "අලුත් ZELVO release එකක් දාපු ගමන් කඩ 100+ ඔක්කොටම ඉබේම In-App Update popup එක එනවා (Data 100% safe!). පහත Force Update version එක දැම්මොත් පරණ version තියෙන කඩවලට update කිරීම අනිවාර්ය වේ.",
+                            "New releases automatically prompt in-app updates with 100% data safety. Setting a minimum version below enforces updates for older apps.",
                             style = MaterialTheme.typography.labelSmall,
                             color = InkMuted
                         )
@@ -1160,7 +1160,7 @@ fun OwnerAdminPanelScreen(
                             Column(Modifier.weight(1f)) {
                                 Text("Require Admin Approval", fontWeight = FontWeight.Bold)
                                 Text(
-                                    "ON කළොත් අලුතින් register වන හැම ශොප් එකක්ම ඔයා Activate කරනකම් PENDING වෙලා තියෙනවා.",
+                                    "When enabled, newly registered accounts stay PENDING until manually approved.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = InkSubtle
                                 )
@@ -1263,7 +1263,7 @@ fun OwnerAdminPanelScreen(
             title = { Text("Deactivate ${sh.shopName.ifBlank { sh.email }}?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("මෙම ශොප් එකේ ZELVO ඇප් එක වහාම lock වේ.", style = MaterialTheme.typography.bodySmall, color = InkMuted)
+                    Text("This shop's ZELVO app will be locked immediately.", style = MaterialTheme.typography.bodySmall, color = InkMuted)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("Subscription expired", "Payment pending", "Account under review").forEach { preset ->
                             item { PosChip(preset, reason == preset, { reason = preset }) }
@@ -1707,7 +1707,7 @@ private fun SalesRepEditorSheet(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Unique 4-Digit Rep Code (ඉලක්කම් 4 කේතය)", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = EmeraldPay)
+                    Text("Unique 4-Digit Rep Code", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = EmeraldPay)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = repCode,
@@ -1741,7 +1741,7 @@ private fun SalesRepEditorSheet(
                         }
                     }
                     Text(
-                        "අලුත් ශොප් Register වෙද්දී මේ ඉලක්කම් 4 දාපුවම එම ශොප් එක මෙම Rep යටතේ ස්වයංක්‍රීයව පෙන්නයි.",
+                        "New shops entering this 4-digit code at sign-in are automatically linked under this Rep.",
                         style = MaterialTheme.typography.labelSmall,
                         color = InkMuted
                     )
@@ -1768,7 +1768,7 @@ private fun SalesRepEditorSheet(
                 supportingText = {
                     Text(
                         if (isEdit) "Rep login Gmail cannot be changed after creation."
-                        else "Rep මෙම Gmail එකෙන් ZELVO Sign-In වූ විගස Rep Portal එක open වේ.",
+                        else "Signing in with this Gmail automatically unlocks the Rep Portal.",
                         fontSize = 11.sp
                     )
                 },
