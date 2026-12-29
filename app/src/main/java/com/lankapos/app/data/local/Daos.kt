@@ -12,6 +12,18 @@ interface ShopDao {
     @Query("SELECT * FROM shops ORDER BY updatedAt ASC")
     fun observeShops(): Flow<List<ShopEntity>>
 
+    @Query("SELECT * FROM shops WHERE ownerUid = :ownerUid ORDER BY updatedAt ASC")
+    fun observeShopsForOwner(ownerUid: String): Flow<List<ShopEntity>>
+
+    @Query("SELECT * FROM shops ORDER BY updatedAt ASC")
+    suspend fun getAllShopsNow(): List<ShopEntity>
+
+    @Query("SELECT * FROM shops WHERE ownerUid = :ownerUid ORDER BY updatedAt ASC")
+    suspend fun getShopsForOwner(ownerUid: String): List<ShopEntity>
+
+    @Query("UPDATE shops SET ownerUid = :ownerUid, syncStatus = 'PENDING' WHERE ownerUid = ''")
+    suspend fun claimUnownedShops(ownerUid: String)
+
     @Query("SELECT * FROM shops WHERE id = :shopId LIMIT 1")
     suspend fun getShop(shopId: String): ShopEntity?
 
@@ -399,6 +411,16 @@ interface AuditAndSyncDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAudit(log: AuditLogEntity)
+
+    @Query("""
+        SELECT
+            (SELECT COUNT(*) FROM products WHERE shopId = :shopId AND syncStatus = 'PENDING') +
+            (SELECT COUNT(*) FROM customers WHERE shopId = :shopId AND syncStatus = 'PENDING') +
+            (SELECT COUNT(*) FROM sales WHERE shopId = :shopId AND syncStatus = 'PENDING') +
+            (SELECT COUNT(*) FROM expenses WHERE shopId = :shopId AND syncStatus = 'PENDING') +
+            (SELECT COUNT(*) FROM shops WHERE id = :shopId AND syncStatus = 'PENDING')
+    """)
+    fun observePendingCountForShop(shopId: String): Flow<Int>
 
     @Query("""
         SELECT

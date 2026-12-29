@@ -54,6 +54,74 @@ class LankaPosRepository(val db: LankaPosDatabase) {
         return shop
     }
 
+    /**
+     * Resolves and activates the strictly isolated local shop workspace for [targetUid]
+     * (blank = offline guest). Never exposes another Gmail account's shops or data.
+     */
+    suspend fun ensureWorkspaceForAccount(
+        targetUid: String,
+        displayName: String,
+        email: String,
+        lastSignedInUid: String,
+        rememberedShopIdForTarget: String
+    ): ShopEntity {
+        val uid = targetUid.trim()
+        val now = System.currentTimeMillis()
+        lateinit var resolvedShop: ShopEntity
+        db.withTransaction {
+            val allLocal = db.shopDao().getAllShopsNow()
+            val decision = com.lankapos.app.core.AccountIsolation.resolveWorkspace(
+                targetUid = uid,
+                allLocalShops = allLocal.map { com.lankapos.app.core.AccountIsolation.ShopOwnershipSummary(it.id, it.ownerUid) },
+                lastSignedInUid = lastSignedInUid,
+                rememberedShopIdForTarget = rememberedShopIdForTarget
+            )
+            when (decision) {
+                is com.lankapos.app.core.AccountIsolation.WorkspaceResolution.UseExistingShop -> {
+                    if (decision.claimUnownedForUid && uid.isNotEmpty()) {
+                        db.shopDao().claimUnownedShops(uid)
+                    }
+                    resolvedShop = db.shopDao().getShop(decision.shopId)
+                        ?: db.shopDao().getShopsForOwner(uid).first()
+                }
+                is com.lankapos.app.core.AccountIsolation.WorkspaceResolution.CreateIsolatedShop -> {
+                    val ownName = if (uid.isNotEmpty()) {
+                        displayName.trim().ifBlank { email.substringBefore('@').trim() }.ifBlank { "My BILLQIVA Shop" }
+                    } else {
+                        "My BILLQIVA Shop"
+                    }
+                    val freshShop = ShopEntity(
+                        id = decision.newShopId,
+                        name = ownName.take(120),
+                        businessType = "Grocery & Retail",
+                        currency = Money.DEFAULT_CURRENCY,
+                        timeZone = Money.DEFAULT_TIMEZONE,
+                        dateFormat = Money.DEFAULT_DATE_FORMAT,
+                        invoicePrefix = "INV",
+                        taxEnabled = false,
+                        taxRate = 0.0,
+                        ownerUid = decision.ownerUid,
+                        activeBranchId = "main_${decision.newShopId}",
+                        updatedAt = now,
+                        syncStatus = SyncStatus.PENDING
+                    )
+                    db.shopDao().upsert(freshShop)
+                    db.branchDao().upsert(
+                        BranchEntity(
+                            id = "main_${decision.newShopId}",
+                            shopId = freshShop.id,
+                            name = "Main Branch",
+                            isDefault = true,
+                            updatedAt = now
+                        )
+                    )
+                    resolvedShop = freshShop
+                }
+            }
+        }
+        return resolvedShop
+    }
+
     suspend fun findProductByBarcode(shopId: String, code: String): ProductEntity? {
         val clean = code.trim()
         if (clean.isEmpty()) return null

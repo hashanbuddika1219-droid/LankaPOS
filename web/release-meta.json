@@ -1,9 +1,9 @@
 {
   "app": "ZELVO",
-  "version": "1.16.0",
-  "versionCode": 30,
-  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.16.0/ZELVO.apk",
+  "version": "1.16.1",
+  "versionCode": 31,
+  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.16.1/ZELVO.apk",
   "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
-  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.16.0",
-  "notes": "v1.16.0: Auto-Calculated Attendance (auto Shift detection including 3-shift & overnight, auto Present/Late/Half-Day/Worked Hours/OT & Rules) + Full Itemized Purchase Orders (view items, search by item, Pay PO Due, Return/Cancel PO, PDF/Share, auto cost sync) + Bills item preview & Expenses search."
+  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.16.1",
+  "notes": "v1.16.1: Strict Per-Gmail Account Data Isolation (each Gmail account has its own private shops, inventory, bills, POs & attendance; zero cross-account data leaks; zero data loss on app updates & multi-device cloud restore)."
 }

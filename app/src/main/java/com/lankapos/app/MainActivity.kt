@@ -165,8 +165,12 @@ private fun ZelvoRoot(vm: MainViewModel) {
         }
     }
 
-    val curShop = shop
-    if (curShop == null || authSkippedOffline == null) {
+    LaunchedEffect(currentUser?.uid) {
+        tab = 0
+        moreRoute = MoreRoute.HUB
+    }
+
+    if (authSkippedOffline == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = BrandBlue) }
         return
     }
@@ -192,6 +196,12 @@ private fun ZelvoRoot(vm: MainViewModel) {
                 },
                 onNotify = vm::notify
             )
+            return@CompositionLocalProvider
+        }
+
+        val curShop = shop
+        if (curShop == null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = BrandBlue) }
             return@CompositionLocalProvider
         }
 

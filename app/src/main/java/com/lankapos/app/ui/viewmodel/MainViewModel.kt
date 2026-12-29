@@ -10,6 +10,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.lankapos.app.BuildConfig
 import com.lankapos.app.LankaPosApp
+import com.lankapos.app.core.AccountIsolation
 import com.lankapos.app.core.AppUpdateInfo
 import com.lankapos.app.core.AppUpdateManager
 import com.lankapos.app.core.AppUpdateUtils
@@ -298,14 +299,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .map<Boolean, Boolean?> { it }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val syncState: StateFlow<CloudSyncState> = sync.state
-    val pendingSyncCount: StateFlow<Int> = db.auditAndSyncDao().observePendingCount()
+    val activeShopId = prefs.activeShopIdFlow.stateIn(viewModelScope, SharingStarted.Eagerly, "default_shop")
+    val pendingSyncCount: StateFlow<Int> = activeShopId
+        .flatMapLatest { db.auditAndSyncDao().observePendingCountForShop(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
-    val allShops = db.shopDao().observeShops().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    val activeShopId = prefs.activeShopIdFlow.stateIn(viewModelScope, SharingStarted.Eagerly, "default_shop")
-    val activeShop: StateFlow<ShopEntity?> = activeShopId
-        .flatMapLatest { db.shopDao().observeShop(it) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val allShops: StateFlow<List<ShopEntity>> = currentUser
+        .flatMapLatest { user -> db.shopDao().observeShopsForOwner(user?.uid.orEmpty()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val activeShop: StateFlow<ShopEntity?> = combine(activeShopId, currentUser) { sid, user ->
+        sid to user?.uid.orEmpty()
+    }.flatMapLatest { (sid, uid) ->
+        db.shopDao().observeShop(sid).map { shop ->
+            if (shop != null && AccountIsolation.canAccessShop(uid, shop.ownerUid)) shop else null
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val _faceProfiles = MutableStateFlow<List<FaceProfileRecord>>(emptyList())
     val faceProfiles: StateFlow<List<FaceProfileRecord>> = _faceProfiles.asStateFlow()
@@ -540,13 +548,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            val shop = repo.ensureDefaultShop()
             val curUser = firebaseAuth?.currentUser?.toCloudUserInfo()
+            val shop = activateWorkspaceForUser(curUser, tryCloudRestore = curUser != null)
             if (curUser != null) {
                 startUserRegistryPresence(curUser)
                 if (shop.autoSyncEnabled) {
                     delay(1200L)
-                    syncCloudNow(silent = true)
+                    syncCloudNow(silent = true, shopIdOverride = shop.id)
                 }
             }
             delay(2500L)
@@ -821,6 +829,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         shopOverride: ShopEntity? = null
     ) {
         var shop = shopOverride ?: db.shopDao().getShop(activeShopId.value) ?: activeShop.value ?: return
+        // HARD MULTI-ACCOUNT GUARD: never push another account's shop to this user's registry!
+        if (!AccountIsolation.canAccessShop(user.uid, shop.ownerUid)) return
         // Placeholder shop name -> use the signed-in registrant's own name (never the admin's).
         if (shop.name.isBlank() || shop.name.trim() == "My BILLQIVA Shop" || shop.name.trim() == "My ZELVO Shop") {
             val ownName = user.displayName.trim()
@@ -828,6 +838,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (ownName.isNotBlank()) {
                 shop = shop.copy(
                     name = ownName.take(120),
+                    ownerUid = user.uid,
                     updatedAt = System.currentTimeMillis(),
                     syncStatus = SyncStatus.PENDING
                 )
@@ -1015,9 +1026,63 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun lockNow() { _isLocked.value = true }
     fun clearUnknownBarcode() { _unknownBarcode.value = null }
 
+    /**
+     * Switches the active Room workspace to the strictly isolated shop(s) owned by [user]
+     * (or unowned offline guest workspace when [user] is null).
+     * Guarantees zero cross-account data leakage AND zero data loss on app updates.
+     */
+    private suspend fun activateWorkspaceForUser(
+        user: CloudUserInfo?,
+        tryCloudRestore: Boolean = false
+    ): ShopEntity {
+        val uid = user?.uid.orEmpty()
+        val lastUid = prefs.getLastSignedInUid()
+        var rememberedShop = prefs.getLastActiveShopForUid(uid)
+
+        // If a signed-in Gmail user has no local shops yet, check Firestore first so multi-device restore works!
+        if (uid.isNotBlank() && tryCloudRestore) {
+            val localOwned = db.shopDao().getShopsForOwner(uid)
+            if (localOwned.isEmpty()) {
+                val restoredId = runCatching { sync.restoreAccountShopsFromCloud(uid) }.getOrNull()
+                if (!restoredId.isNullOrBlank()) {
+                    rememberedShop = restoredId
+                }
+            }
+        }
+
+        val resolved = repo.ensureWorkspaceForAccount(
+            targetUid = uid,
+            displayName = user?.displayName.orEmpty(),
+            email = user?.email.orEmpty(),
+            lastSignedInUid = lastUid,
+            rememberedShopIdForTarget = rememberedShop
+        )
+
+        prefs.setActiveShopId(resolved.id)
+        prefs.setLastActiveShopForUid(uid, resolved.id)
+        if (uid.isNotBlank()) {
+            if (lastUid.isNotBlank() && lastUid != uid) {
+                prefs.resetDeltaPullCursors()
+                prefs.setLastSyncMs(0L)
+            }
+            prefs.setLastSignedInUid(uid)
+        }
+        _cart.value = CartState()
+        _activeStaff.value = null
+        _posSearch.value = ""
+        _invSearch.value = ""
+        _barcodeSearch.value = ""
+        _unknownBarcode.value = null
+        _lastScanFeedback.value = null
+        return resolved
+    }
+
     fun skipAuthOffline() {
         _showLoginGate.value = false
-        viewModelScope.launch { prefs.setAuthSkippedOffline(true) }
+        viewModelScope.launch {
+            activateWorkspaceForUser(null, tryCloudRestore = false)
+            prefs.setAuthSkippedOffline(true)
+        }
     }
 
     fun openLoginGate() { _showLoginGate.value = true }
@@ -1030,37 +1095,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             prefs.recordSignInTime(System.currentTimeMillis())
             prefs.setAuthSkippedOffline(true)
+            val shop = activateWorkspaceForUser(user, tryCloudRestore = user != null)
             if (user != null) {
-                pushHeartbeatOnce(user, isOnline = true)
+                pushHeartbeatOnce(user, isOnline = true, shopOverride = shop)
                 startUserRegistryPresence(user)
-            }
-            if (activeShop.value?.autoSyncEnabled != false) {
-                syncCloudNow(silent = false)
+                if (shop.autoSyncEnabled) {
+                    syncCloudNow(silent = false, shopIdOverride = shop.id)
+                }
             }
         }
     }
 
     fun signOut(context: Context, openWelcomeAfter: Boolean = true) {
-        val prevUid = _currentUser.value?.uid
+        val prevUid = _currentUser.value?.uid.orEmpty()
         presenceJob?.cancel()
+        autoSyncJob?.cancel()
         registry.stopWatchingUser()
         registry.stopWatchingAllShopsForAdmin()
         viewModelScope.launch {
-            if (!prevUid.isNullOrBlank()) {
+            if (prevUid.isNotBlank()) {
+                // Lock any legacy unowned shops to the signing-out Gmail account BEFORE clearing auth
+                // so the next Gmail account signing in on this phone can NEVER see them!
+                val lastUid = prefs.getLastSignedInUid()
+                val allLocal = db.shopDao().getAllShopsNow()
+                val otherAccountOwns = allLocal.any { it.ownerUid.isNotBlank() && it.ownerUid != prevUid }
+                if (!otherAccountOwns && (lastUid.isBlank() || lastUid == prevUid)) {
+                    db.shopDao().claimUnownedShops(prevUid)
+                }
+                prefs.setLastSignedInUid(prevUid)
+                prefs.setLastActiveShopForUid(prevUid, activeShopId.value)
                 registry.markOffline(prevUid)
             }
             firebaseAuth?.signOut()
             _currentUser.value = null
+            _cart.value = CartState()
+            _activeStaff.value = null
+            _isLocked.value = false
             prefs.clearCachedAccess()
             prefs.resetDeltaPullCursors()
+            prefs.setLastSyncMs(0L)
             runCatching {
                 CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
             }
             if (openWelcomeAfter) {
                 prefs.setAuthSkippedOffline(false)
                 _showLoginGate.value = true
+            } else {
+                activateWorkspaceForUser(null, tryCloudRestore = false)
             }
-            notify("Signed out — local shop data kept safe")
+            notify("Signed out — account data safely isolated ✓")
         }
     }
 
@@ -1739,8 +1822,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateShop(updated: ShopEntity) {
+        val currentUid = _currentUser.value?.uid.orEmpty()
         viewModelScope.launch {
-            val saved = updated.copy(updatedAt = System.currentTimeMillis(), syncStatus = SyncStatus.PENDING)
+            val saved = updated.copy(
+                ownerUid = updated.ownerUid.ifBlank { currentUid },
+                updatedAt = System.currentTimeMillis(),
+                syncStatus = SyncStatus.PENDING
+            )
             db.shopDao().upsert(saved)
             notify("Saved")
             scheduleAutoSync()
@@ -1751,6 +1839,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun createNewShop(name: String, type: String, phone: String) {
         val newId = "shop_${UUID.randomUUID().toString().take(10)}"
         val now = System.currentTimeMillis()
+        val currentUid = _currentUser.value?.uid.orEmpty()
         val cleanType = type.trim().ifBlank { BusinessProfileCatalog.DEFAULT_PROFILE.displayName }
         val profile = BusinessProfileCatalog.resolve(cleanType)
         viewModelScope.launch {
@@ -1761,11 +1850,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 phone = phone.trim(),
                 invoicePrefix = profile.defaultInvoicePrefix,
                 receiptFooter = profile.defaultReceiptFooter,
+                ownerUid = currentUid,
+                activeBranchId = "main_$newId",
                 updatedAt = now
             )
             db.shopDao().upsert(createdShop)
             db.branchDao().upsert(BranchEntity("main_$newId", newId, "Main Branch", isDefault = true, updatedAt = now))
             prefs.setActiveShopId(newId)
+            prefs.setLastActiveShopForUid(currentUid, newId)
             _cart.value = CartState()
             notify("${profile.iconEmoji} Created ${name.trim()} (${profile.displayName})")
             scheduleAutoSync()
@@ -1774,6 +1866,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateShopBusinessType(shop: ShopEntity, newBusinessType: String) {
+        val currentUid = _currentUser.value?.uid.orEmpty()
         val cleanType = newBusinessType.trim().ifBlank { BusinessProfileCatalog.DEFAULT_PROFILE.displayName }
         val oldProfile = BusinessProfileCatalog.resolve(shop.businessType)
         val newProfile = BusinessProfileCatalog.resolve(cleanType)
@@ -1788,6 +1881,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 businessType = newProfile.displayName,
                 invoicePrefix = updatedPrefix,
                 receiptFooter = updatedFooter,
+                ownerUid = shop.ownerUid.ifBlank { currentUid },
                 updatedAt = System.currentTimeMillis(),
                 syncStatus = SyncStatus.PENDING
             )
@@ -1800,13 +1894,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun switchShop(shopId: String) {
+        val currentUid = _currentUser.value?.uid.orEmpty()
         viewModelScope.launch {
+            val switched = db.shopDao().getShop(shopId) ?: return@launch
+            if (!AccountIsolation.canAccessShop(currentUid, switched.ownerUid)) return@launch
             prefs.setActiveShopId(shopId)
+            prefs.setLastActiveShopForUid(currentUid, shopId)
             _cart.value = CartState()
-            val switched = db.shopDao().getShop(shopId)
-            if (switched != null) {
-                _currentUser.value?.let { pushHeartbeatOnce(it, isOnline = isInForeground, shopOverride = switched) }
-            }
+            _currentUser.value?.let { pushHeartbeatOnce(it, isOnline = isInForeground, shopOverride = switched) }
         }
     }
 
@@ -2962,8 +3057,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun syncCloudNow(silent: Boolean = false) {
-        val shopId = activeShopId.value
+    fun syncCloudNow(silent: Boolean = false, shopIdOverride: String? = null) {
+        val shopId = shopIdOverride?.takeIf { it.isNotBlank() } ?: activeShopId.value
         val allowSync = isSuperAdmin.value || shopAccessState.value.cloudSyncAllowed
         viewModelScope.launch {
             sync.syncNow(shopId, allowCloudSync = allowSync)

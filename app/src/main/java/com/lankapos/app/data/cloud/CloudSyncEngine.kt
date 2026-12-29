@@ -35,6 +35,79 @@ class CloudSyncEngine(
     )
     val state: StateFlow<CloudSyncState> = _state.asStateFlow()
 
+    /**
+     * Discovers any existing shops stored in Firestore under `users/{uid}/shops` for the signed-in
+     * account and restores missing shop profiles locally (safely isolating IDs if a legacy
+     * `default_shop` ID belongs to a different local account on this phone).
+     * Returns the preferred restored local shopId if a remote shop was found.
+     */
+    suspend fun restoreAccountShopsFromCloud(uid: String): String? = withContext(Dispatchers.IO) {
+        if (uid.isBlank()) return@withContext null
+        val fs = FirebaseBootstrap.firestoreOrNull(context) ?: return@withContext null
+        val remoteSnaps = runCatching {
+            fs.collection("users").document(uid).collection("shops").get().await()
+        }.getOrNull() ?: return@withContext null
+        if (remoteSnaps.isEmpty) return@withContext null
+
+        var preferredShopId: String? = null
+        val now = System.currentTimeMillis()
+        for (doc in remoteSnaps.documents) {
+            val remoteId = doc.getString("id")?.takeIf { it.isNotBlank() } ?: doc.id
+            val existingAtRemoteId = db.shopDao().getShop(remoteId)
+            val localId = com.lankapos.app.core.AccountIsolation.resolveRemoteShopLocalId(
+                remoteShopId = remoteId,
+                uid = uid,
+                existingOwnerOfRemoteId = existingAtRemoteId?.ownerUid
+            )
+            val existingLocal = db.shopDao().getShop(localId)
+            if (existingLocal == null) {
+                val restored = ShopEntity(
+                    id = localId,
+                    name = doc.getString("name")?.takeIf { it.isNotBlank() } ?: "My BILLQIVA Shop",
+                    businessType = doc.getString("businessType")?.takeIf { it.isNotBlank() } ?: "Grocery & Retail",
+                    address = doc.getString("address").orEmpty(),
+                    phone = doc.getString("phone").orEmpty(),
+                    brn = doc.getString("brn").orEmpty(),
+                    tin = doc.getString("tin").orEmpty(),
+                    currency = doc.getString("currency")?.takeIf { it.isNotBlank() } ?: "LKR",
+                    timeZone = doc.getString("timeZone")?.takeIf { it.isNotBlank() } ?: "Asia/Colombo",
+                    invoicePrefix = doc.getString("invoicePrefix")?.takeIf { it.isNotBlank() } ?: "INV",
+                    lastBillNumber = (doc.getLong("lastBillNumber") ?: 0L).coerceAtLeast(0L),
+                    taxEnabled = doc.getBoolean("taxEnabled") ?: false,
+                    taxRate = doc.getDouble("taxRate") ?: 0.0,
+                    headerNote = doc.getString("headerNote").orEmpty(),
+                    headerAlign = doc.getString("headerAlign") ?: "CENTER",
+                    logoSize = doc.getString("logoSize") ?: "MEDIUM",
+                    receiptFontSize = doc.getString("receiptFontSize") ?: "NORMAL",
+                    receiptFooter = doc.getString("receiptFooter") ?: "Thank you! Come again.",
+                    paperWidthMm = doc.getLong("paperWidthMm")?.toInt()?.takeIf { it == 58 || it == 80 } ?: 0,
+                    showLogo = doc.getBoolean("showLogo") ?: true,
+                    showAddress = doc.getBoolean("showAddress") ?: true,
+                    showPhone = doc.getBoolean("showPhone") ?: true,
+                    showBrn = doc.getBoolean("showBrn") ?: false,
+                    showTin = doc.getBoolean("showTin") ?: false,
+                    showDateTime = doc.getBoolean("showDateTime") ?: true,
+                    showCashier = doc.getBoolean("showCashier") ?: true,
+                    showCustomer = doc.getBoolean("showCustomer") ?: true,
+                    showDiscounts = doc.getBoolean("showDiscounts") ?: true,
+                    showPaymentBreakdown = doc.getBoolean("showPaymentBreakdown") ?: true,
+                    showBarcode = doc.getBoolean("showBarcode") ?: true,
+                    showAppBranding = doc.getBoolean("showAppBranding") ?: true,
+                    ownerUid = uid,
+                    activeBranchId = "main_$localId",
+                    updatedAt = doc.getLong("updatedAt") ?: now,
+                    syncStatus = SyncStatus.SYNCED
+                )
+                db.shopDao().upsert(restored)
+                db.branchDao().upsert(
+                    BranchEntity(id = "main_$localId", shopId = localId, name = "Main Branch", isDefault = true, updatedAt = now)
+                )
+            }
+            if (preferredShopId == null) preferredShopId = localId
+        }
+        preferredShopId
+    }
+
     suspend fun syncNow(shopId: String, allowCloudSync: Boolean = true): Result<Int> = withContext(Dispatchers.IO) {
         if (!allowCloudSync) {
             _state.value = CloudSyncState.Error("Cloud sync disabled by admin")
@@ -51,13 +124,21 @@ class CloudSyncEngine(
             _state.value = CloudSyncState.Idle
             return@withContext Result.failure(IllegalStateException("Sign in under More → Cloud Account & Sync first."))
         }
+        // HARD MULTI-ACCOUNT ISOLATION GUARD: never sync a shop owned by a different Gmail account!
+        val localShopCheck = db.shopDao().getShop(shopId)
+        if (localShopCheck != null && !com.lankapos.app.core.AccountIsolation.canAccessShop(uid, localShopCheck.ownerUid)) {
+            _state.value = CloudSyncState.Idle
+            return@withContext Result.failure(IllegalStateException("Shop belongs to a different account — sync blocked for safety."))
+        }
         _state.value = CloudSyncState.Syncing("Syncing local & cloud data...")
         try {
             var count = 0
-            val shopRef = fs.collection("users").document(uid).collection("shops").document(shopId)
+            // Strip local collision prefix (`u_<uidPrefix>_`) when mapping back to Firestore doc ID
+            val remoteShopDocId = Regex("^u_[A-Za-z0-9]{1,10}_(.+)$").find(shopId)?.groupValues?.getOrNull(1) ?: shopId
+            val shopRef = fs.collection("users").document(uid).collection("shops").document(remoteShopDocId)
 
             // 1. Sync shop profile + receipt customization settings
-            val shop = db.shopDao().getShop(shopId)
+            val shop = localShopCheck
             val remoteShopSnap = runCatching { shopRef.get().await() }.getOrNull()
             val remoteShopUpdated = remoteShopSnap?.getLong("updatedAt") ?: 0L
             if (shop != null && remoteShopSnap != null && remoteShopSnap.exists() && remoteShopUpdated > shop.updatedAt) {
@@ -92,6 +173,7 @@ class CloudSyncEngine(
                     showPaymentBreakdown = remoteShopSnap.getBoolean("showPaymentBreakdown") ?: shop.showPaymentBreakdown,
                     showBarcode = remoteShopSnap.getBoolean("showBarcode") ?: shop.showBarcode,
                     showAppBranding = remoteShopSnap.getBoolean("showAppBranding") ?: shop.showAppBranding,
+                    ownerUid = uid,
                     updatedAt = remoteShopUpdated,
                     syncStatus = SyncStatus.SYNCED
                 )

@@ -71,6 +71,8 @@ class AppPreferences(private val context: Context) {
         val ATT_HALF_DAY_LATE_MIN = stringPreferencesKey("att_half_day_late_min")
         val ATT_MIN_FULL_PCT = stringPreferencesKey("att_min_full_pct")
         val ATT_OT_GRACE_MIN = stringPreferencesKey("att_ot_grace_min")
+        // Multi-account workspace isolation tracking
+        val LAST_SIGNED_IN_UID = stringPreferencesKey("last_signed_in_uid")
     }
 
     val languageFlow: Flow<AppLanguage> = context.lankaDataStore.data.map {
@@ -292,6 +294,23 @@ class AppPreferences(private val context: Context) {
             prefs[Keys.ATT_MIN_FULL_PCT] = rules.minFullDayWorkPercent.coerceIn(30, 90).toString()
             prefs[Keys.ATT_OT_GRACE_MIN] = rules.otGraceMinutes.coerceIn(5, 90).toString()
         }
+    }
+
+    suspend fun getLastSignedInUid(): String =
+        context.lankaDataStore.data.first()[Keys.LAST_SIGNED_IN_UID] ?: ""
+
+    suspend fun setLastSignedInUid(uid: String) {
+        context.lankaDataStore.edit { it[Keys.LAST_SIGNED_IN_UID] = uid.trim() }
+    }
+
+    private fun activeShopKeyForUid(uid: String) =
+        stringPreferencesKey("active_shop_for_${uid.trim().ifBlank { "offline_guest" }.take(36)}")
+
+    suspend fun getLastActiveShopForUid(uid: String): String =
+        context.lankaDataStore.data.first()[activeShopKeyForUid(uid)] ?: ""
+
+    suspend fun setLastActiveShopForUid(uid: String, shopId: String) {
+        context.lankaDataStore.edit { it[activeShopKeyForUid(uid)] = shopId.trim() }
     }
 }
 
