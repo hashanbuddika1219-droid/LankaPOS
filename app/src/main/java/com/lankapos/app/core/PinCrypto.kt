@@ -68,3 +68,44 @@ object PinCrypto {
         java.util.Base64.getDecoder().decode(raw)
     }
 }
+
+/**
+ * Pure, JVM-testable exponential PIN brute-force lockout policy persisted in DataStore
+ * so force-closing and relaunching the app cannot bypass cooldown protection.
+ */
+object PinLockoutPolicy {
+    const val FIRST_LOCKOUT_THRESHOLD = 5
+    const val AUTO_LOCK_BACKGROUND_MS = 60_000L
+
+    /** Returns lockout duration in seconds for the given cumulative failed attempt count. */
+    fun lockoutDurationSeconds(failCount: Int): Int = when {
+        failCount >= 10 -> 300
+        failCount >= 8 -> 120
+        failCount >= FIRST_LOCKOUT_THRESHOLD -> 30
+        else -> 0
+    }
+
+    /** Returns the next lockout deadline epoch millis (0L if no lockout yet). */
+    fun computeLockoutUntilMs(failCount: Int, nowMs: Long): Long {
+        val sec = lockoutDurationSeconds(failCount)
+        return if (sec > 0) nowMs + sec * 1000L else 0L
+    }
+
+    /** Returns remaining lockout seconds (>= 0). */
+    fun remainingSeconds(lockoutUntilMs: Long, nowMs: Long): Int {
+        if (lockoutUntilMs <= nowMs) return 0
+        return (((lockoutUntilMs - nowMs) + 999L) / 1000L).toInt().coerceAtLeast(1)
+    }
+
+    fun isLockedOut(lockoutUntilMs: Long, nowMs: Long): Boolean = lockoutUntilMs > nowMs
+
+    fun shouldAutoLockOnReturn(
+        lockEnabled: Boolean,
+        hasAnyPin: Boolean,
+        backgroundedAtMs: Long,
+        nowMs: Long
+    ): Boolean {
+        if (!lockEnabled || !hasAnyPin || backgroundedAtMs <= 0L) return false
+        return (nowMs - backgroundedAtMs) >= AUTO_LOCK_BACKGROUND_MS
+    }
+}

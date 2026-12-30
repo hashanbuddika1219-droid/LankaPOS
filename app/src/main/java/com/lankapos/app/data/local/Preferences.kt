@@ -73,6 +73,9 @@ class AppPreferences(private val context: Context) {
         val ATT_OT_GRACE_MIN = stringPreferencesKey("att_ot_grace_min")
         // Multi-account workspace isolation tracking
         val LAST_SIGNED_IN_UID = stringPreferencesKey("last_signed_in_uid")
+        // Persistent PIN brute-force lockout state (survives force-stop/restart)
+        val PIN_FAIL_COUNT = longPreferencesKey("pin_fail_count")
+        val PIN_LOCKOUT_UNTIL_MS = longPreferencesKey("pin_lockout_until_ms")
     }
 
     val languageFlow: Flow<AppLanguage> = context.lankaDataStore.data.map {
@@ -84,6 +87,8 @@ class AppPreferences(private val context: Context) {
     val lockEnabledFlow: Flow<Boolean> = context.lankaDataStore.data.map { it[Keys.LOCK_ENABLED] ?: false }
     val ownerPinHashFlow: Flow<String> = context.lankaDataStore.data.map { it[Keys.OWNER_PIN_HASH] ?: "" }
     val ownerPinSaltFlow: Flow<String> = context.lankaDataStore.data.map { it[Keys.OWNER_PIN_SALT] ?: "" }
+    val pinFailCountFlow: Flow<Int> = context.lankaDataStore.data.map { (it[Keys.PIN_FAIL_COUNT] ?: 0L).toInt().coerceAtLeast(0) }
+    val pinLockoutUntilMsFlow: Flow<Long> = context.lankaDataStore.data.map { (it[Keys.PIN_LOCKOUT_UNTIL_MS] ?: 0L).coerceAtLeast(0L) }
     val lastSyncMsFlow: Flow<Long> = context.lankaDataStore.data.map { it[Keys.LAST_SYNC_MS] ?: 0L }
     val authSkippedOfflineFlow: Flow<Boolean> = context.lankaDataStore.data.map { it[Keys.AUTH_SKIPPED_OFFLINE] ?: false }
     val printerWorkModeFlow: Flow<String> = context.lankaDataStore.data.map { it[Keys.PRINTER_WORK_MODE] ?: "AUTO" }
@@ -163,6 +168,22 @@ class AppPreferences(private val context: Context) {
             it[Keys.OWNER_PIN_HASH] = hash
             it[Keys.OWNER_PIN_SALT] = salt
             it[Keys.LOCK_ENABLED] = true
+            it[Keys.PIN_FAIL_COUNT] = 0L
+            it[Keys.PIN_LOCKOUT_UNTIL_MS] = 0L
+        }
+    }
+
+    suspend fun savePinLockoutState(failCount: Int, lockoutUntilMs: Long) {
+        context.lankaDataStore.edit {
+            it[Keys.PIN_FAIL_COUNT] = failCount.coerceAtLeast(0).toLong()
+            it[Keys.PIN_LOCKOUT_UNTIL_MS] = lockoutUntilMs.coerceAtLeast(0L)
+        }
+    }
+
+    suspend fun clearPinLockoutState() {
+        context.lankaDataStore.edit {
+            it[Keys.PIN_FAIL_COUNT] = 0L
+            it[Keys.PIN_LOCKOUT_UNTIL_MS] = 0L
         }
     }
 

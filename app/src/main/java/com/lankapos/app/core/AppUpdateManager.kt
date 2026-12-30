@@ -33,7 +33,8 @@ data class AppUpdateInfo(
     val patchUrl: String = "",
     val patchSizeBytes: Long = 0L,
     val fullApkSizeBytes: Long = 0L,
-    val selectedAbi: String = "universal"
+    val selectedAbi: String = "universal",
+    val expectedApkSha256: String = ""
 ) {
     val isDeltaPatch: Boolean get() = patchUrl.isNotBlank() && patchSizeBytes > 0L
     val effectiveDownloadBytes: Long get() = if (isDeltaPatch) patchSizeBytes else apkSizeBytes
@@ -44,6 +45,20 @@ data class AppUpdateInfo(
  * Pure, JVM-testable version comparison and release payload parser for ZELVO Auto-Update.
  */
 object AppUpdateUtils {
+    /** Validates that an update or manifest URL uses strict HTTPS (blocks HTTP downgrade / MITM). */
+    fun isHttpsUrl(urlStr: String): Boolean = runCatching {
+        URL(urlStr.trim()).protocol.equals("https", ignoreCase = true)
+    }.getOrDefault(false)
+
+    /** Constant-time-safe SHA-256 hex digest comparison (returns true if expected is blank or exact match). */
+    fun matchesExpectedSha256(actualSha256: String?, expectedSha256: String?): Boolean {
+        val exp = expectedSha256?.trim()?.lowercase().orEmpty()
+        if (exp.isBlank()) return true
+        val act = actualSha256?.trim()?.lowercase().orEmpty()
+        if (act.length != 64 || exp.length != 64) return false
+        return MessageDigest.isEqual(act.toByteArray(Charsets.UTF_8), exp.toByteArray(Charsets.UTF_8))
+    }
+
     /**
      * Compares two semantic version strings (e.g. "1.9.2" vs "1.10.0", tolerating leading "v" and suffixes).
      * Returns negative if a < b, 0 if equal, positive if a > b.
@@ -134,16 +149,19 @@ object AppUpdateUtils {
         var bestAbi = baseInfo.selectedAbi
         var bestApkUrl = baseInfo.apkUrl
         var bestApkSize = baseInfo.apkSizeBytes
+        var bestApkSha = baseInfo.expectedApkSha256
         if (apksObj != null) {
             val preferredAbis = supportedAbis + "universal"
             for (abi in preferredAbis) {
                 val entry = apksObj.optJSONObject(abi) ?: continue
                 val url = entry.optString("url").trim()
                 val size = entry.optLong("size", 0L).coerceAtLeast(0L)
+                val sha = entry.optString("sha256").trim()
                 if (url.isNotBlank()) {
                     bestAbi = abi
                     bestApkUrl = url
                     bestApkSize = size
+                    if (sha.length == 64) bestApkSha = sha
                     break
                 }
             }
@@ -153,6 +171,7 @@ object AppUpdateUtils {
         var matchedPatchUrl = ""
         var matchedPatchSize = 0L
         var matchedTargetSize = bestApkSize
+        var matchedTargetSha = bestApkSha
         if (!installedApkSha256.isNullOrBlank()) {
             val patchesArr = obj.optJSONArray("patches")
             if (patchesArr != null) {
@@ -164,12 +183,14 @@ object AppUpdateUtils {
                     val pUrl = p.optString("patchUrl").trim()
                     val pSize = p.optLong("patchSize", 0L)
                     val pTargetSize = p.optLong("targetSize", 0L)
+                    val pTargetSha = p.optString("targetSha256").trim()
                     val abiCompatible = pAbi == "universal" || pAbi in supportedAbis
                     if (abiCompatible && pBase.equals(installedApkSha256, ignoreCase = true) && pUrl.isNotBlank() && pSize in 1L until smallestPatch) {
                         smallestPatch = pSize
                         matchedPatchUrl = pUrl
                         matchedPatchSize = pSize
                         if (pTargetSize > 0L) matchedTargetSize = pTargetSize
+                        if (pTargetSha.length == 64) matchedTargetSha = pTargetSha
                     }
                 }
             }
@@ -181,7 +202,8 @@ object AppUpdateUtils {
             fullApkSizeBytes = if (matchedTargetSize > 0L) matchedTargetSize else bestApkSize,
             patchUrl = matchedPatchUrl,
             patchSizeBytes = matchedPatchSize,
-            selectedAbi = bestAbi
+            selectedAbi = bestAbi,
+            expectedApkSha256 = matchedTargetSha
         )
     }.getOrDefault(baseInfo)
 
@@ -356,7 +378,7 @@ object AppUpdateManager {
 
             // Reuse already downloaded & verified APK (e.g., right after user grants Unknown Sources permission)
             if (finalFile.exists() && finalFile.length() > 1_000_000L) {
-                if (verifyDownloadedApk(context, finalFile).isSuccess) {
+                if (verifyDownloadedApk(context, finalFile, info.expectedApkSha256).isSuccess) {
                     onProgress(finalFile.length(), finalFile.length())
                     return@runCatching finalFile
                 } else {
@@ -377,7 +399,7 @@ object AppUpdateManager {
                         if (patchFile.exists()) patchFile.delete()
                         streamDownloadToFile(info.patchUrl, info.patchSizeBytes, patchFile, onProgress)
                         ZelvoDeltaPatch.applyPatch(baseApk, patchFile, partFile).getOrThrow()
-                        verifyDownloadedApk(context, partFile).getOrThrow()
+                        verifyDownloadedApk(context, partFile, info.expectedApkSha256).getOrThrow()
                     }
                     runCatching { patchFile.delete() }
                     if (patchAttempt.isSuccess) {
@@ -397,7 +419,7 @@ object AppUpdateManager {
                     partFile.delete()
                     "Downloaded APK is incomplete (${partFile.length()} bytes). Please retry on stable internet."
                 }
-                verifyDownloadedApk(context, partFile).getOrElse { err ->
+                verifyDownloadedApk(context, partFile, info.expectedApkSha256).getOrElse { err ->
                     partFile.delete()
                     throw err
                 }
@@ -459,13 +481,18 @@ object AppUpdateManager {
     }.getOrNull()
 
     /**
-     * Verifies:
+     * Fail-closed cryptographic verification:
      * 1. Valid Android APK archive
      * 2. Same packageName (`com.lankapos.app`)
      * 3. Strictly newer `versionCode` (never downgrades — preserves Room DB & user data!)
-     * 4. Matching signing certificate SHA-256 (guarantees seamless in-place upgrade without uninstall!)
+     * 4. Fail-closed signing certificate SHA-256 check (blocks unsigned/tampered APKs!)
+     * 5. Optional exact APK file SHA-256 verification against published manifest
      */
-    fun verifyDownloadedApk(context: Context, apkFile: File): Result<PackageInfo> = runCatching {
+    fun verifyDownloadedApk(
+        context: Context,
+        apkFile: File,
+        expectedSha256: String = ""
+    ): Result<PackageInfo> = runCatching {
         val pm = context.packageManager
         val archiveInfo = getArchiveInfoCompat(pm, apkFile.absolutePath)
             ?: error("Downloaded file is corrupted or not a valid Android APK.")
@@ -487,10 +514,19 @@ object AppUpdateManager {
 
         val installedCerts = extractCertSha256Set(installedInfo)
         val archiveCerts = extractCertSha256Set(archiveInfo)
-        if (installedCerts.isNotEmpty() && archiveCerts.isNotEmpty()) {
+        require(archiveCerts.isNotEmpty()) {
+            "Security check failed: downloaded APK has no valid signing certificate. Update blocked."
+        }
+        if (installedCerts.isNotEmpty()) {
             val matches = installedCerts.any { it in archiveCerts }
             require(matches) {
                 "Security check failed: APK signature does not match installed BILLQIVA. Update blocked to protect your shop data."
+            }
+        }
+        if (expectedSha256.isNotBlank()) {
+            val actualSha = ZelvoDeltaPatch.sha256Hex(apkFile)
+            require(AppUpdateUtils.matchesExpectedSha256(actualSha, expectedSha256)) {
+                "Security check failed: APK integrity checksum (SHA-256) mismatch. Update blocked."
             }
         }
         archiveInfo
@@ -522,6 +558,7 @@ object AppUpdateManager {
     }
 
     private fun fetchUrlText(urlStr: String): String? = runCatching {
+        require(AppUpdateUtils.isHttpsUrl(urlStr)) { "Only HTTPS metadata URLs are allowed." }
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 7_000
@@ -539,6 +576,7 @@ object AppUpdateManager {
     }.getOrNull()
 
     private fun probeApkLive(urlStr: String): Pair<Boolean, Long> = runCatching {
+        require(AppUpdateUtils.isHttpsUrl(urlStr)) { "Only HTTPS update URLs are allowed." }
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "HEAD"
             instanceFollowRedirects = false

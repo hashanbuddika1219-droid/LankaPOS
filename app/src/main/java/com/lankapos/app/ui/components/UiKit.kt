@@ -6,13 +6,20 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Login
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,8 +28,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -30,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.graphics.Bitmap
+import com.lankapos.app.R
 import com.lankapos.app.core.BarcodeUtils
 import com.lankapos.app.core.MediaStoreHelper
 import com.lankapos.app.core.Money
@@ -303,10 +313,24 @@ fun PosChip(
 
 @Composable
 fun StatusBadge(text: String, fg: Color, bg: Color, modifier: Modifier = Modifier) {
-    Surface(color = bg, shape = RoundedCornerShape(999.dp), modifier = modifier) {
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val useDarkPill = isDark && bg.luminance() > 0.65f
+    val resolvedBg = if (useDarkPill) fg.copy(alpha = 0.16f) else bg
+    val resolvedFg = if (useDarkPill && fg.luminance() < 0.25f) {
+        Color(
+            red = (fg.red + 0.45f).coerceAtMost(1f),
+            green = (fg.green + 0.45f).coerceAtMost(1f),
+            blue = (fg.blue + 0.45f).coerceAtMost(1f),
+            alpha = 1f
+        )
+    } else {
+        fg
+    }
+    val border = if (useDarkPill) BorderStroke(1.dp, resolvedFg.copy(alpha = 0.30f)) else null
+    Surface(color = resolvedBg, border = border, shape = RoundedCornerShape(999.dp), modifier = modifier) {
         Text(
             text = text,
-            color = fg,
+            color = resolvedFg,
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
             maxLines = 1,
             softWrap = false,
@@ -332,6 +356,318 @@ fun NeutralBadge(text: String, modifier: Modifier = Modifier) {
             softWrap = false,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
         )
+    }
+}
+
+/**
+ * Executive 2-row top header shared across Retail POS, Company Attendance, and Tuition dashboards:
+ * - Row 1: Crisp framed Logo + full uncrowded Shop Name (and optional subtitle) on the left;
+ *   symmetric circular Lock button + circular Account Avatar (or Sign In pill) on the right.
+ * - Row 2: Clean horizontally scrollable chip strip (Business Category, Cloud Sync status,
+ *   Owner-only Admin badge, Sales-Rep badge) so nothing ever clips or collides.
+ */
+@Composable
+fun DashboardTopHeader(
+    shopName: String,
+    logoPath: String,
+    businessEmoji: String,
+    businessName: String,
+    onOpenBusinessProfiles: () -> Unit,
+    syncLabel: String,
+    syncDotColor: Color,
+    onSyncClick: (() -> Unit)? = null,
+    isSuperAdmin: Boolean,
+    onOpenAdminPanel: () -> Unit,
+    activeRepCode: String,
+    onOpenRepPortal: () -> Unit,
+    userInitial: String?,
+    signInLabel: String,
+    onAvatarClick: () -> Unit,
+    onOpenSignIn: () -> Unit,
+    onOpenLock: () -> Unit,
+    subtitle: String = "",
+    adminLabel: String = "Admin",
+    avatarMenuContent: @Composable BoxScope.() -> Unit = {}
+) {
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Row 1: Brand Identity + Symmetric Action Icons
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = Color.White,
+                border = BorderStroke(
+                    1.dp,
+                    if (isDark) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                ),
+                shadowElevation = if (isDark) 0.dp else 1.dp,
+                modifier = Modifier.size(44.dp)
+            ) {
+                val logoBmp = rememberCachedBitmap(logoPath, maxPx = 140)
+                if (logoBmp != null) {
+                    Image(
+                        bitmap = logoBmp.asImageBitmap(),
+                        contentDescription = shopName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Image(
+                        painter = painterResource(R.drawable.zelvo_logo),
+                        contentDescription = "BILLQIVA",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = shopName,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.3).sp
+                    ),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (userInitial != null) {
+                    Box {
+                        Surface(
+                            onClick = onAvatarClick,
+                            shape = CircleShape,
+                            color = BrandBlue,
+                            border = BorderStroke(
+                                1.5.dp,
+                                if (isDark) Color(0xFF93C5FD).copy(alpha = 0.55f) else BrandBlueTint
+                            ),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = userInitial,
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                        avatarMenuContent()
+                    }
+                } else {
+                    Surface(
+                        onClick = onOpenSignIn,
+                        shape = RoundedCornerShape(999.dp),
+                        color = BrandBlue
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Login, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            Text(
+                                text = signInLabel,
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    onClick = onOpenLock,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.72f else 0.85f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "Lock",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Row 2: Clean Horizontally Scrollable Status & Role Strip (zero truncation or clipping)
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Business Category Switcher Chip
+            item {
+                val chipBg = if (isDark) Color(0xFF172554).copy(alpha = 0.55f) else BrandBlueSoft
+                val chipBorder = if (isDark) Color(0xFF3B82F6).copy(alpha = 0.38f) else BrandBlueTint
+                val chipFg = if (isDark) Color(0xFFBFDBFE) else BrandBlueDark
+                Surface(
+                    onClick = onOpenBusinessProfiles,
+                    shape = RoundedCornerShape(999.dp),
+                    color = chipBg,
+                    border = BorderStroke(1.dp, chipBorder)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "$businessEmoji $businessName",
+                            color = chipFg,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = chipFg.copy(alpha = 0.8f),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+
+            // Cloud Sync Status Chip
+            if (syncLabel.isNotBlank()) {
+                item {
+                    val syncBg = if (isDark) syncDotColor.copy(alpha = 0.14f) else syncDotColor.copy(alpha = 0.11f)
+                    val syncBorder = syncDotColor.copy(alpha = if (isDark) 0.35f else 0.28f)
+                    val syncFg = if (isDark && syncDotColor.luminance() < 0.35f) {
+                        Color(
+                            red = (syncDotColor.red + 0.32f).coerceAtMost(1f),
+                            green = (syncDotColor.green + 0.32f).coerceAtMost(1f),
+                            blue = (syncDotColor.blue + 0.32f).coerceAtMost(1f),
+                            alpha = 1f
+                        )
+                    } else {
+                        syncDotColor
+                    }
+                    Surface(
+                        onClick = { onSyncClick?.invoke() },
+                        enabled = onSyncClick != null,
+                        shape = RoundedCornerShape(999.dp),
+                        color = syncBg,
+                        border = BorderStroke(1.dp, syncBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .background(syncFg, CircleShape)
+                            )
+                            Text(
+                                text = syncLabel,
+                                color = syncFg,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Owner Super-Admin Quick Access Chip
+            if (isSuperAdmin) {
+                item {
+                    Surface(
+                        onClick = onOpenAdminPanel,
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (isDark) Color(0xFF064E3B).copy(alpha = 0.45f) else Color(0xFF0F172A),
+                        border = BorderStroke(1.dp, Color(0xFF4ADE80).copy(alpha = 0.42f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.AdminPanelSettings,
+                                contentDescription = adminLabel,
+                                tint = Color(0xFF4ADE80),
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = adminLabel,
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Sales Rep Quick Access Chip
+            if (activeRepCode.isNotBlank()) {
+                item {
+                    Surface(
+                        onClick = onOpenRepPortal,
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0xFF065F46),
+                        border = BorderStroke(1.dp, Color(0xFF34D399).copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Badge,
+                                contentDescription = "Sales Rep",
+                                tint = Color(0xFFA7F3D0),
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "#$activeRepCode",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

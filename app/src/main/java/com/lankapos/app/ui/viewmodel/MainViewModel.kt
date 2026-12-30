@@ -26,6 +26,7 @@ import com.lankapos.app.core.FaceIdProfileStore
 import com.lankapos.app.core.FaceProfileRecord
 import com.lankapos.app.core.Money
 import com.lankapos.app.core.PinCrypto
+import com.lankapos.app.core.PinLockoutPolicy
 import com.lankapos.app.core.TuitionHelpers
 import com.lankapos.app.data.CartLine
 import com.lankapos.app.data.cloud.CloudSyncState
@@ -194,6 +195,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var autoSyncJob: Job? = null
     private var presenceJob: Job? = null
     private var isInForeground: Boolean = true
+    private var lastBackgroundedAtMs: Long = 0L
 
     private val _isCheckingOut = MutableStateFlow(false)
     val isCheckingOut = _isCheckingOut.asStateFlow()
@@ -294,6 +296,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val lockEnabled = prefs.lockEnabledFlow.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val ownerPinHash = prefs.ownerPinHashFlow.stateIn(viewModelScope, SharingStarted.Eagerly, "")
     val ownerPinSalt = prefs.ownerPinSaltFlow.stateIn(viewModelScope, SharingStarted.Eagerly, "")
+    val pinFailCount = prefs.pinFailCountFlow.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+    val pinLockoutUntilMs = prefs.pinLockoutUntilMsFlow.stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
     val lastSyncMs = prefs.lastSyncMsFlow.stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
     val authSkippedOffline: StateFlow<Boolean?> = prefs.authSkippedOfflineFlow
         .map<Boolean, Boolean?> { it }
@@ -801,12 +805,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ---------- ONLINE PRESENCE & ADMIN PANEL ----------
     fun onAppForeground() {
         isInForeground = true
+        val hasAnyPin = ownerPinHash.value.isNotBlank() || staff.value.any { it.active && it.pinHash.isNotBlank() }
+        if (PinLockoutPolicy.shouldAutoLockOnReturn(lockEnabled.value, hasAnyPin, lastBackgroundedAtMs, System.currentTimeMillis())) {
+            _isLocked.value = true
+        }
+        lastBackgroundedAtMs = 0L
         _currentUser.value?.let { startUserRegistryPresence(it) }
         checkForAppUpdate(manual = false)
     }
 
     fun onAppBackground() {
         isInForeground = false
+        lastBackgroundedAtMs = System.currentTimeMillis()
         presenceJob?.cancel()
         val uid = _currentUser.value?.uid ?: return
         viewModelScope.launch { registry.markOffline(uid) }
@@ -1204,9 +1214,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun unlockWithPin(pin: String): Boolean {
+        val nowMs = System.currentTimeMillis()
+        if (PinLockoutPolicy.isLockedOut(pinLockoutUntilMs.value, nowMs)) {
+            return false
+        }
         if (ownerPinHash.value.isNotBlank() && PinCrypto.verifyPin(pin, ownerPinHash.value, ownerPinSalt.value)) {
             _activeStaff.value = null
             _isLocked.value = false
+            viewModelScope.launch { prefs.clearPinLockoutState() }
             notify("Unlocked as Owner")
             return true
         }
@@ -1216,9 +1231,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (match != null) {
             _activeStaff.value = match
             _isLocked.value = false
+            viewModelScope.launch { prefs.clearPinLockoutState() }
             notify("Switched to ${match.name} (${match.role})")
             return true
         }
+        val nextFails = pinFailCount.value + 1
+        val nextLockoutUntil = PinLockoutPolicy.computeLockoutUntilMs(nextFails, nowMs)
+        viewModelScope.launch { prefs.savePinLockoutState(nextFails, nextLockoutUntil) }
         return false
     }
 

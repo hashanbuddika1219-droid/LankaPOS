@@ -202,135 +202,67 @@ fun CompanyAttendanceDashboardScreen(
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Top Header
+        // Executive 2-Row Top Header
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.zelvo_logo),
-                        contentDescription = "BILLQIVA",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(11.dp))
-                    )
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            shop.name,
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Surface(
-                                onClick = onOpenBusinessProfiles,
-                                shape = RoundedCornerShape(8.dp),
-                                color = NeutralPillBg,
-                                border = BorderStroke(1.dp, NeutralBorder)
-                            ) {
-                                Text(
-                                    "${profile.iconEmoji} ${profile.displayName}",
-                                    color = InkDark,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                )
-                            }
-                            Text(
-                                activeUserLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = InkSubtle,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+            val badgeText = when {
+                syncState is CloudSyncState.Syncing -> "Syncing..."
+                currentUser != null && pendingSyncCount > 0 -> "$pendingSyncCount ${s.pendingSync}"
+                currentUser != null -> s.synced
+                else -> s.offlineMode
+            }
+            val badgeColor = when {
+                syncState is CloudSyncState.Syncing -> BrandBlue
+                currentUser != null && pendingSyncCount > 0 -> AmberWarn
+                currentUser != null -> EmeraldPay
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            DashboardTopHeader(
+                shopName = shop.name,
+                logoPath = shop.logoPath,
+                subtitle = activeUserLabel,
+                businessEmoji = profile.iconEmoji,
+                businessName = profile.displayName,
+                onOpenBusinessProfiles = onOpenBusinessProfiles,
+                syncLabel = badgeText,
+                syncDotColor = badgeColor,
+                onSyncClick = if (currentUser != null) onSyncNow else onOpenSignIn,
+                isSuperAdmin = isSuperAdmin,
+                onOpenAdminPanel = onOpenAdminPanel,
+                adminLabel = s.admin,
+                activeRepCode = activeRepCode,
+                onOpenRepPortal = onOpenRepPortal,
+                userInitial = currentUser?.initial,
+                signInLabel = s.signIn,
+                onAvatarClick = { showAccountMenu = true },
+                onOpenSignIn = onOpenSignIn,
+                onOpenLock = onOpenLock,
+                avatarMenuContent = {
+                    if (currentUser != null) {
+                        DropdownMenu(expanded = showAccountMenu, onDismissRequest = { showAccountMenu = false }) {
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(currentUser.label, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(currentUser.email, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                },
+                                onClick = { showAccountMenu = false }
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text(if (pendingSyncCount > 0) "${s.syncCloud} ($pendingSyncCount)" else s.syncCloud) },
+                                leadingIcon = { Icon(Icons.Default.CloudSync, null, tint = EmeraldPay) },
+                                onClick = { showAccountMenu = false; onSyncNow() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(s.signOut, color = RoseDanger, fontWeight = FontWeight.Bold) },
+                                leadingIcon = { Icon(Icons.Default.Logout, null, tint = RoseDanger) },
+                                onClick = { showAccountMenu = false; askSignOut = true }
                             )
                         }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (isSuperAdmin) {
-                        Surface(onClick = onOpenAdminPanel, shape = RoundedCornerShape(10.dp), color = Color(0xFF0F172A)) {
-                            Row(
-                                Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Default.AdminPanelSettings, s.admin, tint = Color(0xFF4ADE80), modifier = Modifier.size(16.dp))
-                                Text(s.admin, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
-                            }
-                        }
-                    }
-                    if (activeRepCode.isNotBlank()) {
-                        Surface(onClick = onOpenRepPortal, shape = RoundedCornerShape(10.dp), color = Color(0xFF064E3B)) {
-                            Row(
-                                Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Default.Badge, "Sales Rep", tint = Color(0xFFA7F3D0), modifier = Modifier.size(15.dp))
-                                Text("#$activeRepCode", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
-                            }
-                        }
-                    }
-                    IconButton(onClick = onOpenLock, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Default.Lock, s.lock, tint = InkSubtle, modifier = Modifier.size(19.dp))
-                    }
-                    if (currentUser != null) {
-                        Box {
-                            Surface(
-                                onClick = { showAccountMenu = true },
-                                shape = CircleShape,
-                                color = BrandBlue,
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(currentUser.initial, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                                }
-                            }
-                            DropdownMenu(expanded = showAccountMenu, onDismissRequest = { showAccountMenu = false }) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Column {
-                                            Text(currentUser.label, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(currentUser.email, fontSize = 11.sp, color = InkSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    },
-                                    onClick = { showAccountMenu = false }
-                                )
-                                HorizontalDivider()
-                                DropdownMenuItem(
-                                    text = { Text(if (pendingSyncCount > 0) "${s.syncCloud} ($pendingSyncCount)" else s.syncCloud) },
-                                    leadingIcon = { Icon(Icons.Default.CloudSync, null, tint = EmeraldPay) },
-                                    onClick = { showAccountMenu = false; onSyncNow() }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(s.signOut, color = RoseDanger, fontWeight = FontWeight.Bold) },
-                                    leadingIcon = { Icon(Icons.Default.Logout, null, tint = RoseDanger) },
-                                    onClick = { showAccountMenu = false; askSignOut = true }
-                                )
-                            }
-                        }
-                    } else {
-                        Surface(onClick = onOpenSignIn, shape = RoundedCornerShape(10.dp), color = BrandBlueSoft) {
-                            Row(
-                                Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Login, null, tint = BrandBlue, modifier = Modifier.size(16.dp))
-                                Text(s.signIn, color = BrandBlue, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
-            }
+            )
         }
 
         // In-App Update Banner

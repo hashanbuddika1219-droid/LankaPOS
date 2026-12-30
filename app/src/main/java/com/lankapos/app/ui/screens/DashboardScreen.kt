@@ -23,6 +23,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,6 +37,7 @@ import com.lankapos.app.data.cloud.CloudSyncState
 import com.lankapos.app.data.local.CashDrawerSessionEntity
 import com.lankapos.app.data.local.ShopEntity
 import com.lankapos.app.i18n.LocalAppStrings
+import com.lankapos.app.ui.components.DashboardTopHeader
 import com.lankapos.app.ui.components.DashboardUpdateBanner
 import com.lankapos.app.ui.components.PosCard
 import com.lankapos.app.ui.components.StatusBadge
@@ -81,6 +83,7 @@ fun DashboardScreen(
 ) {
     val s = LocalAppStrings.current
     val cur = shop.currency
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     var showProfit by remember { mutableStateOf(false) }
     var showAccountSheet by remember { mutableStateOf(false) }
 
@@ -99,141 +102,39 @@ fun DashboardScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header with BILLQIVA/Shop Logo, Owner Admin shortcut (strictly owner-only), and Sign In / Account Avatar
+        // Executive 2-Row Top Header (above the blue KPI hero card)
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val logoBmp = rememberCachedBitmap(shop.logoPath, maxPx = 140)
-                    if (logoBmp != null) {
-                        Image(
-                            bitmap = logoBmp.asImageBitmap(),
-                            contentDescription = shop.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(10.dp))
-                        )
-                    } else {
-                        Image(
-                            painter = painterResource(R.drawable.zelvo_logo),
-                            contentDescription = "BILLQIVA",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(10.dp))
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(shop.name, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Surface(
-                                onClick = onOpenBusinessProfiles,
-                                color = BrandBlueSoft,
-                                shape = RoundedCornerShape(999.dp)
-                            ) {
-                                Text(
-                                    "${businessProfile.iconEmoji} ${businessProfile.displayName}",
-                                    color = BrandBlueDark,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                )
-                            }
-                            val badgeText = when {
-                                syncState is CloudSyncState.Syncing -> "Syncing..."
-                                currentUser != null && pendingSyncCount > 0 -> "$pendingSyncCount ${s.pendingSync}"
-                                currentUser != null -> s.synced
-                                else -> s.offlineMode
-                            }
-                            StatusBadge(
-                                text = badgeText,
-                                fg = if (pendingSyncCount > 0 && currentUser != null) AmberWarn else EmeraldPay,
-                                bg = if (pendingSyncCount > 0 && currentUser != null) AmberBg else EmeraldBg
-                            )
-                        }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (isSuperAdmin) {
-                        Surface(
-                            onClick = onOpenAdminPanel,
-                            shape = RoundedCornerShape(999.dp),
-                            color = Color(0xFF0F172A)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Default.AdminPanelSettings, null, tint = Color(0xFF4ADE80), modifier = Modifier.size(15.dp))
-                                Text("Admin", color = Color.White, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold), maxLines = 1)
-                            }
-                        }
-                    }
-                    if (activeRepCode.isNotBlank()) {
-                        Surface(
-                            onClick = onOpenRepPortal,
-                            shape = RoundedCornerShape(999.dp),
-                            color = Color(0xFF065F46)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Default.Badge, null, tint = Color(0xFFA7F3D0), modifier = Modifier.size(14.dp))
-                                Text("#$activeRepCode", color = Color.White, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold), maxLines = 1)
-                            }
-                        }
-                    }
-                    if (currentUser != null) {
-                        Surface(
-                            onClick = { showAccountSheet = true },
-                            shape = RoundedCornerShape(999.dp),
-                            color = BrandBlueSoft,
-                            border = BorderStroke(1.dp, BrandBlueTint)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Box(Modifier.size(26.dp).background(BrandBlue, CircleShape), contentAlignment = Alignment.Center) {
-                                    Text(currentUser.initial, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
-                                }
-                                if (!isSuperAdmin && activeRepCode.isBlank()) {
-                                    Text(
-                                        currentUser.label.take(10),
-                                        color = BrandBlueDark,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        Surface(
-                            onClick = onOpenSignIn,
-                            shape = RoundedCornerShape(999.dp),
-                            color = BrandBlue
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Login, null, tint = Color.White, modifier = Modifier.size(15.dp))
-                                Text(s.signIn, color = Color.White, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1)
-                            }
-                        }
-                    }
-                    IconButton(onClick = onOpenLock, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Default.Lock, "Lock", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-                    }
-                }
+            val badgeText = when {
+                syncState is CloudSyncState.Syncing -> "Syncing..."
+                currentUser != null && pendingSyncCount > 0 -> "$pendingSyncCount ${s.pendingSync}"
+                currentUser != null -> s.synced
+                else -> s.offlineMode
             }
+            val badgeColor = when {
+                syncState is CloudSyncState.Syncing -> BrandBlue
+                currentUser != null && pendingSyncCount > 0 -> AmberWarn
+                currentUser != null -> EmeraldPay
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            DashboardTopHeader(
+                shopName = shop.name,
+                logoPath = shop.logoPath,
+                businessEmoji = businessProfile.iconEmoji,
+                businessName = businessProfile.displayName,
+                onOpenBusinessProfiles = onOpenBusinessProfiles,
+                syncLabel = badgeText,
+                syncDotColor = badgeColor,
+                onSyncClick = if (currentUser != null) onOpenSync else onOpenSignIn,
+                isSuperAdmin = isSuperAdmin,
+                onOpenAdminPanel = onOpenAdminPanel,
+                activeRepCode = activeRepCode,
+                onOpenRepPortal = onOpenRepPortal,
+                userInitial = currentUser?.initial,
+                signInLabel = s.signIn,
+                onAvatarClick = { showAccountSheet = true },
+                onOpenSignIn = onOpenSignIn,
+                onOpenLock = onOpenLock
+            )
         }
 
         // In-App Auto-Update Banner (shown when a newer verified BILLQIVA release is ready)
@@ -248,18 +149,28 @@ fun DashboardScreen(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (globalBanner.isNotBlank()) {
-                        Surface(color = BrandBlueSoft, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, BrandBlueTint), modifier = Modifier.fillMaxWidth()) {
+                        Surface(
+                            color = if (isDark) BrandBlue.copy(alpha = 0.16f) else BrandBlueSoft,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, if (isDark) BrandBlue.copy(alpha = 0.4f) else BrandBlueTint),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Default.Campaign, null, tint = BrandBlue, modifier = Modifier.size(20.dp))
-                                Text(globalBanner, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = BrandBlueDark, modifier = Modifier.weight(1f))
+                                Icon(Icons.Default.Campaign, null, tint = if (isDark) Color(0xFF93C5FD) else BrandBlue, modifier = Modifier.size(20.dp))
+                                Text(globalBanner, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = if (isDark) Color(0xFFDBEAFE) else BrandBlueDark, modifier = Modifier.weight(1f))
                             }
                         }
                     }
                     if (adminNotice.isNotBlank()) {
-                        Surface(color = AmberBg, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
+                        Surface(
+                            color = if (isDark) AmberWarn.copy(alpha = 0.16f) else AmberBg,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Icon(Icons.Default.NotificationsActive, null, tint = AmberWarn, modifier = Modifier.size(20.dp))
-                                Text(adminNotice, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = Color(0xFF92400E), modifier = Modifier.weight(1f))
+                                Text(adminNotice, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = if (isDark) Color(0xFFFDE68A) else Color(0xFF92400E), modifier = Modifier.weight(1f))
                             }
                         }
                     }
@@ -432,6 +343,7 @@ fun DashboardScreen(
         // 7-day sales bar chart
         if (summary.weeklySalesCents.isNotEmpty()) {
             item {
+                val trackColor = if (isDark) MaterialTheme.colorScheme.surfaceVariant else BrandBlueTint
                 PosCard(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -447,7 +359,7 @@ fun DashboardScreen(
                                 val h = (value.toFloat() / maxVal.toFloat()) * (size.height - 6f)
                                 val x = i * slotW + (slotW - barW) / 2f
                                 drawRoundRect(
-                                    color = BrandBlueTint,
+                                    color = trackColor,
                                     topLeft = Offset(x, 0f),
                                     size = Size(barW, size.height),
                                     cornerRadius = CornerRadius(10f, 10f)
@@ -523,14 +435,20 @@ private fun HeroMiniStat(label: String, value: String) {
 
 @Composable
 private fun QuickShortcut(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     PosCard(onClick = onClick, modifier = modifier) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Box(modifier = Modifier.size(36.dp).background(BrandBlueSoft, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = BrandBlue, modifier = Modifier.size(19.dp))
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .background(if (isDark) BrandBlue.copy(alpha = 0.18f) else BrandBlueSoft, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, null, tint = if (isDark) Color(0xFF93C5FD) else BrandBlue, modifier = Modifier.size(19.dp))
             }
             Text(label, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

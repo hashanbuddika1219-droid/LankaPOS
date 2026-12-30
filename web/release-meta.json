@@ -1,9 +1,9 @@
 {
   "app": "ZELVO",
-  "version": "1.16.2",
-  "versionCode": 32,
-  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.16.2/ZELVO.apk",
+  "version": "1.17.0",
+  "versionCode": 33,
+  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.17.0/ZELVO.apk",
   "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
-  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.16.2",
-  "notes": "v1.16.2: Instant automatic recovery of all pre-v1.16.1 saved local shops & data + fixed cloud restore order while preserving strict per-Gmail account isolation."
+  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.17.0",
+  "notes": "v1.17.0: Executive 2-row Dashboard Header (uncrowded shop name, symmetric avatar & lock, non-clipping status strip) & Dark Mode polish across all workspaces + 100% Production Security Hardening (HTTPS-only TLS, disabled unencrypted ADB backup extraction, fail-closed APK signature & SHA-256 verification, persistent PIN brute-force lockout, auto-lock on background, FLAG_SECURE screen protection & HSTS web security headers)."
 }

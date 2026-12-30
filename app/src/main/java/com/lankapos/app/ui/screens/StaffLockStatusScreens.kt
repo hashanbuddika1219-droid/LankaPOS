@@ -181,16 +181,23 @@ fun LockScreenOverlay(
     shopName: String,
     activeCashier: String,
     hasAnyPin: Boolean,
+    pinFailCount: Int = 0,
+    pinLockoutUntilMs: Long = 0L,
     onUnlockPin: (String) -> Boolean,
     onContinueUnconfigured: () -> Unit
 ) {
     var entered by remember { mutableStateOf("") }
     var err by remember { mutableStateOf<String?>(null) }
-    var fails by remember { mutableIntStateOf(0) }
-    var cooldown by remember { mutableIntStateOf(0) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    LaunchedEffect(cooldown) {
-        if (cooldown > 0) { delay(1000L); cooldown-- }
+    val cooldown = com.lankapos.app.core.PinLockoutPolicy.remainingSeconds(pinLockoutUntilMs, nowMs)
+
+    LaunchedEffect(pinLockoutUntilMs) {
+        nowMs = System.currentTimeMillis()
+        while (com.lankapos.app.core.PinLockoutPolicy.isLockedOut(pinLockoutUntilMs, nowMs)) {
+            delay(500L)
+            nowMs = System.currentTimeMillis()
+        }
     }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -211,8 +218,16 @@ fun LockScreenOverlay(
                             Box(Modifier.size(15.dp).background(if (i < entered.length) BrandBlue else MaterialTheme.colorScheme.outline, CircleShape))
                         }
                     }
-                    err?.let { Text(it, color = RoseDanger, style = MaterialTheme.typography.labelLarge) }
-                    if (cooldown > 0) Text("Wait ${cooldown}s", color = AmberWarn, fontWeight = FontWeight.Bold)
+                    if (cooldown > 0) {
+                        Text(
+                            "Too many wrong PINs — wait ${cooldown}s",
+                            color = AmberWarn,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    } else {
+                        err?.let { Text(it, color = RoseDanger, style = MaterialTheme.typography.labelLarge) }
+                    }
                 }
             }
 
@@ -237,20 +252,24 @@ fun LockScreenOverlay(
                         Surface(
                             onClick = {
                                 if (cooldown == 0 && entered.length >= 4) {
-                                    if (onUnlockPin(entered)) { entered = ""; err = null; fails = 0 }
-                                    else {
-                                        fails++; entered = ""
-                                        if (fails >= 5) { cooldown = 15; fails = 0; err = "Locked for 15 seconds" }
-                                        else err = "Wrong PIN ($fails/5)"
+                                    if (onUnlockPin(entered)) {
+                                        entered = ""
+                                        err = null
+                                    } else {
+                                        entered = ""
+                                        nowMs = System.currentTimeMillis()
+                                        val nextFails = pinFailCount + 1
+                                        val lockSec = com.lankapos.app.core.PinLockoutPolicy.lockoutDurationSeconds(nextFails)
+                                        err = if (lockSec > 0) "Locked for ${lockSec}s" else "Wrong PIN ($nextFails/${com.lankapos.app.core.PinLockoutPolicy.FIRST_LOCKOUT_THRESHOLD})"
                                     }
                                 }
                             },
                             shape = CircleShape,
-                            color = if (entered.length >= 4) BrandBlue else MaterialTheme.colorScheme.surfaceVariant,
+                            color = if (cooldown == 0 && entered.length >= 4) BrandBlue else MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier.size(72.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Text("OK", color = if (entered.length >= 4) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
+                                Text("OK", color = if (cooldown == 0 && entered.length >= 4) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
                             }
                         }
                     }

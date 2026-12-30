@@ -18,3 +18,10 @@
 -keep class com.google.zxing.** { *; }
 -dontwarn com.google.mlkit.**
 -dontwarn org.slf4j.**
+
+# Security: strip verbose/debug/info Logcat output from release builds
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}

@@ -2,6 +2,7 @@ package com.lankapos.app
 
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -44,9 +45,19 @@ class MainActivity : ComponentActivity() {
         setContent {
             val vm: MainViewModel = viewModel()
             val darkMode by vm.darkMode.collectAsStateWithLifecycle()
+            val isLocked by vm.isLocked.collectAsStateWithLifecycle()
+            val showLoginGate by vm.showLoginGate.collectAsStateWithLifecycle()
             LaunchedEffect(darkMode) {
                 if (darkMode) enableEdgeToEdge(SystemBarStyle.dark(AndroidColor.TRANSPARENT), SystemBarStyle.dark(AndroidColor.TRANSPARENT))
                 else enableEdgeToEdge(SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT), SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT))
+            }
+            // Prevent screenshots and Recent Apps thumbnail leakage while PIN lock or login screen is active
+            LaunchedEffect(isLocked, showLoginGate) {
+                if (isLocked || showLoginGate) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
             }
             LankaPosTheme(darkTheme = darkMode) {
                 ZelvoRoot(vm)
@@ -230,8 +241,18 @@ private fun ZelvoRoot(vm: MainViewModel) {
         }
 
         if (isLocked) {
+            val pinFailCount by vm.pinFailCount.collectAsStateWithLifecycle()
+            val pinLockoutUntilMs by vm.pinLockoutUntilMs.collectAsStateWithLifecycle()
             val hasPin = ownerPinHash.isNotBlank() || staff.any { it.active && it.pinHash.isNotBlank() }
-            LockScreenOverlay(curShop.name, activeCashier, hasPin, vm::unlockWithPin, vm::unlockIfNoPin)
+            LockScreenOverlay(
+                shopName = curShop.name,
+                activeCashier = activeCashier,
+                hasAnyPin = hasPin,
+                pinFailCount = pinFailCount,
+                pinLockoutUntilMs = pinLockoutUntilMs,
+                onUnlockPin = vm::unlockWithPin,
+                onContinueUnconfigured = vm::unlockIfNoPin
+            )
             return@CompositionLocalProvider
         }
 
