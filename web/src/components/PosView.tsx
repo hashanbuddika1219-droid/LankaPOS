@@ -518,7 +518,7 @@ export const PosView: React.FC<Props> = ({
                 : shop.receiptFooter}
             </div>
             {shop.showAppBranding && (
-              <div style={{ textAlign: 'center', fontSize: 10, color: '#94a3b8', marginTop: 4 }}>Powered by ZELVO</div>
+              <div style={{ textAlign: 'center', fontSize: 10, color: '#94a3b8', marginTop: 4 }}>Powered by BILLQIVA</div>
             )}
           </div>
         </div>

@@ -145,7 +145,9 @@ fun TuitionDashboardScreen(
     onOpenRepPortal: () -> Unit = {},
     onOpenUpdate: () -> Unit,
     onSyncNow: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    activationLabel: String = "",
+    activationWarning: Boolean = false
 ) {
     val cur = shop.currency
     val terms = profile.terminology
@@ -237,6 +239,8 @@ fun TuitionDashboardScreen(
                 onAvatarClick = { showAccountMenu = true },
                 onOpenSignIn = onOpenSignIn,
                 onOpenLock = onOpenLock,
+                activationLabel = activationLabel,
+                activationWarning = activationWarning,
                 avatarMenuContent = {
                     if (currentUser != null) {
                         DropdownMenu(expanded = showAccountMenu, onDismissRequest = { showAccountMenu = false }) {

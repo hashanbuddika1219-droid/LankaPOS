@@ -109,7 +109,7 @@ export const ReceiptCustomizerView: React.FC<Props> = ({
     ['showCustomer', 'Customer Name'],
     ['showDiscounts', 'Discounts Breakdown'],
     ['showPaymentBreakdown', 'Payment / Change / Balance'],
-    ['showAppBranding', '"Powered by ZELVO" Footer'],
+    ['showAppBranding', '"Powered by BILLQIVA" Footer'],
   ];
 
   const cur = draft.currency || 'LKR';

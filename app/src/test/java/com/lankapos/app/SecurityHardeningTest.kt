@@ -92,4 +92,52 @@ class SecurityHardeningTest {
         assertEquals(validSha, resolved.expectedApkSha256)
         assertEquals("arm64-v8a", resolved.selectedAbi)
     }
+
+    @Test
+    fun activationCountdown_counts30DaysAndTriggersWarningAfterDay28() {
+        val day = com.lankapos.app.core.ActivationCountdown.DAY_MS
+        val activatedAt = 1_700_000_000_000L
+        val expiresAt = com.lankapos.app.core.ActivationCountdown.thirtyDaysFrom(activatedAt)
+
+        // Day 1 (right after activation) -> 30d left, NO warning
+        val day1 = com.lankapos.app.core.ActivationCountdown.evaluate("ACTIVE", "MONTHLY", expiresAt, activatedAt, false, activatedAt + 1_000L)!!
+        assertEquals(1, day1.currentDay)
+        assertEquals(30, day1.daysRemaining)
+        assertFalse(day1.isDay28Warning)
+        assertFalse(day1.isHardExpired)
+
+        // Day 28 (27.5 days elapsed -> 3d left) -> NO warning yet
+        val day28 = com.lankapos.app.core.ActivationCountdown.evaluate("ACTIVE", "MONTHLY", expiresAt, activatedAt, false, activatedAt + 27L * day + day / 2)!!
+        assertEquals(28, day28.currentDay)
+        assertEquals(3, day28.daysRemaining)
+        assertFalse(day28.isDay28Warning)
+
+        // After Day 28 (Day 29 -> 2d left) -> non-blocking warning ON
+        val day29 = com.lankapos.app.core.ActivationCountdown.evaluate("ACTIVE", "MONTHLY", expiresAt, activatedAt, false, activatedAt + 28L * day + 60_000L)!!
+        assertEquals(29, day29.currentDay)
+        assertEquals(2, day29.daysRemaining)
+        assertTrue(day29.isDay28Warning)
+        assertFalse(day29.isHardExpired)
+
+        // Day 30 (1d left) -> warning ON
+        val day30 = com.lankapos.app.core.ActivationCountdown.evaluate("ACTIVE", "MONTHLY", expiresAt, activatedAt, false, activatedAt + 29L * day + 60_000L)!!
+        assertEquals(30, day30.currentDay)
+        assertEquals(1, day30.daysRemaining)
+        assertTrue(day30.isDay28Warning)
+
+        // Past Day 30 -> hard expired
+        val expired = com.lankapos.app.core.ActivationCountdown.evaluate("ACTIVE", "MONTHLY", expiresAt, activatedAt, false, expiresAt + 1_000L)!!
+        assertTrue(expired.isHardExpired)
+        assertEquals(0, expired.daysRemaining)
+
+        // Super Admin and LIFETIME never get countdown/warnings
+        assertEquals(null, com.lankapos.app.core.ActivationCountdown.evaluate("ACTIVE", "MONTHLY", expiresAt, activatedAt, true, activatedAt + 29L * day))
+        assertEquals(null, com.lankapos.app.core.ActivationCountdown.evaluate("ACTIVE", "LIFETIME", null, activatedAt, false, activatedAt + 29L * day))
+
+        // Self-registered account without explicit expiresAt still counts 30 days & warns after Day 28 without hard-locking
+        val freeDay29 = com.lankapos.app.core.ActivationCountdown.evaluate("ACTIVE", "FREE", null, activatedAt, false, activatedAt + 28L * day + 60_000L)!!
+        assertEquals(29, freeDay29.currentDay)
+        assertTrue(freeDay29.isDay28Warning)
+        assertFalse(freeDay29.isHardExpired)
+    }
 }

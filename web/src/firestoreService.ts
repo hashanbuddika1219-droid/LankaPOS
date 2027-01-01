@@ -863,6 +863,73 @@ export async function adminSaveGlobalConfig(cfg: GlobalAppConfigDoc): Promise<vo
   }
 }
 
+export async function adminSaveSalesRepDoc(rep: {
+  email: string;
+  repCode: string;
+  name: string;
+  phone: string;
+  area: string;
+  commissionPerShopCents: number;
+  active: boolean;
+  notes: string;
+  createdAt?: number;
+}): Promise<void> {
+  const email = rep.email.trim().toLowerCase();
+  const code = rep.repCode.replace(/\D/g, '').slice(0, 4);
+  if (!email || !email.includes('@')) throw new Error('Enter a valid Sales Rep email');
+  if (code.length !== 4) throw new Error('Rep code must be exactly 4 digits (e.g. 1042)');
+  const now = Date.now();
+  const created = rep.createdAt && rep.createdAt > 0 ? rep.createdAt : now;
+  const payload = {
+    email,
+    repCode: code,
+    name: rep.name.trim().slice(0, 120),
+    phone: rep.phone.trim().slice(0, 40),
+    area: rep.area.trim().slice(0, 100),
+    commissionPerShopCents: Math.max(0, Math.round(rep.commissionPerShopCents || 0)),
+    active: Boolean(rep.active),
+    notes: rep.notes.trim().slice(0, 400),
+    createdAt: created,
+    updatedAt: Math.max(now, created),
+  };
+  await setDoc(doc(db, 'sales_reps', email), payload);
+  await setDoc(doc(db, 'rep_codes', code), {
+    code,
+    repName: payload.name || `Rep #${code}`,
+    active: payload.active,
+    updatedAt: now,
+  });
+}
+
+export async function adminDeleteSalesRepDoc(email: string, repCode: string): Promise<void> {
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanCode = repCode.replace(/\D/g, '').slice(0, 4);
+  if (cleanEmail) await deleteDoc(doc(db, 'sales_reps', cleanEmail));
+  if (cleanCode.length === 4) {
+    try {
+      await deleteDoc(doc(db, 'rep_codes', cleanCode));
+    } catch {
+      // ignore if already removed
+    }
+  }
+}
+
+export async function bindShopRepCode(uid: string, rawCode: string): Promise<{ code: string; repName: string }> {
+  const code = rawCode.replace(/\D/g, '').slice(0, 4);
+  if (code.length !== 4) throw new Error('Enter a valid 4-digit Sales Rep code');
+  const codeSnap = await getDoc(doc(db, 'rep_codes', code));
+  if (!codeSnap.exists() || codeSnap.data()?.active !== true) {
+    throw new Error(`Sales Rep code #${code} is not active or not found`);
+  }
+  const repName = String(codeSnap.data()?.repName || `Rep #${code}`);
+  await updateDoc(doc(db, 'registered_shops', uid), {
+    repCode: code,
+    repName,
+    updatedAt: Date.now(),
+  });
+  return { code, repName };
+}
+
 export function getShopSubcollection(uid: string, shopId: string, sub: string) {
   return collection(db, 'users', uid, 'shops', shopId, sub);
 }

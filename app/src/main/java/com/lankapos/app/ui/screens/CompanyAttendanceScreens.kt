@@ -147,7 +147,9 @@ fun CompanyAttendanceDashboardScreen(
     onOpenUpdate: () -> Unit = {},
     onSyncNow: () -> Unit,
     onSignOut: () -> Unit,
-    onNotify: (String) -> Unit
+    onNotify: (String) -> Unit,
+    activationLabel: String = "",
+    activationWarning: Boolean = false
 ) {
     val context = LocalContext.current
     val s = LocalAppStrings.current
@@ -236,6 +238,8 @@ fun CompanyAttendanceDashboardScreen(
                 onAvatarClick = { showAccountMenu = true },
                 onOpenSignIn = onOpenSignIn,
                 onOpenLock = onOpenLock,
+                activationLabel = activationLabel,
+                activationWarning = activationWarning,
                 avatarMenuContent = {
                     if (currentUser != null) {
                         DropdownMenu(expanded = showAccountMenu, onDismissRequest = { showAccountMenu = false }) {

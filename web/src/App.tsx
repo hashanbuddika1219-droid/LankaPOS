@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { collection, doc, onSnapshot, orderBy, query } from 'firebase/firestore';
+import { collection, doc, onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import {
   Home,
   ShoppingBag,
@@ -35,6 +35,11 @@ import {
   Edit3,
   Trash2,
   ChevronRight,
+  ChevronDown,
+  BadgeCheck,
+  GraduationCap,
+  Download,
+  Bell,
 } from 'lucide-react';
 import {
   APP_VERSION,
@@ -47,8 +52,11 @@ import {
 import {
   addCashDrawerEntryDoc,
   addExpenseDoc,
+  adminDeleteSalesRepDoc,
   adminSaveGlobalConfig,
+  adminSaveSalesRepDoc,
   adminUpdateRegisteredShop,
+  bindShopRepCode,
   buildDefaultShop,
   bulkImportProductsBatch,
   createPurchaseOrderDoc,
@@ -71,6 +79,8 @@ import {
   syncShopRegistryHeartbeat,
 } from './firestoreService';
 import { STRINGS, type LangCode } from './i18n';
+import { evaluateActivationCycle } from './activationCountdown';
+import { BUSINESS_PROFILES, resolveBusinessProfile } from './businessProfiles';
 import {
   getStoredPrinterWorkMode,
   setStoredPrinterWorkMode,
@@ -92,6 +102,7 @@ import type {
   PurchaseDoc,
   RegisteredShopDoc,
   SaleDoc,
+  SalesRepDoc,
   ShopDoc,
   StaffDoc,
   StockTransferDoc,
@@ -115,6 +126,11 @@ import {
   SuppliersPurchasesView,
   SystemStatusView,
 } from './components/MoreFeaturesViews';
+import {
+  CompanyAttendanceWorkspaceView,
+  SalesRepPortalView,
+  TuitionWorkspaceView,
+} from './components/WorkspaceModulesView';
 
 const DEFAULT_GLOBAL_CFG: GlobalAppConfigDoc = {
   requireApprovalForNewShops: false,
@@ -159,7 +175,7 @@ export function App() {
     }
   });
 
-  // Owner PIN Lock Screen (local device lock)
+  // Owner PIN Lock Screen with persistent exponential brute-force lockout
   const [ownerPin, setOwnerPin] = useState<string>(() => {
     try {
       return localStorage.getItem('zelvo_owner_pin') || '';
@@ -170,10 +186,25 @@ export function App() {
   const [isLocked, setIsLocked] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [newPinDraft, setNewPinDraft] = useState('');
+  const [pinFails, setPinFails] = useState<number>(() => {
+    try {
+      return Number(localStorage.getItem('billqiva_pin_fails') || '0') || 0;
+    } catch {
+      return 0;
+    }
+  });
+  const [pinLockUntil, setPinLockUntil] = useState<number>(() => {
+    try {
+      return Number(localStorage.getItem('billqiva_pin_lock_until') || '0') || 0;
+    } catch {
+      return 0;
+    }
+  });
+  const [nowTick, setNowTick] = useState(() => Date.now());
 
   // Live Firestore synced states
   const [allShops, setAllShops] = useState<ShopDoc[]>([]);
-  const [shop, setShop] = useState<ShopDoc>(() => buildDefaultShop('preview', 'ZELVO'));
+  const [shop, setShop] = useState<ShopDoc>(() => buildDefaultShop('preview', 'BILLQIVA'));
   const [products, setProducts] = useState<ProductDoc[]>([]);
   const [customers, setCustomers] = useState<CustomerDoc[]>([]);
   const [sales, setSales] = useState<SaleDoc[]>([]);
@@ -189,6 +220,12 @@ export function App() {
   const [myRegistry, setMyRegistry] = useState<RegisteredShopDoc | null>(null);
   const [globalConfig, setGlobalConfig] = useState<GlobalAppConfigDoc>(DEFAULT_GLOBAL_CFG);
   const [allRegShops, setAllRegShops] = useState<RegisteredShopDoc[]>([]);
+  const [allSalesReps, setAllSalesReps] = useState<SalesRepDoc[]>([]);
+  const [myRepProfile, setMyRepProfile] = useState<SalesRepDoc | null>(null);
+  const [myReferredShops, setMyReferredShops] = useState<RegisteredShopDoc[]>([]);
+  const [repCodeInput, setRepCodeInput] = useState('');
+  const [showDay28Notif, setShowDay28Notif] = useState(false);
+  const [entryTick, setEntryTick] = useState(1);
 
   // Customer management modals
   const [custSearch, setCustSearch] = useState('');
@@ -202,12 +239,27 @@ export function App() {
   const [payDueCustomer, setPayDueCustomer] = useState<CustomerDoc | null>(null);
   const [payDueAmt, setPayDueAmt] = useState('');
 
-  const [shopDraft, setShopDraft] = useState<ShopDoc>(() => buildDefaultShop('preview', 'ZELVO'));
+  const [shopDraft, setShopDraft] = useState<ShopDoc>(() => buildDefaultShop('preview', 'BILLQIVA'));
   const [printerWorkMode, setPrinterWorkMode] = useState<PrinterWorkMode>(() => getStoredPrinterWorkMode());
   const [livePrinter, setLivePrinter] = useState<LivePrinterState>({ status: 'disconnected', label: '', transport: null });
 
   const s = STRINGS[lang];
   const isSuperAdmin = isSuperAdminEmail(user?.email);
+  const businessProfile = useMemo(() => resolveBusinessProfile(shop.businessType), [shop.businessType]);
+  const activationInfo = useMemo(
+    () =>
+      user && myRegistry
+        ? evaluateActivationCycle({
+            status: myRegistry.status,
+            plan: myRegistry.plan,
+            expiresAt: myRegistry.expiresAt,
+            createdAt: myRegistry.createdAt,
+            isSuperAdmin,
+            nowMs: nowTick,
+          })
+        : null,
+    [user, myRegistry, isSuperAdmin, nowTick]
+  );
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -408,10 +460,87 @@ export function App() {
           (err) => console.warn('Admin shops listener:', err.message)
         )
       );
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'sales_reps'),
+          (snap) => {
+            const list = snap.docs.map((d) => d.data() as SalesRepDoc);
+            list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+            setAllSalesReps(list);
+          },
+          (err) => console.warn('Admin reps listener:', err.message)
+        )
+      );
+    }
+
+    // Detect if this signed-in account is an active BILLQIVA Sales Rep
+    const myEmail = (user.email || '').trim().toLowerCase();
+    if (myEmail) {
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'sales_reps', myEmail),
+          (snap) => {
+            if (snap.exists()) {
+              setMyRepProfile(snap.data() as SalesRepDoc);
+            } else {
+              setMyRepProfile(null);
+            }
+          },
+          () => setMyRepProfile(null)
+        )
+      );
     }
 
     return () => unsubs.forEach((u) => u());
   }, [user, activeShopId]);
+
+  // Watch shops referred by this Sales Rep (if active)
+  useEffect(() => {
+    if (!user || !myRepProfile?.active || !myRepProfile.repCode) {
+      setMyReferredShops([]);
+      return;
+    }
+    const qRef = query(collection(db, 'registered_shops'), where('repCode', '==', myRepProfile.repCode));
+    const unsub = onSnapshot(
+      qRef,
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as RegisteredShopDoc);
+        list.sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
+        setMyReferredShops(list);
+      },
+      () => setMyReferredShops([])
+    );
+    return () => unsub();
+  }, [user, myRepProfile?.active, myRepProfile?.repCode]);
+
+  // Trigger non-blocking top activation reminder on entry / tab focus after Day 28 (auto-hides in 5.5s)
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        setNowTick(Date.now());
+        setEntryTick((n) => n + 1);
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+
+  useEffect(() => {
+    if (activationInfo?.isDay28Warning) {
+      setShowDay28Notif(true);
+      const t = window.setTimeout(() => setShowDay28Notif(false), 5500);
+      return () => window.clearTimeout(t);
+    }
+    setShowDay28Notif(false);
+    return undefined;
+  }, [entryTick, user?.uid, activationInfo?.isDay28Warning]);
+
+  // Live 1s ticker while PIN lockout cooldown is active
+  useEffect(() => {
+    if (pinLockUntil <= Date.now()) return;
+    const id = window.setInterval(() => setNowTick(Date.now()), 500);
+    return () => window.clearInterval(id);
+  }, [pinLockUntil]);
 
   const todayStats = useMemo(() => {
     const startOfDay = new Date().setHours(0, 0, 0, 0);
@@ -627,14 +756,14 @@ export function App() {
     return (
       <div style={{ minHeight: '100dvh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
         <div className="card col" style={{ maxWidth: 440, width: '100%', textAlign: 'center', gap: 14, padding: 26 }}>
-          <img src="/zelvo-logo.png" alt="ZELVO" style={{ width: 64, height: 64, borderRadius: 16, margin: '0 auto' }} />
+          <img src="/zelvo-logo.png" alt="BILLQIVA" style={{ width: 64, height: 64, borderRadius: 16, margin: '0 auto' }} />
           <h2 style={{ margin: 0 }}>
             {blockedMode === 'MAINTENANCE' ? 'System Maintenance' : blockedMode === 'PENDING' ? 'Approval Pending' : blockedMode === 'EXPIRED' ? 'Plan Expired' : 'Account Deactivated'}
           </h2>
           <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: 14 }}>
             {blockedMode === 'MAINTENANCE'
-              ? globalConfig.maintenanceMessage || 'ZELVO is undergoing scheduled maintenance.'
-              : myRegistry?.suspendedReason || 'Please contact the ZELVO owner to activate your shop.'}
+              ? globalConfig.maintenanceMessage || 'BILLQIVA is undergoing scheduled maintenance.'
+              : myRegistry?.suspendedReason || 'Please contact the BILLQIVA owner to activate your shop.'}
           </p>
           <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--blue)' }}>
             WhatsApp: {globalConfig.ownerSupportPhone} • {globalConfig.ownerSupportEmail}
@@ -647,19 +776,25 @@ export function App() {
     );
   }
 
-  // PIN Lock Screen Overlay
+  // PIN Lock Screen Overlay with persistent brute-force cooldown
   if (isLocked && ownerPin) {
+    const cooldownSec = pinLockUntil > nowTick ? Math.ceil((pinLockUntil - nowTick) / 1000) : 0;
     return (
       <div style={{ minHeight: '100dvh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
         <div className="card col" style={{ maxWidth: 360, width: '100%', textAlign: 'center', gap: 14, padding: 24 }}>
           <Lock size={36} color="var(--blue)" style={{ margin: '0 auto' }} />
           <h2 style={{ margin: 0 }}>{shop.name} Locked</h2>
-          <div style={{ fontSize: 13, color: 'var(--text-subtle)' }}>Enter your Owner PIN to unlock POS</div>
+          <div style={{ fontSize: 13, color: cooldownSec > 0 ? 'var(--amber)' : 'var(--text-subtle)', fontWeight: cooldownSec > 0 ? 700 : 400 }}>
+            {cooldownSec > 0
+              ? `Too many wrong PINs — wait ${cooldownSec}s`
+              : 'Enter your Owner PIN to unlock BILLQIVA'}
+          </div>
           <input
             className="input tnum"
             type="password"
             inputMode="numeric"
             maxLength={8}
+            disabled={cooldownSec > 0}
             placeholder="Enter PIN"
             style={{ textAlign: 'center', fontSize: 22, letterSpacing: '0.25em' }}
             value={pinInput}
@@ -668,12 +803,34 @@ export function App() {
           <button
             className="btn btn-primary"
             style={{ height: 48 }}
+            disabled={cooldownSec > 0}
             onClick={() => {
+              if (cooldownSec > 0) return;
               if (pinInput === ownerPin) {
                 setIsLocked(false);
                 setPinInput('');
+                setPinFails(0);
+                setPinLockUntil(0);
+                try {
+                  localStorage.setItem('billqiva_pin_fails', '0');
+                  localStorage.setItem('billqiva_pin_lock_until', '0');
+                } catch {
+                  // ignore
+                }
               } else {
-                notify('Wrong PIN!');
+                const nextFails = pinFails + 1;
+                const lockSec = nextFails >= 10 ? 300 : nextFails >= 8 ? 120 : nextFails >= 5 ? 30 : 0;
+                const until = lockSec > 0 ? Date.now() + lockSec * 1000 : 0;
+                setPinFails(nextFails);
+                setPinLockUntil(until);
+                setNowTick(Date.now());
+                try {
+                  localStorage.setItem('billqiva_pin_fails', String(nextFails));
+                  localStorage.setItem('billqiva_pin_lock_until', String(until));
+                } catch {
+                  // ignore
+                }
+                notify(lockSec > 0 ? `Too many wrong PINs — locked for ${lockSec}s` : `Wrong PIN (${nextFails}/5)`);
                 setPinInput('');
               }
             }}
@@ -693,16 +850,17 @@ export function App() {
     return !q || c.name.toLowerCase().includes(q) || c.phone.toLowerCase().includes(q);
   });
   const maxWeekCents = Math.max(1, ...todayStats.weeklyDays.map((d) => d.cents));
+  const userInitial = (user?.displayName || user?.email || 'U').trim().charAt(0).toUpperCase();
 
   return (
     <div className="app-shell">
       {/* Desktop / iPad Landscape Sidebar */}
       <aside className="sidebar">
         <div className="brand-header">
-          <img src="/zelvo-logo.png" alt="ZELVO" className="brand-logo" />
+          <img src="/zelvo-logo.png" alt="BILLQIVA" className="brand-logo" />
           <div>
-            <div className="brand-title">ZELVO</div>
-            <div className="brand-sub">v{APP_VERSION} • iOS &amp; Web</div>
+            <div className="brand-title">BILLQIVA</div>
+            <div className="brand-sub">v{APP_VERSION} • Web &amp; Mobile</div>
           </div>
         </div>
 
@@ -721,6 +879,9 @@ export function App() {
         ))}
 
         <div style={{ marginTop: 'auto', paddingTop: 10, borderTop: '1px solid var(--border)' }} className="col">
+          <a href="/download" className="btn btn-emerald btn-sm" style={{ textDecoration: 'none', justifyContent: 'center' }}>
+            <Download size={14} /> Android APK
+          </a>
           <div className="row" style={{ gap: 4 }}>
             {(['en', 'si', 'ta'] as LangCode[]).map((lc) => (
               <button
@@ -751,7 +912,7 @@ export function App() {
           <div className="update-banner" style={{ marginBottom: 12 }}>
             <span>
               <RefreshCw size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-              New ZELVO <strong>v{updateAvailable}</strong> ready — 100% Data Safe (දත්ත කිසිවක් නැති නොවේ)
+              New BILLQIVA <strong>v{updateAvailable}</strong> ready — 100% Data Safe (දත්ත කිසිවක් නැති නොවේ)
             </span>
             <button
               className="btn btn-sm"
@@ -803,60 +964,164 @@ export function App() {
         {/* TAB 1: DASHBOARD */}
         {tab === 'dashboard' && (
           <div className="col" style={{ gap: 12 }}>
-            <div className="row-between" style={{ flexWrap: 'wrap' }}>
-              <div className="row">
-                <img src="/zelvo-logo.png" alt="ZELVO" className="brand-logo" />
-                <div>
-                  <h1 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>{shop.name}</h1>
-                  <div className="row" style={{ gap: 6 }}>
-                    <span className={`badge ${user ? 'badge-emerald' : 'badge-amber'}`}>
-                      {user ? s.synced : 'Preview — Sign in to Sync'}
-                    </span>
-                    <span style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>v{APP_VERSION}</span>
+            {/* Executive 2-Row Top Header (above the blue sales card — matches BILLQIVA Android v1.18.0) */}
+            <div className="col" style={{ gap: 10 }}>
+              {/* Row 1: Framed Logo + Full Shop Name + Symmetric Action Icons */}
+              <div className="row-between" style={{ gap: 10 }}>
+                <div className="row" style={{ gap: 11, minWidth: 0, flex: 1 }}>
+                  <img
+                    src="/zelvo-logo.png"
+                    alt="BILLQIVA"
+                    className="brand-logo"
+                    style={{ width: 44, height: 44, borderRadius: 12, background: '#fff', border: '1px solid var(--border)' }}
+                  />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <h1 style={{ margin: 0, fontSize: 20, fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {shop.name}
+                    </h1>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-subtle)', fontWeight: 600 }}>
+                      BILLQIVA v{APP_VERSION}
+                    </div>
                   </div>
                 </div>
+                <div className="row" style={{ gap: 7, flexShrink: 0 }}>
+                  <button className="exec-icon-btn" title="Dark Mode" onClick={() => setDarkMode((d) => !d)}>
+                    {darkMode ? <Sun size={16} /> : <Moon size={16} />}
+                  </button>
+                  {user ? (
+                    <button className="exec-avatar-btn" title={user.email || 'Account'} onClick={() => openMore('hub')}>
+                      {userInitial}
+                    </button>
+                  ) : authReady ? (
+                    <button className="btn btn-primary btn-sm" style={{ borderRadius: 999 }} onClick={() => ensureSignedIn()}>
+                      <LogIn size={14} /> Sign In
+                    </button>
+                  ) : null}
+                  <button
+                    className="exec-icon-btn"
+                    title="Lock POS"
+                    onClick={() => {
+                      if (ownerPin) setIsLocked(true);
+                      else {
+                        openMore('settings');
+                        notify('Set a 4-digit Owner PIN in Settings first');
+                      }
+                    }}
+                  >
+                    <Lock size={16} />
+                  </button>
+                </div>
               </div>
-              <div className="row" style={{ gap: 6 }}>
-                <button className="btn btn-outline btn-sm" title="Dark Mode" onClick={() => setDarkMode((d) => !d)}>
-                  {darkMode ? <Sun size={15} /> : <Moon size={15} />}
+
+              {/* Row 2: Clean Horizontally Scrollable Status & Role Strip (zero truncation or clipping) */}
+              <div className="exec-chip-strip">
+                <button
+                  className="exec-pill"
+                  style={{ background: 'var(--blue-soft)', color: 'var(--blue)', borderColor: 'var(--blue-tint)' }}
+                  onClick={() => openMore('businesses')}
+                >
+                  <span>{businessProfile.iconEmoji} {businessProfile.displayName}</span>
+                  <ChevronDown size={13} />
                 </button>
-                {ownerPin && (
-                  <button className="btn btn-outline btn-sm" title="Lock POS" onClick={() => setIsLocked(true)}>
-                    <Lock size={15} />
+
+                <button
+                  className="exec-pill"
+                  style={{
+                    background: user ? 'var(--emerald-bg)' : 'var(--amber-bg)',
+                    color: user ? 'var(--emerald)' : 'var(--amber)',
+                    borderColor: user ? 'rgba(16,185,129,0.35)' : 'rgba(245,158,11,0.35)',
+                  }}
+                  onClick={() => (user ? openMore('status') : ensureSignedIn())}
+                >
+                  <span style={{ width: 7, height: 7, borderRadius: 999, background: user ? 'var(--emerald)' : 'var(--amber)' }} />
+                  <span>{user ? s.synced : 'Sign in to Sync'}</span>
+                </button>
+
+                {activationInfo && (
+                  <button
+                    className="exec-pill"
+                    style={{
+                      background: activationInfo.isDay28Warning || activationInfo.isExpired ? 'var(--amber-bg)' : 'var(--blue-soft)',
+                      color: activationInfo.isDay28Warning || activationInfo.isExpired ? 'var(--amber)' : 'var(--blue)',
+                      borderColor: activationInfo.isDay28Warning || activationInfo.isExpired ? 'rgba(245,158,11,0.45)' : 'var(--blue-tint)',
+                    }}
+                    onClick={() => openMore('status')}
+                  >
+                    <span style={{ width: 7, height: 7, borderRadius: 999, background: activationInfo.isDay28Warning ? 'var(--amber)' : 'var(--emerald)' }} />
+                    <span>{activationInfo.compactLabel}</span>
                   </button>
                 )}
+
+                {isSuperAdmin && (
+                  <button
+                    className="exec-pill"
+                    style={{ background: '#0f172a', color: '#fff', borderColor: 'rgba(74,222,128,0.45)' }}
+                    onClick={() => openMore('admin')}
+                  >
+                    <ShieldCheck size={13} color="#4ade80" />
+                    <span>Admin</span>
+                  </button>
+                )}
+
+                {myRepProfile?.active && myRepProfile.repCode && (
+                  <button
+                    className="exec-pill"
+                    style={{ background: '#065f46', color: '#fff', borderColor: 'rgba(52,211,153,0.45)' }}
+                    onClick={() => openMore('rep_portal')}
+                  >
+                    <BadgeCheck size={13} color="#a7f3d0" />
+                    <span>#{myRepProfile.repCode}</span>
+                  </button>
+                )}
+
                 {(['en', 'si', 'ta'] as LangCode[]).map((lc) => (
                   <button
                     key={lc}
-                    className={`chip ${lang === lc ? 'active' : ''}`}
-                    style={{ padding: '4px 9px', fontSize: 11.5 }}
+                    className="exec-pill"
+                    style={
+                      lang === lc
+                        ? { background: 'var(--blue)', color: '#fff', borderColor: 'var(--blue)' }
+                        : undefined
+                    }
                     onClick={() => setLang(lc)}
                   >
                     {lc === 'en' ? 'EN' : lc === 'si' ? 'සිං' : 'தமி'}
                   </button>
                 ))}
-                {!user && authReady && (
-                  <button className="btn btn-primary btn-sm" onClick={() => ensureSignedIn()}>
-                    <LogIn size={14} /> Sign In
-                  </button>
-                )}
               </div>
             </div>
 
-            {isSuperAdmin && (
+            {businessProfile.mode === 'TUITION' && (
               <button
                 className="card row-between"
-                style={{ background: '#0f172a', color: '#fff', borderColor: 'var(--blue)', cursor: 'pointer', width: '100%', textAlign: 'left' }}
-                onClick={() => openMore('admin')}
+                style={{ background: 'linear-gradient(135deg,#065f46,#059669)', color: '#fff', border: 'none', cursor: 'pointer', width: '100%', textAlign: 'left' }}
+                onClick={() => openMore('tuition')}
               >
-                <div className="row">
-                  <ShieldCheck size={24} color="#4ade80" />
+                <div className="row" style={{ gap: 10 }}>
+                  <GraduationCap size={24} />
                   <div>
-                    <div style={{ fontWeight: 800, fontSize: 15 }}>ZELVO Owner Admin Panel</div>
-                    <div style={{ fontSize: 12, opacity: 0.78 }}>{allRegShops.length} registered shops • Manage Activate / Deactivate</div>
+                    <div style={{ fontWeight: 800, fontSize: 15 }}>Open Tuition &amp; Academy Workspace</div>
+                    <div style={{ fontSize: 12, opacity: 0.88 }}>Classes • Students (Add / CSV Import) • Daily Attendance • Monthly Fees</div>
                   </div>
                 </div>
-                <span className="badge badge-emerald">OPEN</span>
+                <ChevronRight size={18} />
+              </button>
+            )}
+
+            {businessProfile.mode === 'COMPANY_ATTENDANCE' && (
+              <button
+                className="card row-between"
+                style={{ background: 'linear-gradient(135deg,#0c4a6e,#0284c7)', color: '#fff', border: 'none', cursor: 'pointer', width: '100%', textAlign: 'left' }}
+                onClick={() => openMore('company_attendance')}
+              >
+                <div className="row" style={{ gap: 10 }}>
+                  <Building2 size={24} />
+                  <div>
+                    <div style={{ fontWeight: 800, fontSize: 15 }}>Open Company Attendance &amp; HR</div>
+                    <div style={{ fontSize: 12, opacity: 0.88 }}>Auto-Calculated 3-Shift Punch • Late / Half-Day / OT • Monthly Excel Sheet</div>
+                  </div>
+                </div>
+                <ChevronRight size={18} />
               </button>
             )}
 
@@ -1121,20 +1386,82 @@ export function App() {
                   </button>
                 )}
 
-                <div className="card row-between" style={{ flexWrap: 'wrap' }}>
-                  <div>
-                    <div style={{ fontWeight: 800 }}>{user ? user.displayName || user.email : 'Not signed in'}</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>{user?.email || 'Sign in with Google to sync with Android'}</div>
+                {myRepProfile?.active && myRepProfile.repCode && (
+                  <button className="card row-between" style={{ background: '#065f46', color: '#fff', borderColor: '#34d399', cursor: 'pointer', width: '100%' }} onClick={() => setMoreView('rep_portal')}>
+                    <span className="row"><BadgeCheck size={20} color="#a7f3d0" /> <strong>Sales Rep Portal (#{myRepProfile.repCode} • {myReferredShops.length} shops)</strong></span>
+                    <ChevronRight size={18} />
+                  </button>
+                )}
+
+                <div className="card col" style={{ gap: 10 }}>
+                  <div className="row-between" style={{ flexWrap: 'wrap' }}>
+                    <div>
+                      <div style={{ fontWeight: 800 }}>{user ? user.displayName || user.email : 'Not signed in'}</div>
+                      <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>{user?.email || 'Sign in with Google to sync with Android'}</div>
+                    </div>
+                    {user ? (
+                      <button className="btn btn-outline btn-sm" style={{ color: 'var(--rose)' }} onClick={() => signOutUser()}>
+                        <LogOut size={14} /> {s.signOut}
+                      </button>
+                    ) : (
+                      <button className="btn btn-primary btn-sm" onClick={() => ensureSignedIn()}>
+                        <LogIn size={14} /> {s.signInGoogle}
+                      </button>
+                    )}
                   </div>
-                  {user ? (
-                    <button className="btn btn-outline btn-sm" style={{ color: 'var(--rose)' }} onClick={() => signOutUser()}>
-                      <LogOut size={14} /> {s.signOut}
-                    </button>
-                  ) : (
-                    <button className="btn btn-primary btn-sm" onClick={() => ensureSignedIn()}>
-                      <LogIn size={14} /> {s.signInGoogle}
-                    </button>
+                  {activationInfo && (
+                    <div className="row-between" style={{ fontSize: 12.5, padding: '7px 10px', borderRadius: 10, background: activationInfo.isDay28Warning ? 'var(--amber-bg)' : 'var(--blue-soft)', color: activationInfo.isDay28Warning ? 'var(--amber)' : 'var(--blue)', fontWeight: 700 }}>
+                      <span>30-Day Activation Status</span>
+                      <span>{activationInfo.compactLabel}</span>
+                    </div>
                   )}
+                  {user && !isSuperAdmin && (
+                    myRegistry?.repCode ? (
+                      <div style={{ fontSize: 12, color: 'var(--emerald)', fontWeight: 700 }}>
+                        <BadgeCheck size={14} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+                        Linked Sales Rep: {myRegistry.repName || 'Partner'} (#{myRegistry.repCode})
+                      </div>
+                    ) : (
+                      <div className="row" style={{ gap: 6 }}>
+                        <input
+                          className="input tnum"
+                          style={{ height: 36, fontSize: 13 }}
+                          maxLength={4}
+                          placeholder="4-Digit Sales Rep Code (optional)"
+                          value={repCodeInput}
+                          onChange={(e) => setRepCodeInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                        />
+                        <button
+                          className="btn btn-emerald btn-sm"
+                          onClick={async () => {
+                            try {
+                              const res = await bindShopRepCode(user.uid, repCodeInput);
+                              setRepCodeInput('');
+                              notify(`Linked to Rep: ${res.repName} (#${res.code}) ✓`);
+                            } catch (err) {
+                              notify(err instanceof Error ? err.message : 'Invalid Rep code');
+                            }
+                          }}
+                        >
+                          Link Rep
+                        </button>
+                      </div>
+                    )
+                  )}
+                </div>
+
+                {/* GROUP 0: Industry Workspaces (Tuition Academy & Company Attendance / HR) */}
+                <div className="hub-group">
+                  <button className="hub-row" onClick={() => setMoreView('tuition')}>
+                    <span className="hub-icon-box" style={{ background: 'var(--emerald-bg)', color: 'var(--emerald)' }}><GraduationCap size={18} /></span>
+                    <span style={{ flex: 1 }}>Tuition Class &amp; Academy (Students, Attendance, Fees)</span>
+                    <ChevronRight size={17} color="var(--text-subtle)" />
+                  </button>
+                  <button className="hub-row" onClick={() => setMoreView('company_attendance')}>
+                    <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Building2 size={18} /></span>
+                    <span style={{ flex: 1 }}>Company Attendance &amp; HR (Auto 3-Shift &amp; Monthly Sheet)</span>
+                    <ChevronRight size={17} color="var(--text-subtle)" />
+                  </button>
                 </div>
 
                 {/* GROUP 1: Operations & Reports */}
@@ -1198,12 +1525,12 @@ export function App() {
                   </button>
                   <button className="hub-row" onClick={() => setMoreView('businesses')}>
                     <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Building2 size={18} /></span>
-                    <span style={{ flex: 1 }}>Business Profiles ({allShops.length})</span>
+                    <span style={{ flex: 1 }}>Business Profiles &amp; Category ({allShops.length})</span>
                     <ChevronRight size={17} color="var(--text-subtle)" />
                   </button>
                 </div>
 
-                {/* GROUP 3: Security, Status & Settings */}
+                {/* GROUP 3: Security, Status, Android APK & Settings */}
                 <div className="hub-group">
                   <button
                     className="hub-row"
@@ -1230,6 +1557,11 @@ export function App() {
                     <span style={{ flex: 1 }}>Business &amp; App Settings</span>
                     <ChevronRight size={17} color="var(--text-subtle)" />
                   </button>
+                  <a href="/download" className="hub-row" style={{ textDecoration: 'none' }}>
+                    <span className="hub-icon-box" style={{ background: 'var(--emerald-bg)', color: 'var(--emerald)' }}><Download size={18} /></span>
+                    <span style={{ flex: 1 }}>Download BILLQIVA Android App (APK)</span>
+                    <ChevronRight size={17} color="var(--text-subtle)" />
+                  </a>
                 </div>
               </>
             )}
@@ -1433,6 +1765,11 @@ export function App() {
                     // ignore
                   }
                 }}
+                onUpdateBusinessType={async (targetShop, nextType) => {
+                  const u = await ensureSignedIn();
+                  if (!u) return;
+                  await saveShopDoc(u.uid, { ...targetShop, businessType: nextType, ownerUid: u.uid });
+                }}
                 onNotify={notify}
               />
             )}
@@ -1445,8 +1782,21 @@ export function App() {
                 productCount={todayStats.productCount}
                 salesCount={sales.length}
                 customerCount={activeCustomers.length}
+                activationStatusLabel={activationInfo ? activationInfo.compactLabel : isSuperAdmin ? 'Owner (Unlimited)' : undefined}
                 onExportJsonBackup={exportFullJsonBackup}
               />
+            )}
+
+            {moreView === 'tuition' && (
+              <TuitionWorkspaceView shop={shop} onNotify={notify} />
+            )}
+
+            {moreView === 'company_attendance' && (
+              <CompanyAttendanceWorkspaceView shop={shop} onNotify={notify} />
+            )}
+
+            {moreView === 'rep_portal' && myRepProfile && (
+              <SalesRepPortalView repProfile={myRepProfile} referredShops={myReferredShops} />
             )}
 
             {moreView === 'settings' && (
@@ -1469,12 +1819,25 @@ export function App() {
                   </div>
                   <div className="grid-2">
                     <div>
-                      <label className="label">Shop Name</label>
+                      <label className="label">Shop / Business Name</label>
                       <input className="input" value={shopDraft.name} onChange={(e) => setShopDraft({ ...shopDraft, name: e.target.value })} />
                     </div>
                     <div>
-                      <label className="label">Business Type</label>
-                      <input className="input" value={shopDraft.businessType} onChange={(e) => setShopDraft({ ...shopDraft, businessType: e.target.value })} />
+                      <label className="label">Business Category</label>
+                      <select
+                        className="input"
+                        value={shopDraft.businessType}
+                        onChange={(e) => setShopDraft({ ...shopDraft, businessType: e.target.value })}
+                      >
+                        {!BUSINESS_PROFILES.some((bp) => bp.displayName === shopDraft.businessType) && (
+                          <option value={shopDraft.businessType}>{shopDraft.businessType}</option>
+                        )}
+                        {BUSINESS_PROFILES.map((bp) => (
+                          <option key={bp.id} value={bp.displayName}>
+                            {bp.iconEmoji} {bp.displayName}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   </div>
                   <div className="grid-2">
@@ -1563,9 +1926,13 @@ export function App() {
                         setOwnerPin(newPinDraft.trim());
                         try {
                           localStorage.setItem('zelvo_owner_pin', newPinDraft.trim());
+                          localStorage.setItem('billqiva_pin_fails', '0');
+                          localStorage.setItem('billqiva_pin_lock_until', '0');
                         } catch {
                           // ignore
                         }
+                        setPinFails(0);
+                        setPinLockUntil(0);
                         setNewPinDraft('');
                         notify('Owner PIN saved ✓');
                       }}
@@ -1597,14 +1964,27 @@ export function App() {
             {moreView === 'admin' && isSuperAdmin && (
               <AdminPanelView
                 shops={allRegShops}
+                salesReps={allSalesReps}
                 globalConfig={globalConfig}
                 onUpdateShop={async (targetUid, patch) => {
                   await adminUpdateRegisteredShop(targetUid, patch);
-                  notify('Shop updated!');
+                  notify('Shop updated ✓');
                 }}
                 onSaveGlobalConfig={async (cfg) => {
                   await adminSaveGlobalConfig(cfg);
-                  notify('Global ZELVO controls saved ✓');
+                  notify('Global BILLQIVA controls saved ✓');
+                }}
+                onSaveSalesRep={async (rep) => {
+                  try {
+                    await adminSaveSalesRepDoc(rep);
+                    notify(`Saved Sales Rep #${rep.repCode} ✓`);
+                  } catch (err) {
+                    notify(err instanceof Error ? err.message : 'Failed to save Sales Rep');
+                  }
+                }}
+                onDeleteSalesRep={async (email, code) => {
+                  await adminDeleteSalesRepDoc(email, code);
+                  notify(`Removed Sales Rep #${code}`);
                 }}
               />
             )}
@@ -1704,6 +2084,39 @@ export function App() {
               }}
             >
               Confirm Payment
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Non-blocking top heads-up notification after Day 28 (auto-dismisses after 5.5s, never blocks clicks) */}
+      {showDay28Notif && activationInfo && (
+        <div className="activation-notif-wrap">
+          <div className="activation-notif-card" onClick={() => setShowDay28Notif(false)} role="status" aria-live="polite">
+            <div style={{ width: 34, height: 34, borderRadius: 999, background: 'rgba(245,158,11,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <Bell size={17} color="#fbbf24" />
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontWeight: 800, fontSize: 13.5 }}>{s.activationReminderTitle}</span>
+                <span style={{ background: 'rgba(245,158,11,0.25)', color: '#fde68a', fontSize: 10.5, fontWeight: 800, padding: '1px 7px', borderRadius: 999 }}>
+                  {activationInfo.compactLabel}
+                </span>
+              </div>
+              <div style={{ fontSize: 12, color: '#e2e8f0', marginTop: 2 }}>
+                {s.activationReminderBody}
+              </div>
+            </div>
+            <button
+              type="button"
+              aria-label="Dismiss"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowDay28Notif(false);
+              }}
+              style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 4 }}
+            >
+              <X size={16} />
             </button>
           </div>
         </div>

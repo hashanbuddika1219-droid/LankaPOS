@@ -265,6 +265,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ShopAccessState(
                 status = cached.status,
                 expiresAt = cached.expiresAt.takeIf { it > 0L },
+                createdAt = cached.createdAt,
                 suspendedReason = cached.suspendedReason,
                 adminNotice = cached.adminNotice,
                 cloudSyncAllowed = cached.cloudSyncAllowed,
@@ -932,9 +933,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             registry.adminQuickSetStatus(target, newStatus, reason)
                 .onSuccess {
-                    notify(if (newStatus == "ACTIVE") "Activated ${target.shopName.ifBlank { target.email }}" else "Deactivated ${target.shopName.ifBlank { target.email }}")
+                    notify(if (newStatus == "ACTIVE") "Activated ${target.shopName.ifBlank { target.email }} (30 days ✓)" else "Deactivated ${target.shopName.ifBlank { target.email }}")
                 }
                 .onFailure { notify(it.localizedMessage ?: "Admin update failed") }
+        }
+    }
+
+    fun adminRenewShop30Days(target: RegisteredShopInfo) {
+        viewModelScope.launch {
+            registry.adminRenew30Days(target)
+                .onSuccess {
+                    notify("Renewed ${target.shopName.ifBlank { target.email }} for 30 days (Day 1/30) ✓")
+                }
+                .onFailure { notify(it.localizedMessage ?: "Renew failed") }
         }
     }
 

@@ -243,6 +243,7 @@ fun OwnerAdminPanelScreen(
     onStartWatch: () -> Unit,
     onStopWatch: () -> Unit,
     onQuickSetStatus: (RegisteredShopInfo, String, String) -> Unit,
+    onRenew30Days: (RegisteredShopInfo) -> Unit = {},
     onUpdateShop: (RegisteredShopInfo, String, String, Long?, String, String, String, Boolean, Boolean, String, String) -> Unit,
     onDeleteShop: (RegisteredShopInfo) -> Unit,
     onSaveRep: (String, String, String, String, String, Long, Boolean, String, SalesRepInfo?, (Result<SalesRepInfo>) -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
@@ -719,24 +720,58 @@ fun OwnerAdminPanelScreen(
                                     }
                                 }
 
-                                // Row 3: Telemetry Metrics
+                                // Row 3: Telemetry Metrics & Live 30-Day Activation Countdown
+                                val cycleInfo = remember(sh.status, sh.plan, sh.expiresAt, sh.createdAt, isSelf, nowMs) {
+                                    com.lankapos.app.core.ActivationCountdown.evaluate(
+                                        status = sh.status,
+                                        plan = sh.plan,
+                                        expiresAt = sh.expiresAt,
+                                        createdAt = sh.createdAt,
+                                        isSuperAdmin = isSelf,
+                                        nowMs = nowMs
+                                    )
+                                }
                                 Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f), shape = RoundedCornerShape(10.dp)) {
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text("Stock: ${sh.productCount}", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                                        Text("Bills: ${sh.salesCount}", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                                        Text("Today: ${Money.formatPlain(sh.todaySalesCents)}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
-                                        Text(
-                                            buildString {
-                                                append(sh.plan)
-                                                if (sh.expiresAt != null && sh.expiresAt > 0L) append(" • ${Money.formatDate(sh.expiresAt)}")
-                                            },
-                                            fontSize = 11.sp,
-                                            color = if (expired) RoseDanger else InkSubtle,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
+                                    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text("Stock: ${sh.productCount}", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                            Text("Bills: ${sh.salesCount}", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                            Text("Today: ${Money.formatPlain(sh.todaySalesCents)}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
+                                        }
+                                        if (cycleInfo != null) {
+                                            Row(
+                                                Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "📅 ${cycleInfo.compactBadgeLabel()}",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = when {
+                                                        cycleInfo.isHardExpired -> RoseDanger
+                                                        cycleInfo.isDay28Warning -> AmberWarn
+                                                        else -> EmeraldPay
+                                                    }
+                                                )
+                                                Text(
+                                                    text = "${sh.plan} • Ends ${Money.formatDate(cycleInfo.cycleEndMs)}",
+                                                    fontSize = 10.5.sp,
+                                                    color = InkSubtle,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        } else {
+                                            Text(
+                                                text = if (isSelf) "OWNER • Unlimited" else "${sh.plan} • Unlimited",
+                                                fontSize = 11.sp,
+                                                color = EmeraldPay,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                     }
                                 }
 
@@ -750,21 +785,33 @@ fun OwnerAdminPanelScreen(
                                     Text("Cloud Sync: Disabled by Admin", fontSize = 11.sp, color = AmberWarn, fontWeight = FontWeight.Bold)
                                 }
 
-                                // Row 4: 1-Tap Activate / Deactivate + Full Control
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                // Row 4: 1-Tap Activate 30d / +30d Renew / Deactivate + Full Control
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     if (!isSelf) {
-                                        if (sh.status == "ACTIVE") {
+                                        if (sh.status == "ACTIVE" && !expired) {
                                             OutlinedButton(
                                                 onClick = { deactivateTarget = sh },
                                                 border = BorderStroke(1.dp, RoseDanger.copy(alpha = 0.7f)),
                                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = RoseDanger),
                                                 shape = RoundedCornerShape(10.dp),
                                                 modifier = Modifier.weight(1f).height(40.dp),
-                                                contentPadding = PaddingValues(horizontal = 8.dp)
+                                                contentPadding = PaddingValues(horizontal = 6.dp)
                                             ) {
-                                                Icon(Icons.Default.Block, null, modifier = Modifier.size(16.dp))
-                                                Spacer(Modifier.width(5.dp))
-                                                Text("Deactivate", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                                Icon(Icons.Default.Block, null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Deactivate", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                            }
+                                            FilledTonalButton(
+                                                onClick = { onRenew30Days(sh) },
+                                                colors = ButtonDefaults.filledTonalButtonColors(
+                                                    containerColor = EmeraldBg,
+                                                    contentColor = EmeraldPay
+                                                ),
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.height(40.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp)
+                                            ) {
+                                                Text("+30d", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
                                             }
                                         } else {
                                             Button(
@@ -774,9 +821,9 @@ fun OwnerAdminPanelScreen(
                                                 modifier = Modifier.weight(1f).height(40.dp),
                                                 contentPadding = PaddingValues(horizontal = 8.dp)
                                             ) {
-                                                Icon(Icons.Default.CheckCircle, null, modifier = Modifier.size(16.dp))
-                                                Spacer(Modifier.width(5.dp))
-                                                Text("Activate", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                                Icon(Icons.Default.CheckCircle, null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Activate 30d", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                             }
                                         }
                                     }
@@ -784,11 +831,11 @@ fun OwnerAdminPanelScreen(
                                         onClick = { manageTarget = sh },
                                         shape = RoundedCornerShape(10.dp),
                                         modifier = Modifier.weight(1f).height(40.dp),
-                                        contentPadding = PaddingValues(horizontal = 8.dp)
+                                        contentPadding = PaddingValues(horizontal = 6.dp)
                                     ) {
-                                        Icon(Icons.Default.Tune, null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(5.dp))
-                                        Text("Full Control", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                        Icon(Icons.Default.Tune, null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Control", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                     }
                                     if (sh.phone.isNotBlank()) {
                                         IconButton(

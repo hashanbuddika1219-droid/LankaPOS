@@ -1,9 +1,9 @@
 {
   "app": "ZELVO",
-  "version": "1.17.0",
-  "versionCode": 33,
-  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.17.0/ZELVO.apk",
+  "version": "1.18.0",
+  "versionCode": 34,
+  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.0/ZELVO.apk",
   "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
-  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.17.0",
-  "notes": "v1.17.0: Executive 2-row Dashboard Header (uncrowded shop name, symmetric avatar & lock, non-clipping status strip) & Dark Mode polish across all workspaces + 100% Production Security Hardening (HTTPS-only TLS, disabled unencrypted ADB backup extraction, fail-closed APK signature & SHA-256 verification, persistent PIN brute-force lockout, auto-lock on background, FLAG_SECURE screen protection & HSTS web security headers)."
+  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.0",
+  "notes": "v1.18.0: Live 30-Day Activation Countdown (Day 1/30 to 30/30) across Android & Web + Non-Blocking Auto-Dismissing Day-28+ Top Notification Reminder + 1-Tap Activate 30d & +30d Renew in Admin Panel + Full BILLQIVA Web App Parity (27 Business Categories, Tuition Academy, Company HR Attendance, Sales Rep 4-Digit Code & Portal, Executive 2-Row Header & Persistent PIN Lockout)."
 }

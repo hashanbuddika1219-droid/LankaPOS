@@ -19,6 +19,7 @@ data class CachedShopAccessPrefs(
     val status: String = "ACTIVE", // ACTIVE, SUSPENDED, PENDING
     val suspendedReason: String = "",
     val expiresAt: Long = 0L, // 0 = no expiry
+    val createdAt: Long = 0L, // registration/activation start timestamp
     val cloudSyncAllowed: Boolean = true,
     val adminNotice: String = "",
     val signInAtMs: Long = 0L
@@ -45,6 +46,7 @@ class AppPreferences(private val context: Context) {
         val CACHED_ACCESS_STATUS = stringPreferencesKey("cached_access_status")
         val CACHED_SUSPENDED_REASON = stringPreferencesKey("cached_suspended_reason")
         val CACHED_EXPIRES_AT = longPreferencesKey("cached_expires_at")
+        val CACHED_CREATED_AT = longPreferencesKey("cached_created_at")
         val CACHED_CLOUD_SYNC_ALLOWED = booleanPreferencesKey("cached_cloud_sync_allowed")
         val CACHED_ADMIN_NOTICE = stringPreferencesKey("cached_admin_notice")
         val LAST_SIGN_IN_MS = longPreferencesKey("last_sign_in_ms")
@@ -132,6 +134,7 @@ class AppPreferences(private val context: Context) {
             status = p[Keys.CACHED_ACCESS_STATUS] ?: "ACTIVE",
             suspendedReason = p[Keys.CACHED_SUSPENDED_REASON] ?: "",
             expiresAt = p[Keys.CACHED_EXPIRES_AT] ?: 0L,
+            createdAt = p[Keys.CACHED_CREATED_AT] ?: 0L,
             cloudSyncAllowed = p[Keys.CACHED_CLOUD_SYNC_ALLOWED] ?: true,
             adminNotice = p[Keys.CACHED_ADMIN_NOTICE] ?: "",
             signInAtMs = p[Keys.LAST_SIGN_IN_MS] ?: 0L
@@ -208,13 +211,15 @@ class AppPreferences(private val context: Context) {
         suspendedReason: String,
         expiresAt: Long?,
         cloudSyncAllowed: Boolean,
-        adminNotice: String
+        adminNotice: String,
+        createdAt: Long = 0L
     ) {
         context.lankaDataStore.edit {
             it[Keys.CACHED_ACCESS_UID] = uid
             it[Keys.CACHED_ACCESS_STATUS] = status
             it[Keys.CACHED_SUSPENDED_REASON] = suspendedReason
             it[Keys.CACHED_EXPIRES_AT] = expiresAt ?: 0L
+            if (createdAt > 0L) it[Keys.CACHED_CREATED_AT] = createdAt
             it[Keys.CACHED_CLOUD_SYNC_ALLOWED] = cloudSyncAllowed
             it[Keys.CACHED_ADMIN_NOTICE] = adminNotice
         }
@@ -226,6 +231,7 @@ class AppPreferences(private val context: Context) {
             it[Keys.CACHED_ACCESS_STATUS] = "ACTIVE"
             it[Keys.CACHED_SUSPENDED_REASON] = ""
             it[Keys.CACHED_EXPIRES_AT] = 0L
+            it[Keys.CACHED_CREATED_AT] = 0L
             it[Keys.CACHED_CLOUD_SYNC_ALLOWED] = true
             it[Keys.CACHED_ADMIN_NOTICE] = ""
         }

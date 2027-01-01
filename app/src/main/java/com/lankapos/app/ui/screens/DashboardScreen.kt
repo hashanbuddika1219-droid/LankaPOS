@@ -79,7 +79,9 @@ fun DashboardScreen(
     onOpenRepPortal: () -> Unit = {},
     onOpenUpdate: () -> Unit,
     onSyncNow: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    activationLabel: String = "",
+    activationWarning: Boolean = false
 ) {
     val s = LocalAppStrings.current
     val cur = shop.currency
@@ -133,7 +135,9 @@ fun DashboardScreen(
                 signInLabel = s.signIn,
                 onAvatarClick = { showAccountSheet = true },
                 onOpenSignIn = onOpenSignIn,
-                onOpenLock = onOpenLock
+                onOpenLock = onOpenLock,
+                activationLabel = activationLabel,
+                activationWarning = activationWarning
             )
         }
 

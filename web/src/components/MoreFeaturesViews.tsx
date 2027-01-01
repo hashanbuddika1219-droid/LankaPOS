@@ -1196,27 +1196,95 @@ export const BusinessProfilesView: React.FC<{
   activeShopId: string;
   onSelectShop: (shopId: string) => void;
   onCreateShop: (name: string, businessType: string) => Promise<void>;
+  onUpdateBusinessType?: (shop: ShopDoc, businessType: string) => Promise<void>;
   onNotify: (msg: string) => void;
-}> = ({ shops, activeShopId, onSelectShop, onCreateShop, onNotify }) => {
+}> = ({ shops, activeShopId, onSelectShop, onCreateShop, onUpdateBusinessType, onNotify }) => {
   const [name, setName] = useState('');
-  const [bType, setBType] = useState('Grocery / Retail');
+  const [bType, setBType] = useState('Grocery & Retail');
+  const activeShop = shops.find((x) => x.id === activeShopId);
+
   return (
     <div className="col" style={{ gap: 12 }}>
-      <h2 style={{ margin: 0, fontSize: 21, fontWeight: 800 }}>Business Profiles</h2>
+      <h2 style={{ margin: 0, fontSize: 21, fontWeight: 800 }}>Business Profiles &amp; Category</h2>
+
+      {activeShop && onUpdateBusinessType && (
+        <div className="card col" style={{ gap: 8, borderColor: 'rgba(37,99,235,0.35)' }}>
+          <div style={{ fontWeight: 800 }}>Current Business Category ({activeShop.name})</div>
+          <select
+            className="input"
+            value={activeShop.businessType}
+            onChange={async (e) => {
+              await onUpdateBusinessType(activeShop, e.target.value);
+              onNotify(`Updated Business Category → ${e.target.value} ✓`);
+            }}
+          >
+            {!['Grocery & Retail', 'Supermarket / Mini Mart', 'Pharmacy & Medical', 'Hardware & Building', 'Clothing & Fashion', 'Electronics & Mobile', 'Restaurant & Cafe', 'Bakery & Pastry', 'Bookshop & Stationery', 'Salon, Barber & Spa', 'Auto Parts & Garage', 'Jewelry & Gems', 'Wholesale & Distribution', 'Agriculture & Agro Shop', 'Medical Clinic & Lab', 'Optical & Eyewear', 'Furniture & Homeware', 'Communication & Printing', 'Laundry & Dry Cleaning', 'Hotel & Guest House', 'Pet Shop & Vet', 'Tuition Class / Academy', 'Gym & Fitness Center', 'Company Attendance / HR', 'Factory / Shift Attendance', 'Construction / Site Workforce', 'General Business'].includes(activeShop.businessType) && (
+              <option value={activeShop.businessType}>{activeShop.businessType}</option>
+            )}
+            <option value="Grocery & Retail">🛒 Grocery &amp; Retail</option>
+            <option value="Supermarket / Mini Mart">🏬 Supermarket / Mini Mart</option>
+            <option value="Pharmacy & Medical">💊 Pharmacy &amp; Medical</option>
+            <option value="Hardware & Building">🛠️ Hardware &amp; Building</option>
+            <option value="Clothing & Fashion">👕 Clothing &amp; Fashion</option>
+            <option value="Electronics & Mobile">📱 Electronics &amp; Mobile</option>
+            <option value="Restaurant & Cafe">🍽️ Restaurant &amp; Cafe</option>
+            <option value="Bakery & Pastry">🥐 Bakery &amp; Pastry</option>
+            <option value="Bookshop & Stationery">📚 Bookshop &amp; Stationery</option>
+            <option value="Salon, Barber & Spa">💇 Salon, Barber &amp; Spa</option>
+            <option value="Auto Parts & Garage">🔧 Auto Parts &amp; Garage</option>
+            <option value="Jewelry & Gems">💍 Jewelry &amp; Gems</option>
+            <option value="Wholesale & Distribution">📦 Wholesale &amp; Distribution</option>
+            <option value="Agriculture & Agro Shop">🌾 Agriculture &amp; Agro Shop</option>
+            <option value="Medical Clinic & Lab">🏥 Medical Clinic &amp; Lab</option>
+            <option value="Optical & Eyewear">👓 Optical &amp; Eyewear</option>
+            <option value="Furniture & Homeware">🛋️ Furniture &amp; Homeware</option>
+            <option value="Communication & Printing">🖨️ Communication &amp; Printing</option>
+            <option value="Laundry & Dry Cleaning">🧺 Laundry &amp; Dry Cleaning</option>
+            <option value="Hotel & Guest House">🏨 Hotel &amp; Guest House</option>
+            <option value="Pet Shop & Vet">🐾 Pet Shop &amp; Vet</option>
+            <option value="Tuition Class / Academy">🎓 Tuition Class / Academy</option>
+            <option value="Gym & Fitness Center">🏋️ Gym &amp; Fitness Center</option>
+            <option value="Company Attendance / HR">🏢 Company Attendance / HR</option>
+            <option value="Factory / Shift Attendance">🏭 Factory / Shift Attendance</option>
+            <option value="Construction / Site Workforce">👷 Construction / Site Workforce</option>
+            <option value="General Business">🏪 General Business</option>
+          </select>
+        </div>
+      )}
+
       <div className="card col" style={{ gap: 8 }}>
         <div style={{ fontWeight: 800 }}><Building2 size={15} style={{ verticalAlign: 'middle', marginRight: 5 }} />Create New Business / Shop</div>
-        <input className="input" placeholder="New Shop Name *" value={name} onChange={(e) => setName(e.target.value)} />
-        <input className="input" placeholder="Business Type (e.g. Hardware, Pharmacy)" value={bType} onChange={(e) => setBType(e.target.value)} />
+        <input className="input" placeholder="New Business / Shop Name *" value={name} onChange={(e) => setName(e.target.value)} />
+        <select className="input" value={bType} onChange={(e) => setBType(e.target.value)}>
+          <option value="Grocery & Retail">🛒 Grocery &amp; Retail</option>
+          <option value="Supermarket / Mini Mart">🏬 Supermarket / Mini Mart</option>
+          <option value="Pharmacy & Medical">💊 Pharmacy &amp; Medical</option>
+          <option value="Hardware & Building">🛠️ Hardware &amp; Building</option>
+          <option value="Clothing & Fashion">👕 Clothing &amp; Fashion</option>
+          <option value="Electronics & Mobile">📱 Electronics &amp; Mobile</option>
+          <option value="Restaurant & Cafe">🍽️ Restaurant &amp; Cafe</option>
+          <option value="Bakery & Pastry">🥐 Bakery &amp; Pastry</option>
+          <option value="Bookshop & Stationery">📚 Bookshop &amp; Stationery</option>
+          <option value="Salon, Barber & Spa">💇 Salon, Barber &amp; Spa</option>
+          <option value="Auto Parts & Garage">🔧 Auto Parts &amp; Garage</option>
+          <option value="Jewelry & Gems">💍 Jewelry &amp; Gems</option>
+          <option value="Wholesale & Distribution">📦 Wholesale &amp; Distribution</option>
+          <option value="Tuition Class / Academy">🎓 Tuition Class / Academy</option>
+          <option value="Gym & Fitness Center">🏋️ Gym &amp; Fitness Center</option>
+          <option value="Company Attendance / HR">🏢 Company Attendance / HR</option>
+          <option value="Factory / Shift Attendance">🏭 Factory / Shift Attendance</option>
+          <option value="General Business">🏪 General Business</option>
+        </select>
         <button
           className="btn btn-primary"
           onClick={async () => {
             if (!name.trim()) return onNotify('Enter shop name');
-            await onCreateShop(name.trim(), bType.trim() || 'Retail');
+            await onCreateShop(name.trim(), bType.trim() || 'Grocery & Retail');
             setName('');
-            onNotify('New shop created & switched ✓');
+            onNotify('New business created & switched ✓');
           }}
         >
-          <Plus size={15} /> Create Shop
+          <Plus size={15} /> Create Business
         </button>
       </div>
       {shops.map((sh) => (
@@ -1247,15 +1315,19 @@ export const SystemStatusView: React.FC<{
   productCount: number;
   salesCount: number;
   customerCount: number;
+  activationStatusLabel?: string;
   onExportJsonBackup: () => void;
-}> = ({ shop, userEmail, appVersion, productCount, salesCount, customerCount, onExportJsonBackup }) => (
+}> = ({ shop, userEmail, appVersion, productCount, salesCount, customerCount, activationStatusLabel, onExportJsonBackup }) => (
   <div className="col" style={{ gap: 12 }}>
     <h2 style={{ margin: 0, fontSize: 21, fontWeight: 800 }}>System Status &amp; Backup</h2>
     <div className="card col" style={{ gap: 8 }}>
-      <div className="row-between"><span><Activity size={14} style={{ verticalAlign: 'middle', marginRight: 4 }} />App Version</span><strong>ZELVO v{appVersion} (Web/iOS PWA)</strong></div>
+      <div className="row-between"><span><Activity size={14} style={{ verticalAlign: 'middle', marginRight: 4 }} />App Version</span><strong>BILLQIVA v{appVersion} (Web / Desktop / iOS)</strong></div>
       <div className="row-between"><span>Cloud Sync Engine</span><span className="badge badge-emerald">{userEmail ? 'LIVE REALTIME' : 'OFFLINE PREVIEW'}</span></div>
+      {activationStatusLabel && (
+        <div className="row-between"><span>30-Day Activation</span><span className="badge badge-blue">{activationStatusLabel}</span></div>
+      )}
       <div className="row-between"><span>Signed-In Account</span><strong>{userEmail || 'Not signed in'}</strong></div>
-      <div className="row-between"><span>Active Shop</span><strong>{shop.name}</strong></div>
+      <div className="row-between"><span>Active Business</span><strong>{shop.name} ({shop.businessType})</strong></div>
       <div className="row-between"><span>Synced Products</span><strong className="tnum">{productCount}</strong></div>
       <div className="row-between"><span>Synced Invoices</span><strong className="tnum">{salesCount}</strong></div>
       <div className="row-between"><span>Synced Customers</span><strong className="tnum">{customerCount}</strong></div>
@@ -1263,5 +1335,8 @@ export const SystemStatusView: React.FC<{
     <button className="btn btn-primary" style={{ width: '100%', height: 48 }} onClick={onExportJsonBackup}>
       <Download size={16} /> Download Full Shop JSON Backup
     </button>
+    <a href="/download" className="btn btn-emerald" style={{ width: '100%', height: 46, textDecoration: 'none', justifyContent: 'center' }}>
+      <Download size={16} /> Download BILLQIVA Android App (APK)
+    </a>
   </div>
 );

@@ -345,7 +345,7 @@ export function printCategoryReportPdf(shop: ShopDoc, report: CategoryReportSumm
 
       <div style="display:flex;justify-content:space-between;font-size:11.5px;color:#475569;border-top:1px solid #cbd5e1;padding-top:8px;">
         <span>Cash: ${escHtml(formatMoney(report.cashCents, cur))} • Bank: ${escHtml(formatMoney(report.bankCents, cur))} • Card: ${escHtml(formatMoney(report.cardCents, cur))} • Credit: ${escHtml(formatMoney(report.creditCents, cur))}</span>
-        <span>Powered by ZELVO POS</span>
+        <span>Powered by BILLQIVA</span>
       </div>
     </div>
   `;

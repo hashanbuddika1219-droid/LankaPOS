@@ -70,12 +70,16 @@ class MainActivity : ComponentActivity() {
 private fun ZelvoRoot(vm: MainViewModel) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    var appEntryCount by remember { mutableIntStateOf(1) }
 
     // Live online/offline presence tracking for ZELVO Owner Admin Panel
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> vm.onAppForeground()
+                Lifecycle.Event.ON_START -> {
+                    appEntryCount++
+                    vm.onAppForeground()
+                }
                 Lifecycle.Event.ON_RESUME -> vm.onAppResume()
                 Lifecycle.Event.ON_STOP -> vm.onAppBackground()
                 else -> Unit
@@ -316,6 +320,31 @@ private fun ZelvoRoot(vm: MainViewModel) {
             }
         }
 
+        // Live 30-day activation countdown & Day-28+ non-blocking heads-up notification state
+        val activationInfo = remember(currentUser?.uid, shopAccess, isSuperAdmin, appEntryCount) {
+            if (currentUser == null) null
+            else com.lankapos.app.core.ActivationCountdown.evaluate(
+                status = shopAccess.status,
+                plan = shopAccess.plan,
+                expiresAt = shopAccess.expiresAt,
+                createdAt = shopAccess.createdAt,
+                isSuperAdmin = isSuperAdmin
+            )
+        }
+        val activationChipLabel = activationInfo?.compactBadgeLabel().orEmpty()
+        val activationChipWarn = activationInfo?.isDay28Warning == true || activationInfo?.isExpired == true
+        var showDay28Banner by remember { mutableStateOf(false) }
+        LaunchedEffect(appEntryCount, currentUser?.uid, activationInfo?.isDay28Warning) {
+            if (activationInfo?.isDay28Warning == true) {
+                showDay28Banner = true
+                kotlinx.coroutines.delay(5500L)
+                showDay28Banner = false
+            } else {
+                showDay28Banner = false
+            }
+        }
+
+        Box(Modifier.fillMaxSize()) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
             containerColor = MaterialTheme.colorScheme.background,
@@ -382,7 +411,9 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             onOpenUpdate = vm::openUpdateDialog,
                             onSyncNow = { vm.syncCloudNow(silent = false) },
                             onSignOut = { vm.signOut(context, openWelcomeAfter = true) },
-                            onNotify = vm::notify
+                            onNotify = vm::notify,
+                            activationLabel = activationChipLabel,
+                            activationWarning = activationChipWarn
                         )
                         businessProfile.isTuitionMode -> TuitionDashboardScreen(
                             shop = curShop,
@@ -417,7 +448,9 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             onOpenRepPortal = { navigateMore(MoreRoute.REP_PORTAL) },
                             onOpenUpdate = vm::openUpdateDialog,
                             onSyncNow = { vm.syncCloudNow(silent = false) },
-                            onSignOut = { vm.signOut(context, openWelcomeAfter = true) }
+                            onSignOut = { vm.signOut(context, openWelcomeAfter = true) },
+                            activationLabel = activationChipLabel,
+                            activationWarning = activationChipWarn
                         )
                         else -> DashboardScreen(
                             shop = curShop,
@@ -451,7 +484,9 @@ private fun ZelvoRoot(vm: MainViewModel) {
                             onOpenRepPortal = { navigateMore(MoreRoute.REP_PORTAL) },
                             onOpenUpdate = vm::openUpdateDialog,
                             onSyncNow = { vm.syncCloudNow(silent = false) },
-                            onSignOut = { vm.signOut(context, openWelcomeAfter = true) }
+                            onSignOut = { vm.signOut(context, openWelcomeAfter = true) },
+                            activationLabel = activationChipLabel,
+                            activationWarning = activationChipWarn
                         )
                     }
                     1 -> when {
@@ -721,6 +756,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
                                 onStartWatch = vm::startAdminWatch,
                                 onStopWatch = vm::stopAdminWatch,
                                 onQuickSetStatus = vm::adminQuickSetShopStatus,
+                                onRenew30Days = vm::adminRenewShop30Days,
                                 onUpdateShop = vm::adminUpdateShop,
                                 onDeleteShop = vm::adminDeleteShop,
                                 onSaveRep = vm::adminSaveSalesRep,
@@ -911,6 +947,17 @@ private fun ZelvoRoot(vm: MainViewModel) {
                     }
                 }
             }
+        }
+
+            // Non-blocking top heads-up notification shown after Day 28 on app entry (auto-dismisses in 5.5s)
+            com.lankapos.app.ui.components.ActivationReminderNotificationBanner(
+                visible = showDay28Banner && activationInfo != null,
+                title = s.activationReminderTitle,
+                badgeLabel = activationChipLabel,
+                body = s.activationReminderBody,
+                onDismiss = { showDay28Banner = false },
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
         }
 
         if (showScanner) {

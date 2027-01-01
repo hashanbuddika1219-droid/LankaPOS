@@ -37,6 +37,8 @@ export interface Strings {
   expenses: string;
   ownerAdmin: string;
   installIosTip: string;
+  activationReminderTitle: string;
+  activationReminderBody: string;
 }
 
 export const STRINGS: Record<LangCode, Strings> = {
@@ -75,8 +77,10 @@ export const STRINGS: Record<LangCode, Strings> = {
     barcodeStudio: 'Barcode Labels & Print',
     receiptSettings: 'Shop & Receipt Setup',
     expenses: 'Expenses',
-    ownerAdmin: 'ZELVO Owner Admin',
-    installIosTip: 'On iPhone/iPad: Tap Share → Add to Home Screen to install ZELVO app',
+    ownerAdmin: 'BILLQIVA Owner Admin',
+    installIosTip: 'On iPhone/iPad: Tap Share → Add to Home Screen to install BILLQIVA app',
+    activationReminderTitle: 'Activation Reminder',
+    activationReminderBody: 'Please renew/activate BILLQIVA to continue without interruption.',
   },
   si: {
     navDashboard: 'මුල් පිටුව',
@@ -113,8 +117,10 @@ export const STRINGS: Record<LangCode, Strings> = {
     barcodeStudio: 'බාර්කෝඩ් ලේබල් & Print',
     receiptSettings: 'කඩේ සහ බිල් සැකසුම්',
     expenses: 'වියදම්',
-    ownerAdmin: 'ZELVO Owner Admin',
-    installIosTip: 'iPhone/iPad වල: Share → Add to Home Screen ඔබා ZELVO ඇප් එක ස්ථාපනය කරගන්න',
+    ownerAdmin: 'BILLQIVA Owner Admin',
+    installIosTip: 'iPhone/iPad වල: Share → Add to Home Screen ඔබා BILLQIVA ඇප් එක ස්ථාපනය කරගන්න',
+    activationReminderTitle: 'Activation මතක් කිරීම',
+    activationReminderBody: 'බාධාවකින් තොරව භාවිතයට කරුණාකර BILLQIVA activate කරගන්න.',
   },
   ta: {
     navDashboard: 'முகப்பு',
@@ -151,7 +157,9 @@ export const STRINGS: Record<LangCode, Strings> = {
     barcodeStudio: 'பார்கோடு லேபிள் & Print',
     receiptSettings: 'கடை & ரசீது அமைப்பு',
     expenses: 'செலவுகள்',
-    ownerAdmin: 'ZELVO Owner Admin',
-    installIosTip: 'iPhone/iPad-ல் Share → Add to Home Screen தட்டி ZELVO சேர்க்கவும்',
+    ownerAdmin: 'BILLQIVA Owner Admin',
+    installIosTip: 'iPhone/iPad-ல் Share → Add to Home Screen தட்டி BILLQIVA சேர்க்கவும்',
+    activationReminderTitle: 'செயல்படுத்தல் நினைவூட்டல்',
+    activationReminderBody: 'தடையின்றி பயன்படுத்த BILLQIVA புதுப்பிக்கவும்.',
   },
 };

@@ -272,6 +272,21 @@ export interface RegisteredShopDoc {
   adminNotice: string;
   cloudSyncAllowed: boolean;
   forceSignOutAt: number;
+  repCode?: string;
+  repName?: string;
+}
+
+export interface SalesRepDoc {
+  email: string;
+  repCode: string;
+  name: string;
+  phone: string;
+  area: string;
+  commissionPerShopCents: number;
+  active: boolean;
+  notes: string;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface GlobalAppConfigDoc {
@@ -339,4 +354,7 @@ export type MoreView =
   | 'businesses'
   | 'status'
   | 'settings'
-  | 'admin';
+  | 'admin'
+  | 'tuition'
+  | 'company_attendance'
+  | 'rep_portal';

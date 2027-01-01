@@ -387,6 +387,8 @@ fun DashboardTopHeader(
     onOpenLock: () -> Unit,
     subtitle: String = "",
     adminLabel: String = "Admin",
+    activationLabel: String = "",
+    activationWarning: Boolean = false,
     avatarMenuContent: @Composable BoxScope.() -> Unit = {}
 ) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -604,6 +606,44 @@ fun DashboardTopHeader(
                 }
             }
 
+            // 30-Day Activation Countdown Chip (Day X/30 • Yd left)
+            if (activationLabel.isNotBlank()) {
+                item {
+                    val accent = if (activationWarning) AmberWarn else BrandBlue
+                    val chipBg = if (isDark) accent.copy(alpha = 0.16f) else if (activationWarning) AmberBg else BrandBlueSoft
+                    val chipBorder = accent.copy(alpha = if (isDark) 0.42f else 0.32f)
+                    val chipFg = if (isDark) {
+                        if (activationWarning) Color(0xFFFDE68A) else Color(0xFFBFDBFE)
+                    } else {
+                        if (activationWarning) Color(0xFF92400E) else BrandBlueDark
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = chipBg,
+                        border = BorderStroke(1.dp, chipBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .background(if (activationWarning) AmberWarn else EmeraldPay, CircleShape)
+                            )
+                            Text(
+                                text = activationLabel,
+                                color = chipFg,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+
             // Owner Super-Admin Quick Access Chip
             if (isSuperAdmin) {
                 item {
@@ -665,6 +705,99 @@ fun DashboardTopHeader(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Non-blocking heads-up notification banner shown at the top on app entry after Day 28
+ * of a 30-day activation cycle. Slides down smoothly, auto-dismisses after 5.5 seconds
+ * (or on tap), and NEVER blocks user interaction with the screen beneath it.
+ */
+@Composable
+fun ActivationReminderNotificationBanner(
+    visible: Boolean,
+    title: String,
+    badgeLabel: String,
+    body: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    androidx.compose.animation.AnimatedVisibility(
+        visible = visible,
+        enter = androidx.compose.animation.slideInVertically(initialOffsetY = { -it - 40 }) +
+            androidx.compose.animation.fadeIn(),
+        exit = androidx.compose.animation.slideOutVertically(targetOffsetY = { -it - 40 }) +
+            androidx.compose.animation.fadeOut(),
+        modifier = modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    ) {
+        Surface(
+            onClick = onDismiss,
+            shape = RoundedCornerShape(16.dp),
+            color = Color(0xFF0F172A).copy(alpha = 0.96f),
+            border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.65f)),
+            shadowElevation = 8.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .background(AmberWarn.copy(alpha = 0.2f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AdminPanelSettings,
+                        contentDescription = null,
+                        tint = Color(0xFFFBBF24),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = title,
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = AmberWarn.copy(alpha = 0.24f)
+                        ) {
+                            Text(
+                                text = badgeLabel,
+                                color = Color(0xFFFDE68A),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.5.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = body,
+                        color = Color(0xFFE2E8F0),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = Color(0xFF94A3B8), modifier = Modifier.size(16.dp))
                 }
             }
         }

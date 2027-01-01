@@ -114,6 +114,7 @@ data class ShopAccessState(
     val status: String = "ACTIVE", // ACTIVE, SUSPENDED, PENDING
     val plan: String = "FREE",
     val expiresAt: Long? = null,
+    val createdAt: Long = 0L,
     val suspendedReason: String = "",
     val adminNotice: String = "",
     val cloudSyncAllowed: Boolean = true,
@@ -222,6 +223,7 @@ class ShopRegistryManager(
                         status = info.status,
                         plan = info.plan,
                         expiresAt = info.expiresAt,
+                        createdAt = info.createdAt,
                         suspendedReason = info.suspendedReason,
                         adminNotice = info.adminNotice,
                         cloudSyncAllowed = info.cloudSyncAllowed,
@@ -238,7 +240,8 @@ class ShopRegistryManager(
                             suspendedReason = info.suspendedReason,
                             expiresAt = info.expiresAt,
                             cloudSyncAllowed = info.cloudSyncAllowed,
-                            adminNotice = info.adminNotice
+                            adminNotice = info.adminNotice,
+                            createdAt = info.createdAt
                         )
                         if (!isSuper && info.forceSignOutAt > 0L) {
                             val signedInAt = prefs.getLastSignInMs()
@@ -571,6 +574,7 @@ class ShopRegistryManager(
                     status = info.status,
                     plan = info.plan,
                     expiresAt = info.expiresAt,
+                    createdAt = info.createdAt,
                     suspendedReason = info.suspendedReason,
                     adminNotice = info.adminNotice,
                     cloudSyncAllowed = info.cloudSyncAllowed,
@@ -580,7 +584,7 @@ class ShopRegistryManager(
                     syncedFromCloud = true
                 )
                 _myAccess.value = st
-                prefs.saveCachedAccess(uid, info.status, info.suspendedReason, info.expiresAt, info.cloudSyncAllowed, info.adminNotice)
+                prefs.saveCachedAccess(uid, info.status, info.suspendedReason, info.expiresAt, info.cloudSyncAllowed, info.adminNotice, info.createdAt)
                 st
             } else {
                 _myAccess.value
@@ -654,19 +658,43 @@ class ShopRegistryManager(
         target: RegisteredShopInfo,
         newStatus: String,
         reason: String = ""
-    ): Result<Unit> = adminUpdateShop(
-        target = target,
-        status = newStatus,
-        plan = target.plan,
-        expiresAt = target.expiresAt,
-        suspendedReason = if (newStatus == "ACTIVE") "" else reason.ifBlank { target.suspendedReason },
-        adminNote = target.adminNote,
-        adminNotice = target.adminNotice,
-        cloudSyncAllowed = target.cloudSyncAllowed,
-        triggerForceSignOut = false,
-        repCode = target.repCode,
-        repName = target.repName
-    )
+    ): Result<Unit> {
+        val now = System.currentTimeMillis()
+        val activatingFresh = newStatus == "ACTIVE" && (target.expiresAt == null || target.isExpired(now))
+        val nextExpires = if (activatingFresh) com.lankapos.app.core.ActivationCountdown.thirtyDaysFrom(now) else target.expiresAt
+        val nextPlan = if (activatingFresh && target.plan == "FREE") "MONTHLY" else target.plan
+        return adminUpdateShop(
+            target = target,
+            status = newStatus,
+            plan = nextPlan,
+            expiresAt = nextExpires,
+            suspendedReason = if (newStatus == "ACTIVE") "" else reason.ifBlank { target.suspendedReason },
+            adminNote = target.adminNote,
+            adminNotice = target.adminNotice,
+            cloudSyncAllowed = target.cloudSyncAllowed,
+            triggerForceSignOut = false,
+            repCode = target.repCode,
+            repName = target.repName
+        )
+    }
+
+    /** 1-tap renew/activate for a fresh 30-day cycle starting today (Day 1/30 -> Day 30/30). */
+    suspend fun adminRenew30Days(target: RegisteredShopInfo): Result<Unit> {
+        val now = System.currentTimeMillis()
+        return adminUpdateShop(
+            target = target,
+            status = "ACTIVE",
+            plan = if (target.plan == "FREE" || target.plan == "TRIAL") "MONTHLY" else target.plan,
+            expiresAt = com.lankapos.app.core.ActivationCountdown.thirtyDaysFrom(now),
+            suspendedReason = "",
+            adminNote = target.adminNote,
+            adminNotice = target.adminNotice,
+            cloudSyncAllowed = true,
+            triggerForceSignOut = false,
+            repCode = target.repCode,
+            repName = target.repName
+        )
+    }
 
     suspend fun adminUpdateShop(
         target: RegisteredShopInfo,
