@@ -374,13 +374,17 @@ class CloudSyncEngine(
             }
 
             // 6. INCREMENTAL DELTA PULL for products, customers, sales, expenses & suppliers (paginated 500 docs at a time!)
+            // Apply a 5-minute clock-skew safety overlap so records created on another device/PC with slight clock drift are NEVER skipped.
+            val skewOverlapMs = 5L * 60L * 1000L
+            fun safePullStart(saved: Long, localEmpty: Boolean): Long =
+                if (saved <= 0L || localEmpty) 0L else (saved - skewOverlapMs).coerceAtLeast(0L)
             val (savedProdCursor, savedCustCursor) = prefs.getDeltaPullCursors(uid, shopId)
             val (savedSaleCursor, savedExpCursor, savedSupCursor) = prefs.getExtendedPullCursors(uid, shopId)
-            val prevProdCursor = if (savedProdCursor > 0L && db.productDao().getProductCountNow(shopId) == 0) 0L else savedProdCursor
-            val prevCustCursor = if (savedCustCursor > 0L && db.partyDao().getCustomerCountNow(shopId) == 0) 0L else savedCustCursor
-            val prevSaleCursor = if (savedSaleCursor > 0L && db.saleDao().getSalesCountNow(shopId) == 0) 0L else savedSaleCursor
-            val prevExpCursor = if (savedExpCursor > 0L && db.expenseAndDrawerDao().getExpenseCountNow(shopId) == 0) 0L else savedExpCursor
-            val prevSupCursor = savedSupCursor
+            val prevProdCursor = safePullStart(savedProdCursor, db.productDao().getProductCountNow(shopId) == 0)
+            val prevCustCursor = safePullStart(savedCustCursor, db.partyDao().getCustomerCountNow(shopId) == 0)
+            val prevSaleCursor = safePullStart(savedSaleCursor, db.saleDao().getSalesCountNow(shopId) == 0)
+            val prevExpCursor = safePullStart(savedExpCursor, db.expenseAndDrawerDao().getExpenseCountNow(shopId) == 0)
+            val prevSupCursor = safePullStart(savedSupCursor, false)
 
             var maxProdUpdated = prevProdCursor
             var prodCursor = prevProdCursor

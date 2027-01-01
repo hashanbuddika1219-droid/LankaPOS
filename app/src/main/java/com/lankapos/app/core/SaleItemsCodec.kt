@@ -153,14 +153,19 @@ object SaleItemsCodec {
         }
         if (rawList.isEmpty()) return emptyList()
 
-        // For legacy notes lacking stored unit prices, try matching exact catalog selling/wholesale prices
-        val needsPrice = rawList.any { !it.hasExactPrice }
-        val byName = if (needsPrice && products.isNotEmpty()) {
-            products.filter { !it.isDeleted }.associateBy { cleanName(it.name).lowercase(Locale.US) }
-        } else emptyMap()
+        // Always match parsed items against active catalog products so synced bills retain productId/barcode
+        // for 100% reliable stock restoration on refunds, exchanges, and cancellations.
+        val activeProducts = products.filter { !it.isDeleted }
+        val byCleanName = activeProducts.associateBy { cleanName(it.name).lowercase(Locale.US) }
+        val byExactName = activeProducts.associateBy { it.name.trim().lowercase(Locale.US) }
+        val matchedProds = rawList.map { r ->
+            val lower = r.name.trim().lowercase(Locale.US)
+            val cleaned = cleanName(r.name).lowercase(Locale.US)
+            byExactName[lower] ?: byCleanName[cleaned]
+        }
 
-        val resolved = if (needsPrice && byName.isNotEmpty()) {
-            val matchedProds = rawList.map { byName[cleanName(it.name).lowercase(Locale.US)] }
+        val needsPrice = rawList.any { !it.hasExactPrice }
+        val resolved = if (needsPrice && activeProducts.isNotEmpty()) {
             val retailSum = rawList.mapIndexed { idx, r ->
                 val p = matchedProds[idx]
                 if (r.hasExactPrice) r.totalCents
@@ -203,20 +208,51 @@ object SaleItemsCodec {
         }
 
         return resolved.mapIndexed { idx, r ->
+            val matched = matchedProds.getOrNull(idx)
             SaleItemEntity(
                 id = "sli_${saleId}_$idx",
                 saleId = saleId,
                 shopId = shopId,
-                productId = "",
+                productId = matched?.id.orEmpty(),
                 name = r.name,
-                barcode = "",
+                barcode = matched?.barcode.orEmpty(),
                 unit = r.unit,
                 qty = r.qty,
-                purchasePriceCents = 0L,
+                purchasePriceCents = matched?.purchasePriceCents ?: 0L,
                 unitPriceCents = r.unitPriceCents,
                 discountCents = r.discountCents,
                 totalCents = r.totalCents
             )
         }
+    }
+
+    /** Matches a sale line item back to a catalog product by barcode or normalized name when productId is missing/stale. */
+    fun findMatchingProduct(
+        name: String,
+        barcode: String,
+        products: List<ProductEntity>
+    ): ProductEntity? {
+        val active = products.filter { !it.isDeleted }
+        val cleanCode = barcode.trim()
+        if (cleanCode.isNotBlank()) {
+            active.firstOrNull {
+                it.barcode.equals(cleanCode, ignoreCase = true) ||
+                    it.sku.equals(cleanCode, ignoreCase = true)
+            }?.let { return it }
+        }
+        val rawLower = name.trim().lowercase(Locale.US)
+        if (rawLower.isBlank()) return null
+        active.firstOrNull { it.name.trim().lowercase(Locale.US) == rawLower }?.let { return it }
+        val normalized = cleanName(name).lowercase(Locale.US)
+        if (normalized.isBlank()) return null
+        active.firstOrNull { cleanName(it.name).lowercase(Locale.US) == normalized }?.let { return it }
+        // Prefix fallback for truncated long names in compact notes (e.g. 28-char cap)
+        if (normalized.length >= 6) {
+            active.firstOrNull {
+                val cand = cleanName(it.name).lowercase(Locale.US)
+                cand.startsWith(normalized) || normalized.startsWith(cand)
+            }?.let { return it }
+        }
+        return null
     }
 }

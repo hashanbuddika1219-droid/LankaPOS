@@ -1,9 +1,9 @@
 {
   "app": "ZELVO",
-  "version": "1.18.4",
-  "versionCode": 38,
-  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.4/ZELVO.apk",
+  "version": "1.18.5",
+  "versionCode": 39,
+  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.5/ZELVO.apk",
   "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
-  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.4",
-  "notes": "v1.18.4: Fixed bill splitting into 2 pieces (400mm single unbroken continuous TSPL frame + blank-row split guard + clean tear-bar feed) & upgraded receipt layout with 2-column DATE/TIME/CUS | INV/USER/PAY header and numbered LN | ITEM | QTY | PRICE | AMOUNT invoice table on both Android APK & Desktop/Web."
+  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.5",
+  "notes": "v1.18.5: 100% reliable automatic stock restoration on Refund, Return & Cancel/Delete Bill across Android APK & Desktop/Web (including cloud-synced bills & credit balance reversal), plus guaranteed visibility for every newly registered shop & newly added customer with manual Admin Refresh and clock-skew-safe cloud sync."
 }

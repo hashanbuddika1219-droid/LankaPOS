@@ -307,7 +307,7 @@ interface ProductDao {
     @Query("UPDATE products SET isFavorite = :isFavorite, updatedAt = :now, syncStatus = 'PENDING' WHERE id = :id")
     suspend fun setFavorite(id: String, isFavorite: Boolean, now: Long)
 
-    @Query("UPDATE products SET stockQty = stockQty + :delta, soldCount = soldCount + :soldDelta, updatedAt = :now, syncStatus = 'PENDING' WHERE id = :productId")
+    @Query("UPDATE products SET stockQty = stockQty + :delta, soldCount = MAX(0, soldCount + :soldDelta), updatedAt = :now, syncStatus = 'PENDING' WHERE id = :productId")
     suspend fun adjustStock(productId: String, delta: Double, soldDelta: Double, now: Long)
 
     @Query("UPDATE products SET purchasePriceCents = :costCents, updatedAt = :now, syncStatus = 'PENDING' WHERE id = :productId")

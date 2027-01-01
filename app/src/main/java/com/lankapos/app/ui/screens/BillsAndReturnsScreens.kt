@@ -241,13 +241,44 @@ fun BillsAndReturnsScreen(
 
     targetSale?.let { sale ->
         val items = allItems.filter { it.saleId == sale.id }
-        var qtys by remember(sale.id) { mutableStateOf<Map<String, Double>>(emptyMap()) }
+        var qtys by remember(sale.id, items.size) {
+            val returnable = items.filter { (it.qty - it.returnedQty) > 0.0001 }
+            val initial = if (returnable.size == 1) {
+                val only = returnable.first()
+                mapOf(only.id to (only.qty - only.returnedQty).coerceAtLeast(0.0))
+            } else {
+                emptyMap()
+            }
+            mutableStateOf(initial)
+        }
         var reason by remember { mutableStateOf("Customer return") }
         AlertDialog(
             onDismissRequest = { targetSale = null },
             title = { Text("Return / Exchange ${sale.invoiceNumber}") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (items.size > 1) {
+                        val allSelected = items.all { item ->
+                            val rem = (item.qty - item.returnedQty).coerceAtLeast(0.0)
+                            rem <= 0.0001 || (qtys[item.id] ?: 0.0) >= rem - 0.0001
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Select items (stock auto-restores)", style = MaterialTheme.typography.labelSmall, color = InkSubtle)
+                            TextButton(
+                                onClick = {
+                                    qtys = if (allSelected) {
+                                        emptyMap()
+                                    } else {
+                                        items.mapNotNull { item ->
+                                            val rem = (item.qty - item.returnedQty).coerceAtLeast(0.0)
+                                            if (rem > 0.0001) item.id to rem else null
+                                        }.toMap()
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                            ) { Text(if (allSelected) "Clear All" else "Select All") }
+                        }
+                    }
                     items.forEach { item ->
                         val rem = (item.qty - item.returnedQty).coerceAtLeast(0.0)
                         val curSel = qtys[item.id] ?: 0.0
@@ -284,7 +315,7 @@ fun BillsAndReturnsScreen(
                     TextButton(onClick = { cancelTarget = sale; targetSale = null }) {
                         Icon(Icons.Default.Cancel, null, tint = RoseDanger, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Cancel Entire Bill & Restore Stock", color = RoseDanger)
+                        Text("Cancel / Delete Bill & Restore Stock", color = RoseDanger)
                     }
                 }
             },
@@ -308,10 +339,10 @@ fun BillsAndReturnsScreen(
         var reason by remember { mutableStateOf("Cashier bill cancellation") }
         AlertDialog(
             onDismissRequest = { cancelTarget = null },
-            title = { Text("Cancel ${sale.invoiceNumber}?") },
+            title = { Text("Cancel / Delete ${sale.invoiceNumber}?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("This marks the bill CANCELLED, restores all remaining item quantities to stock, and updates any credit balance or open cash drawer.")
+                    Text("This cancels/deletes the bill from active sales, automatically adds all item quantities back to inventory stock, and updates any credit balance or open cash drawer.")
                     OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text("Reason") }, singleLine = true)
                 }
             },
@@ -319,7 +350,7 @@ fun BillsAndReturnsScreen(
                 Button(colors = ButtonDefaults.buttonColors(containerColor = RoseDanger), onClick = {
                     onCancelSale(sale, reason.ifBlank { "Cancelled" })
                     cancelTarget = null
-                }) { Text("Cancel Bill") }
+                }) { Text("Cancel & Restore Stock") }
             },
             dismissButton = { TextButton(onClick = { cancelTarget = null }) { Text("Keep Bill") } }
         )

@@ -36,7 +36,7 @@ import type {
   SupplierDoc,
 } from './types';
 import { detectDeviceLabel, generateEan13, makeId } from './utils';
-import { encodeSaleItemsNote } from './saleItemsCodec';
+import { encodeSaleItemsNote, findMatchingProductDoc, resolveReceiptItems } from './saleItemsCodec';
 
 /** Deterministic primary shop ID matching Android AccountIsolation.primaryShopIdForUid(uid). */
 export function primaryShopIdForUid(uid: string): string {
@@ -496,14 +496,23 @@ export async function recordReturnForSale(
   refundCents: number,
   reason: string,
   actorName: string,
-  cancelBill: boolean
-): Promise<void> {
+  cancelBill: boolean,
+  products: ProductDoc[] = [],
+  customers: CustomerDoc[] = [],
+  returnedItems?: { productId?: string; name: string; barcode?: string; qty: number }[]
+): Promise<{ restoredUnits: number }> {
+  if (sale.status === 'CANCELLED' || sale.status === 'RETURNED') {
+    return { restoredUnits: 0 };
+  }
   const now = Math.max(Date.now(), sale.createdAt);
-  const safeRefund = Math.min(sale.grandTotalCents, Math.max(0, Math.round(refundCents)));
+  const remainingRefundable = Math.max(0, sale.grandTotalCents - sale.returnedTotalCents);
+  const safeRefund = cancelBill
+    ? remainingRefundable
+    : Math.min(remainingRefundable, Math.max(0, Math.round(refundCents)));
   const newReturnedTotal = Math.min(sale.grandTotalCents, sale.returnedTotalCents + safeRefund);
   const nextStatus: SaleDoc['status'] = cancelBill
     ? 'CANCELLED'
-    : newReturnedTotal >= sale.grandTotalCents
+    : newReturnedTotal >= sale.grandTotalCents - 1
     ? 'RETURNED'
     : 'PARTIAL_RETURN';
 
@@ -530,15 +539,82 @@ export async function recordReturnForSale(
     updatedAt: now,
   };
 
+  // Resolve items to add back to inventory stock (explicitly selected items or all items from sale.notes)
+  const linesToRestore =
+    returnedItems && returnedItems.length > 0
+      ? returnedItems
+      : cancelBill || newReturnedTotal >= sale.grandTotalCents - 1
+      ? resolveReceiptItems(sale, [], products).map((it) => ({
+          productId: it.productId,
+          name: it.name,
+          barcode: it.barcode,
+          qty: it.qty,
+        }))
+      : [];
+
+  const restoreByProductId = new Map<string, { product: ProductDoc; qty: number }>();
+  let restoredUnits = 0;
+  for (const line of linesToRestore) {
+    const q = Number(line.qty) || 0;
+    if (q <= 0.0001) continue;
+    const matched = findMatchingProductDoc(line, products);
+    if (!matched) continue;
+    const prev = restoreByProductId.get(matched.id);
+    if (prev) {
+      prev.qty += q;
+    } else {
+      restoreByProductId.set(matched.id, { product: matched, qty: q });
+    }
+    restoredUnits += q;
+  }
+
   const batch = writeBatch(db);
   batch.set(doc(db, 'users', uid, 'shops', shopId, 'returns', retId), retDoc);
   batch.set(doc(db, 'users', uid, 'shops', shopId, 'sales', sale.id), updatedSale);
 
+  restoreByProductId.forEach(({ product, qty }) => {
+    const updatedProduct: ProductDoc = {
+      ...product,
+      ownerUid: uid,
+      shopId,
+      stockQty: Math.min(100_000_000, Math.max(-100_000_000, Number(product.stockQty || 0) + qty)),
+      soldCount: Math.max(0, Number(product.soldCount || 0) - qty),
+      updatedAt: now,
+    };
+    batch.set(doc(db, 'users', uid, 'shops', shopId, 'products', product.id), updatedProduct);
+  });
+
+  // Also reduce customer credit balance if this was a credit / partial bill
+  if (sale.customerId && sale.creditAmountCents > 0 && safeRefund > 0) {
+    const cust = customers.find((c) => c.id === sale.customerId && !c.isDeleted);
+    if (cust) {
+      const reduceDue = Math.min(safeRefund, sale.creditAmountCents, cust.outstandingCents);
+      if (reduceDue > 0) {
+        const updatedCustomer: CustomerDoc = {
+          ...cust,
+          ownerUid: uid,
+          shopId,
+          outstandingCents: Math.max(0, Math.round(cust.outstandingCents - reduceDue)),
+          updatedAt: now,
+        };
+        batch.set(doc(db, 'users', uid, 'shops', shopId, 'customers', cust.id), updatedCustomer);
+      }
+    }
+  }
+
   try {
     await batch.commit();
-    await appendAuditLogDoc(uid, shopId, actorName, cancelBill ? 'CANCEL_BILL' : 'RETURN_BILL', `${sale.invoiceNumber}: ${reason || 'Return'}`);
+    await appendAuditLogDoc(
+      uid,
+      shopId,
+      actorName,
+      cancelBill ? 'CANCEL_BILL' : 'RETURN_BILL',
+      `${sale.invoiceNumber}: ${reason || 'Return'}${restoredUnits > 0 ? ` (+${restoredUnits} stock restored)` : ''}`
+    );
+    return { restoredUnits };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `users/${uid}/shops/${shopId}/returns/${retId}`);
+    return { restoredUnits: 0 };
   }
 }
 
@@ -855,6 +931,20 @@ export async function syncShopRegistryHeartbeat(
   const regRef = doc(db, 'registered_shops', uid);
   const now = Date.now();
   const cleanPendingCode = (pendingRepCode || '').replace(/\D/g, '').slice(0, 4);
+  let pendingSignupName = '';
+  try {
+    pendingSignupName = (localStorage.getItem('billqiva_pending_signup_name') || '').trim().slice(0, 120);
+  } catch {
+    // ignore
+  }
+  const resolvedDisplayName = (user.displayName || pendingSignupName || '').trim().slice(0, 120);
+  const resolvedShopName = (
+    shop.name && shop.name !== 'My BILLQIVA Shop' && shop.name !== 'My ZELVO Shop'
+      ? shop.name
+      : resolvedDisplayName || email.split('@')[0] || 'My BILLQIVA Shop'
+  )
+    .trim()
+    .slice(0, 160);
   let linkedNotice: string | null = null;
   try {
     const snap = await getDoc(regRef);
@@ -879,9 +969,9 @@ export async function syncShopRegistryHeartbeat(
       const docData: RegisteredShopDoc = {
         uid,
         email,
-        displayName: (user.displayName || '').slice(0, 120),
+        displayName: resolvedDisplayName,
         shopId: shop.id,
-        shopName: (shop.name || 'My BILLQIVA Shop').slice(0, 160),
+        shopName: resolvedShopName || 'My BILLQIVA Shop',
         businessType: (shop.businessType || 'Grocery & Retail').slice(0, 100),
         phone: (shop.phone || '').slice(0, 40),
         address: (shop.address || '').slice(0, 400),
@@ -908,11 +998,15 @@ export async function syncShopRegistryHeartbeat(
       };
       await setDoc(regRef, docData);
     } else {
-      const existingRepCode = String(snap.data()?.repCode || '');
+      const existingData = snap.data() || {};
+      const existingRepCode = String(existingData.repCode || '');
+      const existingCreatedAt = Number(existingData.createdAt || 0);
+      const safeUpdated = Math.max(now, existingCreatedAt);
+      const existingDisplay = String(existingData.displayName || '').trim();
       const updatePayload: Record<string, unknown> = {
-        displayName: (user.displayName || '').slice(0, 120),
+        displayName: (resolvedDisplayName || existingDisplay).slice(0, 120),
         shopId: shop.id,
-        shopName: (shop.name || 'My BILLQIVA Shop').slice(0, 160),
+        shopName: resolvedShopName || 'My BILLQIVA Shop',
         businessType: (shop.businessType || 'Grocery & Retail').slice(0, 100),
         phone: (shop.phone || '').slice(0, 40),
         address: (shop.address || '').slice(0, 400),
@@ -925,7 +1019,7 @@ export async function syncShopRegistryHeartbeat(
         customerCount: Math.max(0, counts.customerCount),
         appVersion: `${APP_VERSION}-web`,
         deviceModel: detectDeviceLabel().slice(0, 120),
-        updatedAt: now,
+        updatedAt: safeUpdated,
       };
       if (!existingRepCode && cleanPendingCode.length === 4 && !isAdmin) {
         const codeSnap = await getDoc(doc(db, 'rep_codes', cleanPendingCode));
@@ -938,10 +1032,24 @@ export async function syncShopRegistryHeartbeat(
       }
       await updateDoc(regRef, updatePayload);
     }
+    if (pendingSignupName) {
+      try {
+        localStorage.removeItem('billqiva_pending_signup_name');
+      } catch {
+        // ignore
+      }
+    }
   } catch (err) {
     console.warn('Heartbeat sync skipped:', err);
   }
   return linkedNotice;
+}
+
+export async function adminFetchAllRegisteredShopsNow(): Promise<RegisteredShopDoc[]> {
+  const snap = await getDocs(collection(db, 'registered_shops'));
+  const list = snap.docs.map((d) => d.data() as RegisteredShopDoc);
+  list.sort((a, b) => Math.max(b.lastSeenAt || 0, b.createdAt || 0) - Math.max(a.lastSeenAt || 0, a.createdAt || 0));
+  return list;
 }
 
 export async function adminUpdateRegisteredShop(

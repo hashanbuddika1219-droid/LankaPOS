@@ -162,6 +162,7 @@ fun CustomersScreen(
             },
             confirmButton = {
                 Button(enabled = name.isNotBlank(), onClick = {
+                    val isNew = editing == null
                     onSave(
                         (editing ?: CustomerEntity(id = "", shopId = shop.id, name = name.trim())).copy(
                             name = name.trim(), phone = phone.trim(), address = addr.trim(),
@@ -169,6 +170,10 @@ fun CustomersScreen(
                             discountPercent = (discStr.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0)
                         )
                     )
+                    if (isNew) {
+                        search = ""
+                        onlyDue = false
+                    }
                     showEditor = false
                 }) { Text(s.save) }
             },

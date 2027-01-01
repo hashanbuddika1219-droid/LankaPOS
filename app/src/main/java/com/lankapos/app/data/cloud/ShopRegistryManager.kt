@@ -486,7 +486,7 @@ class ShopRegistryManager(
                     "address" to shop.address.trim().take(400),
                     "isOnline" to isOnline,
                     "lastSeenAt" to now,
-                    "lastSyncAt" to lastSyncAt.coerceIn(0L, 9_999_999_999_999L),
+                    "lastSyncAt" to lastSyncAt.coerceIn(0L, now),
                     "productCount" to productCount.coerceIn(0, 10_000_000),
                     "salesCount" to salesCount.coerceIn(0, 10_000_000),
                     "todaySalesCents" to todaySalesCents.coerceIn(0L, 9_999_999_999_999L),
@@ -522,7 +522,7 @@ class ShopRegistryManager(
                     "address" to shop.address.trim().take(400),
                     "isOnline" to isOnline,
                     "lastSeenAt" to now,
-                    "lastSyncAt" to lastSyncAt.coerceIn(0L, 9_999_999_999_999L),
+                    "lastSyncAt" to lastSyncAt.coerceIn(0L, now),
                     "productCount" to productCount.coerceIn(0, 10_000_000),
                     "salesCount" to salesCount.coerceIn(0, 10_000_000),
                     "todaySalesCents" to todaySalesCents.coerceIn(0L, 9_999_999_999_999L),
@@ -610,9 +610,10 @@ class ShopRegistryManager(
         _adminLoading.value = true
         _adminError.value = null
 
+        // Do NOT use Firestore `.orderBy("lastSeenAt")` here because Firestore silently omits any
+        // document missing that field; fetch the full collection and sort cleanly in memory.
         allShopsListener = fs.collection("registered_shops")
-            .orderBy("lastSeenAt", Query.Direction.DESCENDING)
-            .limit(500)
+            .limit(1000)
             .addSnapshotListener { snap, err ->
                 _adminLoading.value = false
                 if (err != null) {
@@ -621,13 +622,15 @@ class ShopRegistryManager(
                 }
                 if (snap != null) {
                     _adminError.value = null
-                    _rawShops.value = snap.documents.map { it.toRegisteredShopInfo() }
+                    _rawShops.value = snap.documents
+                        .map { it.toRegisteredShopInfo() }
+                        .sortedByDescending { maxOf(it.lastSeenAt, it.createdAt) }
                     mergeShopsWithPrivateNotes()
                 }
             }
 
         privateNotesListener = fs.collection("registered_shops_private")
-            .limit(500)
+            .limit(1000)
             .addSnapshotListener { snap, _ ->
                 if (snap != null) {
                     _privateNotes.value = snap.documents.associate { doc ->
@@ -646,6 +649,31 @@ class ShopRegistryManager(
                         .sortedByDescending { it.createdAt }
                 }
             }
+    }
+
+    /** Forces a fresh server fetch of every registered shop for the Admin Panel refresh button. */
+    suspend fun refreshAllShopsNow(): Result<Int> = withContext(Dispatchers.IO) {
+        val adminUid = currentVerifiedSuperAdminUid()
+            ?: return@withContext Result.failure(IllegalStateException("Owner Google account required"))
+        val fs = FirebaseBootstrap.firestoreOrNull(context)
+            ?: return@withContext Result.failure(IllegalStateException("Firebase not configured"))
+        _adminLoading.value = true
+        runCatching {
+            val snap = runCatching {
+                fs.collection("registered_shops").limit(1000).get(com.google.firebase.firestore.Source.SERVER).await()
+            }.getOrElse {
+                fs.collection("registered_shops").limit(1000).get().await()
+            }
+            val list = snap.documents
+                .map { it.toRegisteredShopInfo() }
+                .sortedByDescending { maxOf(it.lastSeenAt, it.createdAt) }
+            _rawShops.value = list
+            mergeShopsWithPrivateNotes()
+            _adminError.value = null
+            list.size
+        }.also {
+            _adminLoading.value = false
+        }
     }
 
     fun stopWatchingAllShopsForAdmin() {

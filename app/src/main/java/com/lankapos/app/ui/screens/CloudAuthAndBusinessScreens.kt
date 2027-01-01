@@ -148,6 +148,7 @@ fun AuthSignInPanel(
     }
 
     var isSignUpMode by remember { mutableStateOf(false) }
+    var fullName by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
     var confirmPass by remember { mutableStateOf("") }
@@ -158,9 +159,10 @@ fun AuthSignInPanel(
     var infoMsg by remember { mutableStateOf<String?>(null) }
 
     val cleanEmail = email.trim()
+    val cleanName = fullName.trim()
     val emailValid = cleanEmail.contains("@") && cleanEmail.contains(".")
     val passValid = pass.length >= 6
-    val confirmOk = !isSignUpMode || confirmPass == pass
+    val confirmOk = !isSignUpMode || (confirmPass == pass && cleanName.isNotBlank())
     val repCodeComplete = com.lankapos.app.core.SalesRepUtils.isValid4DigitCode(repCodeText)
 
     if (!isFirebaseConfigured || auth == null) {
@@ -365,6 +367,17 @@ fun AuthSignInPanel(
             PosChip(s.createAccount, isSignUpMode, { isSignUpMode = true; errorMsg = null; infoMsg = null }, modifier = Modifier.weight(1f))
         }
 
+        if (isSignUpMode) {
+            OutlinedTextField(
+                value = fullName,
+                onValueChange = { fullName = it; errorMsg = null },
+                label = { Text("Business / Owner Name *") },
+                leadingIcon = { Icon(Icons.Default.Storefront, null, tint = BrandBlue, modifier = Modifier.size(19.dp)) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
         OutlinedTextField(
             value = email,
             onValueChange = { email = it; errorMsg = null },
@@ -417,7 +430,17 @@ fun AuthSignInPanel(
                 scope.launch {
                     isBusy = true; errorMsg = null; infoMsg = null
                     val task = if (isSignUpMode) {
-                        runCatching { auth.createUserWithEmailAndPassword(cleanEmail, pass).await() }
+                        runCatching {
+                            val res = auth.createUserWithEmailAndPassword(cleanEmail, pass).await()
+                            if (cleanName.isNotBlank()) {
+                                val req = com.google.firebase.auth.UserProfileChangeRequest.Builder()
+                                    .setDisplayName(cleanName.take(80))
+                                    .build()
+                                runCatching { res.user?.updateProfile(req)?.await() }
+                                runCatching { res.user?.reload()?.await() }
+                            }
+                            res
+                        }
                     } else {
                         runCatching { auth.signInWithEmailAndPassword(cleanEmail, pass).await() }
                     }

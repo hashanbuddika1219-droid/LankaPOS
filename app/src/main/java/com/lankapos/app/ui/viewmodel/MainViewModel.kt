@@ -855,7 +855,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isOnline: Boolean,
         shopOverride: ShopEntity? = null
     ) {
-        var shop = shopOverride ?: db.shopDao().getShop(activeShopId.value) ?: activeShop.value ?: return
+        var shop = shopOverride
+            ?: db.shopDao().getShop(activeShopId.value)?.takeIf { AccountIsolation.canAccessShop(user.uid, it.ownerUid) }
+            ?: activeShop.value?.takeIf { AccountIsolation.canAccessShop(user.uid, it.ownerUid) }
+            ?: db.shopDao().getShopsForOwner(user.uid).firstOrNull()
+            ?: return
         // HARD MULTI-ACCOUNT GUARD: never push another account's shop to this user's registry!
         if (!AccountIsolation.canAccessShop(user.uid, shop.ownerUid)) return
         // Placeholder shop name -> use the signed-in registrant's own name (never the admin's).
@@ -935,6 +939,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startAdminWatch() { registry.startWatchingAllShopsForAdmin() }
     fun stopAdminWatch() { registry.stopWatchingAllShopsForAdmin() }
+
+    fun refreshAdminShopsNow() {
+        viewModelScope.launch {
+            registry.refreshAllShopsNow()
+                .onSuccess { count -> notify("Refreshed $count registered shops ✓") }
+                .onFailure { notify(it.localizedMessage ?: "Refresh failed") }
+        }
+    }
 
     fun adminQuickSetShopStatus(target: RegisteredShopInfo, newStatus: String, reason: String) {
         viewModelScope.launch {
@@ -1794,14 +1806,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun returnOrExchange(sale: SaleEntity, qtyMap: Map<String, Double>, reason: String, isExchange: Boolean, onExchangeReady: () -> Unit = {}) {
         val shop = activeShop.value ?: return
         viewModelScope.launch {
+            val totalReturnedQty = qtyMap.values.filter { it > 0.0001 }.sum()
             val refund = repo.returnSaleItemsAtomic(shop, sale, qtyMap, reason, isExchange, activeCashierName.value)
+            val qtyTxt = if (totalReturnedQty > 0.0001) " • Stock +${Money.formatQty(totalReturnedQty)} restored ✓" else ""
             if (isExchange && refund > 0L) {
                 val cust = customers.value.firstOrNull { it.id == sale.customerId }
                 _cart.value = CartState(selectedCustomer = cust, exchangeRefInvoice = sale.invoiceNumber, exchangeCreditCents = refund)
-                notify("Exchange credit ${Money.format(refund, shop.currency)} ready in POS")
+                notify("Exchange credit ${Money.format(refund, shop.currency)} ready in POS$qtyTxt")
                 onExchangeReady()
             } else {
-                notify("Refund ${Money.format(refund, shop.currency)} processed")
+                notify("Refund ${Money.format(refund, shop.currency)} processed$qtyTxt")
             }
             scheduleAutoSync()
         }
@@ -1810,8 +1824,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun cancelSale(sale: SaleEntity, reason: String) {
         val shop = activeShop.value ?: return
         viewModelScope.launch {
-            repo.cancelSaleAtomic(shop, sale, reason, activeCashierName.value)
-            notify("${sale.invoiceNumber} cancelled & stock restored")
+            val restoredQty = repo.cancelSaleAtomic(shop, sale, reason, activeCashierName.value)
+            val qtyTxt = if (restoredQty > 0.0001) " • Stock +${Money.formatQty(restoredQty)} restored ✓" else " & stock restored ✓"
+            notify("${sale.invoiceNumber} cancelled$qtyTxt")
             scheduleAutoSync()
         }
     }

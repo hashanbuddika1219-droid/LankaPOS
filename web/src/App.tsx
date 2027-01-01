@@ -52,6 +52,7 @@ import {
   addCashDrawerEntryDoc,
   addExpenseDoc,
   adminDeleteSalesRepDoc,
+  adminFetchAllRegisteredShopsNow,
   adminSaveGlobalConfig,
   adminSaveSalesRepDoc,
   adminUpdateRegisteredShop,
@@ -241,6 +242,7 @@ export function App() {
   const [myRegistry, setMyRegistry] = useState<RegisteredShopDoc | null>(null);
   const [globalConfig, setGlobalConfig] = useState<GlobalAppConfigDoc>(DEFAULT_GLOBAL_CFG);
   const [allRegShops, setAllRegShops] = useState<RegisteredShopDoc[]>([]);
+  const [adminShopsError, setAdminShopsError] = useState<string | null>(null);
   const [allSalesReps, setAllSalesReps] = useState<SalesRepDoc[]>([]);
   const [myRepProfile, setMyRepProfile] = useState<SalesRepDoc | null>(null);
   const [myReferredShops, setMyReferredShops] = useState<RegisteredShopDoc[]>([]);
@@ -396,9 +398,15 @@ export function App() {
     setCustomers([]);
     setSales([]);
     setExpenses([]);
+    let pendingSignupName = '';
+    try {
+      pendingSignupName = (localStorage.getItem('billqiva_pending_signup_name') || '').trim();
+    } catch {
+      // ignore
+    }
     void resolveUserActiveShop(
       user.uid,
-      user.displayName || user.email?.split('@')[0],
+      user.displayName || pendingSignupName || user.email?.split('@')[0],
       pendingBusinessType || 'Grocery & Retail'
     ).then((res) => {
       if (cancelled) return;
@@ -502,11 +510,15 @@ export function App() {
         onSnapshot(
           collection(db, 'registered_shops'),
           (snap) => {
+            setAdminShopsError(null);
             const list = snap.docs.map((d) => d.data() as RegisteredShopDoc);
-            list.sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
+            list.sort((a, b) => Math.max(b.lastSeenAt || 0, b.createdAt || 0) - Math.max(a.lastSeenAt || 0, a.createdAt || 0));
             setAllRegShops(list);
           },
-          (err) => console.warn('Admin shops listener:', err.message)
+          (err) => {
+            console.warn('Admin shops listener:', err.message);
+            setAdminShopsError(err.message || 'Sign in with verified Google account (hashanbuddika1219@gmail.com) to load all shops.');
+          }
         )
       );
       unsubs.push(
@@ -1716,17 +1728,30 @@ export function App() {
               <BillsReturnsView
                 shop={shop}
                 sales={sales}
+                products={products}
                 onPrintSale={async (sl) => {
                   const resolvedItems = resolveReceiptItems(sl, [], products);
                   await smartPrintReceipt(shop, sl, resolvedItems, printerWorkMode);
                   notify(`Printing ${sl.invoiceNumber}...`);
                 }}
                 onShareSale={shareReceiptWhatsApp}
-                onReturnOrCancel={async (sl, refundCents, reason, cancelBill) => {
+                onReturnOrCancel={async (sl, refundCents, reason, cancelBill, returnedItems) => {
                   const u = await ensureSignedIn();
                   if (!u) return;
-                  await recordReturnForSale(u.uid, shop.id, sl, refundCents, reason, u.displayName || 'Owner', cancelBill);
-                  notify(cancelBill ? `Cancelled ${sl.invoiceNumber} ✓` : `Return processed for ${sl.invoiceNumber} ✓`);
+                  const res = await recordReturnForSale(
+                    u.uid,
+                    shop.id,
+                    sl,
+                    refundCents,
+                    reason,
+                    u.displayName || 'Owner',
+                    cancelBill,
+                    products,
+                    customers,
+                    returnedItems
+                  );
+                  const qtyTxt = res.restoredUnits > 0 ? ` • Stock +${Number(res.restoredUnits.toFixed(3))} restored ✓` : ' ✓';
+                  notify(cancelBill ? `Cancelled ${sl.invoiceNumber}${qtyTxt}` : `Return processed for ${sl.invoiceNumber}${qtyTxt}`);
                 }}
               />
             )}
@@ -2092,6 +2117,19 @@ export function App() {
                 shops={allRegShops}
                 salesReps={allSalesReps}
                 globalConfig={globalConfig}
+                adminError={adminShopsError}
+                onRefreshShops={async () => {
+                  try {
+                    const fresh = await adminFetchAllRegisteredShopsNow();
+                    setAllRegShops(fresh);
+                    setAdminShopsError(null);
+                    notify(`Refreshed ${fresh.length} registered shops ✓`);
+                  } catch (err) {
+                    const msg = err instanceof Error ? err.message : 'Failed to refresh registered shops';
+                    setAdminShopsError(msg);
+                    notify(msg);
+                  }
+                }}
                 onUpdateShop={async (targetUid, patch) => {
                   await adminUpdateRegisteredShop(targetUid, patch);
                   notify('Shop updated ✓');
@@ -2156,23 +2194,29 @@ export function App() {
                 const u = await ensureSignedIn();
                 if (!u) return;
                 if (!custName.trim()) return notify('Enter customer name');
-                await saveCustomerDoc(u.uid, shop.id, {
-                  id: editingCustomer?.id || makeId('cus'),
-                  shopId: shop.id,
-                  ownerUid: u.uid,
-                  name: custName.trim(),
-                  phone: custPhone.trim(),
-                  address: custAddr.trim(),
-                  creditLimitCents: toCents(custLimit),
-                  discountPercent: Math.min(100, Math.max(0, parseFloat(custDisc) || 0)),
-                  totalPurchasesCents: editingCustomer?.totalPurchasesCents || 0,
-                  totalPaidCents: editingCustomer?.totalPaidCents || 0,
-                  outstandingCents: editingCustomer?.outstandingCents || 0,
-                  isDeleted: false,
-                  updatedAt: Date.now(),
-                });
-                setShowCustomerForm(false);
-                notify('Customer saved ✓');
+                const isNew = !editingCustomer;
+                try {
+                  await saveCustomerDoc(u.uid, shop.id, {
+                    id: editingCustomer?.id || makeId('cus'),
+                    shopId: shop.id,
+                    ownerUid: u.uid,
+                    name: custName.trim(),
+                    phone: custPhone.trim(),
+                    address: custAddr.trim(),
+                    creditLimitCents: toCents(custLimit),
+                    discountPercent: Math.min(100, Math.max(0, parseFloat(custDisc) || 0)),
+                    totalPurchasesCents: editingCustomer?.totalPurchasesCents || 0,
+                    totalPaidCents: editingCustomer?.totalPaidCents || 0,
+                    outstandingCents: editingCustomer?.outstandingCents || 0,
+                    isDeleted: false,
+                    updatedAt: Date.now(),
+                  });
+                  if (isNew) setCustSearch('');
+                  setShowCustomerForm(false);
+                  notify('Customer saved ✓');
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Failed to save customer — check internet');
+                }
               }}
             >
               Save Customer

@@ -755,6 +755,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
                                 errorMessage = adminErr,
                                 onStartWatch = vm::startAdminWatch,
                                 onStopWatch = vm::stopAdminWatch,
+                                onRefreshShops = vm::refreshAdminShopsNow,
                                 onQuickSetStatus = vm::adminQuickSetShopStatus,
                                 onRenew30Days = vm::adminRenewShop30Days,
                                 onUpdateShop = vm::adminUpdateShop,

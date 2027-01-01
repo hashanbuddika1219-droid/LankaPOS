@@ -13,6 +13,7 @@ import {
   Search,
   Plus,
   Trash2,
+  RefreshCw,
 } from 'lucide-react';
 import { APP_VERSION } from '../firebase';
 import type { GlobalAppConfigDoc, RegisteredShopDoc, SalesRepDoc } from '../types';
@@ -24,6 +25,8 @@ interface Props {
   shops: RegisteredShopDoc[];
   salesReps: SalesRepDoc[];
   globalConfig: GlobalAppConfigDoc;
+  adminError?: string | null;
+  onRefreshShops?: () => Promise<void>;
   onUpdateShop: (
     uid: string,
     patch: Partial<Pick<RegisteredShopDoc, 'status' | 'plan' | 'expiresAt' | 'suspendedReason' | 'adminNotice' | 'cloudSyncAllowed'>>
@@ -67,6 +70,8 @@ export const AdminPanelView: React.FC<Props> = ({
   shops,
   salesReps,
   globalConfig,
+  adminError,
+  onRefreshShops,
   onUpdateShop,
   onSaveGlobalConfig,
   onSaveSalesRep,
@@ -75,6 +80,8 @@ export const AdminPanelView: React.FC<Props> = ({
   const [section, setSection] = useState<'shops' | 'reps' | 'controls'>('shops');
   const [cfgDraft, setCfgDraft] = useState<GlobalAppConfigDoc>(globalConfig);
   const [filter, setFilter] = useState<'ALL' | 'ONLINE' | 'ACTIVE' | 'EXPIRING' | 'EXPIRED' | 'PENDING' | 'SUSPENDED' | 'OUTDATED'>('ALL');
+  const [sortBy, setSortBy] = useState<'ACTIVE' | 'NEWEST'>('ACTIVE');
+  const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
 
@@ -110,26 +117,32 @@ export const AdminPanelView: React.FC<Props> = ({
   const outdatedCount = shops.filter(isOutdated).length;
   const upToDateCount = Math.max(0, shops.length - outdatedCount);
 
-  const filtered = shops.filter((s) => {
-    const q = search.trim().toLowerCase();
-    if (q) {
-      const hit =
-        (s.shopName || '').toLowerCase().includes(q) ||
-        (s.displayName || '').toLowerCase().includes(q) ||
-        (s.email || '').toLowerCase().includes(q) ||
-        (s.businessType || '').toLowerCase().includes(q) ||
-        (s.repCode || '').includes(q);
-      if (!hit) return false;
-    }
-    if (filter === 'ONLINE') return isLiveOnline(s);
-    if (filter === 'ACTIVE') return s.status === 'ACTIVE';
-    if (filter === 'EXPIRING') return Boolean(getCycle(s)?.isDay28Warning);
-    if (filter === 'EXPIRED') return Boolean(getCycle(s)?.isHardExpired);
-    if (filter === 'SUSPENDED') return s.status === 'SUSPENDED';
-    if (filter === 'PENDING') return s.status === 'PENDING';
-    if (filter === 'OUTDATED') return isOutdated(s);
-    return true;
-  });
+  const filtered = shops
+    .filter((s) => {
+      const q = search.trim().toLowerCase();
+      if (q) {
+        const hit =
+          (s.shopName || '').toLowerCase().includes(q) ||
+          (s.displayName || '').toLowerCase().includes(q) ||
+          (s.email || '').toLowerCase().includes(q) ||
+          (s.businessType || '').toLowerCase().includes(q) ||
+          (s.repCode || '').includes(q);
+        if (!hit) return false;
+      }
+      if (filter === 'ONLINE') return isLiveOnline(s);
+      if (filter === 'ACTIVE') return s.status === 'ACTIVE';
+      if (filter === 'EXPIRING') return Boolean(getCycle(s)?.isDay28Warning);
+      if (filter === 'EXPIRED') return Boolean(getCycle(s)?.isHardExpired);
+      if (filter === 'SUSPENDED') return s.status === 'SUSPENDED';
+      if (filter === 'PENDING') return s.status === 'PENDING';
+      if (filter === 'OUTDATED') return isOutdated(s);
+      return true;
+    })
+    .sort((a, b) =>
+      sortBy === 'NEWEST'
+        ? (b.createdAt || 0) - (a.createdAt || 0)
+        : Math.max(b.lastSeenAt || 0, b.createdAt || 0) - Math.max(a.lastSeenAt || 0, a.createdAt || 0)
+    );
 
   const copyDownloadLink = async () => {
     try {
@@ -144,14 +157,34 @@ export const AdminPanelView: React.FC<Props> = ({
   return (
     <div className="col" style={{ gap: 12 }}>
       <div className="hero-card" style={{ background: 'linear-gradient(135deg,#0f172a,#1e293b)' }}>
-        <div className="row" style={{ marginBottom: 10 }}>
-          <ShieldCheck size={24} color="#4ade80" />
-          <div>
-            <div style={{ fontSize: 18, fontWeight: 800 }}>BILLQIVA Owner Super Admin</div>
-            <div style={{ fontSize: 12, opacity: 0.78 }}>
-              30-day activation tracker, Sales Reps &amp; live fleet control across Android &amp; Web
+        <div className="row-between" style={{ marginBottom: 10, gap: 8 }}>
+          <div className="row">
+            <ShieldCheck size={24} color="#4ade80" />
+            <div>
+              <div style={{ fontSize: 18, fontWeight: 800 }}>BILLQIVA Owner Super Admin</div>
+              <div style={{ fontSize: 12, opacity: 0.78 }}>
+                30-day activation tracker, Sales Reps &amp; live fleet control across Android &amp; Web
+              </div>
             </div>
           </div>
+          {onRefreshShops && (
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              style={{ color: '#fff', borderColor: 'rgba(255,255,255,0.3)', background: 'rgba(255,255,255,0.08)' }}
+              disabled={refreshing}
+              onClick={async () => {
+                setRefreshing(true);
+                try {
+                  await onRefreshShops();
+                } finally {
+                  setRefreshing(false);
+                }
+              }}
+            >
+              <RefreshCw size={14} /> {refreshing ? 'Loading...' : 'Refresh'}
+            </button>
+          )}
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 8 }}>
           <div><div style={{ fontSize: 11, opacity: 0.7 }}>Total</div><div style={{ fontSize: 20, fontWeight: 800 }}>{shops.length}</div></div>
@@ -160,6 +193,12 @@ export const AdminPanelView: React.FC<Props> = ({
           <div><div style={{ fontSize: 11, opacity: 0.7 }}>Reps</div><div style={{ fontSize: 20, fontWeight: 800, color: '#a7f3d0' }}>{salesReps.length}</div></div>
         </div>
       </div>
+
+      {adminError && (
+        <div className="card" style={{ borderColor: 'var(--rose)', background: 'var(--rose-bg)', color: 'var(--rose)', fontSize: 12.5 }}>
+          <strong>Admin Sync Notice:</strong> {adminError}
+        </div>
+      )}
 
       {/* Section Tabs */}
       <div className="chip-bar">
@@ -172,6 +211,14 @@ export const AdminPanelView: React.FC<Props> = ({
         <button className={`chip ${section === 'controls' ? 'active' : ''}`} onClick={() => setSection('controls')}>
           Updates &amp; Global Controls
         </button>
+        {section === 'shops' && (
+          <button
+            className={`chip ${sortBy === 'NEWEST' ? 'active' : ''}`}
+            onClick={() => setSortBy((s) => (s === 'NEWEST' ? 'ACTIVE' : 'NEWEST'))}
+          >
+            {sortBy === 'NEWEST' ? 'Sorted: Newest Registered' : 'Sort: Newest Registered'}
+          </button>
+        )}
       </div>
 
       {section === 'shops' && (

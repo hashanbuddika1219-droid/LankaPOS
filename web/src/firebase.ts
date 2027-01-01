@@ -11,7 +11,7 @@ import {
 import { getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
-export const APP_VERSION = '1.18.4';
+export const APP_VERSION = '1.18.5';
 export const SUPER_ADMIN_EMAIL = 'hashanbuddika1219@gmail.com';
 
 const app = initializeApp(firebaseConfig);
@@ -109,14 +109,26 @@ export async function createAccountWithEmail(
   password: string,
   displayName: string
 ): Promise<{ ok: boolean; message?: string }> {
+  const cleanName = displayName.trim().slice(0, 80);
   try {
+    if (cleanName) {
+      try {
+        localStorage.setItem('billqiva_pending_signup_name', cleanName);
+      } catch {
+        // ignore storage restrictions
+      }
+    }
     const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-    const cleanName = displayName.trim().slice(0, 80);
     if (cleanName) {
       await updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
     }
     return { ok: true };
   } catch (err: unknown) {
+    try {
+      localStorage.removeItem('billqiva_pending_signup_name');
+    } catch {
+      // ignore
+    }
     const code = (err as { code?: string })?.code || '';
     if (code === 'auth/email-already-in-use') {
       return { ok: false, message: 'This email is already registered. Tap Sign In instead.' };

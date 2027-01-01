@@ -180,7 +180,20 @@ class SecurityHardeningTest {
             saleId = "sal_old", shopId = "shp1", notes = legacy, products = catalog, expectedSubtotalCents = 250000L
         )
         assertEquals(2, recovered.size)
+        assertEquals("p1", recovered[0].productId)
+        assertEquals("p2", recovered[1].productId)
         assertEquals(100000L, recovered[0].totalCents)
         assertEquals(150000L, recovered[1].totalCents)
+
+        // Structured synced note also preserves real productId for reliable refund/cancel stock restoration
+        val decodedWithCatalog = com.lankapos.app.core.SaleItemsCodec.parseItemsFromNote(
+            saleId = "sal_sync", shopId = "shp1", notes = encoded, products = catalog
+        )
+        assertEquals("p1", decodedWithCatalog[0].productId)
+        assertEquals("p2", decodedWithCatalog[1].productId)
+
+        // Fallback product lookup matches by case-insensitive name & normalized name
+        assertEquals("p1", com.lankapos.app.core.SaleItemsCodec.findMatchingProduct("baby switch", "", catalog)?.id)
+        assertEquals("p2", com.lankapos.app.core.SaleItemsCodec.findMatchingProduct("FAN MOTOR 18MM", "", catalog)?.id)
     }
 }

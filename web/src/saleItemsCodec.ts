@@ -64,6 +64,42 @@ const STRUCTURED_BODY_RE =
   /^\s*([\d.]+)\s+([^\s@=]+(?:\s+[^\s@=]+)?)\s*@\s*([\d,.]+)(?:\s*-\s*([\d,.]+))?\s*=\s*([\d,.]+)\s*$/;
 const LEGACY_BODY_RE = /^\s*([\d.]+)\s*(.*?)\s*$/;
 
+/** Matches a sale line item back to an active catalog ProductDoc by productId, barcode/SKU, or normalized name. */
+export function findMatchingProductDoc(
+  item: { productId?: string; name?: string; barcode?: string },
+  products: ProductDoc[]
+): ProductDoc | undefined {
+  const active = products.filter((p) => !p.isDeleted);
+  const pid = (item.productId || '').trim();
+  if (pid && !pid.startsWith('note_')) {
+    const byId = active.find((p) => p.id === pid);
+    if (byId) return byId;
+  }
+  const code = (item.barcode || '').trim().toLowerCase();
+  if (code) {
+    const byCode = active.find(
+      (p) => (p.barcode || '').trim().toLowerCase() === code || (p.sku || '').trim().toLowerCase() === code
+    );
+    if (byCode) return byCode;
+  }
+  const rawLower = (item.name || '').trim().toLowerCase();
+  if (!rawLower) return undefined;
+  const exact = active.find((p) => (p.name || '').trim().toLowerCase() === rawLower);
+  if (exact) return exact;
+  const normalized = cleanName(item.name || '').toLowerCase();
+  if (!normalized) return undefined;
+  const byClean = active.find((p) => cleanName(p.name || '').toLowerCase() === normalized);
+  if (byClean) return byClean;
+  if (normalized.length >= 6) {
+    const byPrefix = active.find((p) => {
+      const cand = cleanName(p.name || '').toLowerCase();
+      return cand.startsWith(normalized) || normalized.startsWith(cand);
+    });
+    if (byPrefix) return byPrefix;
+  }
+  return undefined;
+}
+
 /**
  * Resolves itemized receipt rows for ANY sale — returns explicit cart items when present,
  * otherwise parses `sale.notes` (both new structured `@ price = total` notes and legacy
@@ -133,16 +169,12 @@ export function resolveReceiptItems(
 
   if (rawList.length === 0) return [];
 
+  const matched = rawList.map((r) => findMatchingProductDoc({ name: r.name }, products));
   const needsPrice = rawList.some((r) => !r.hasExactPrice);
   const expectedSub = Math.max(0, Math.round(sale.subtotalCents || 0));
 
   let finalList = rawList;
   if (needsPrice && products.length > 0) {
-    const byName = new Map<string, ProductDoc>();
-    for (const p of products) {
-      if (!p.isDeleted) byName.set(cleanName(p.name).toLowerCase(), p);
-    }
-    const matched = rawList.map((r) => byName.get(cleanName(r.name).toLowerCase()));
     const allFound = matched.every(Boolean);
     const retailSum = rawList.reduce((acc, r, idx) => {
       const p = matched[idx];
@@ -181,14 +213,17 @@ export function resolveReceiptItems(
     finalList = [{ ...only, unitPriceCents, totalCents: expectedSub }];
   }
 
-  return finalList.map((r, idx) => ({
-    productId: `note_${sale.id}_${idx}`,
-    name: r.name,
-    barcode: '',
-    unit: r.unit,
-    qty: r.qty,
-    purchasePriceCents: 0,
-    unitPriceCents: r.unitPriceCents,
-    discountCents: r.discountCents,
-  }));
+  return finalList.map((r, idx) => {
+    const p = matched[idx];
+    return {
+      productId: p?.id || `note_${sale.id}_${idx}`,
+      name: r.name,
+      barcode: p?.barcode || '',
+      unit: r.unit,
+      qty: r.qty,
+      purchasePriceCents: p?.purchasePriceCents || 0,
+      unitPriceCents: r.unitPriceCents,
+      discountCents: r.discountCents,
+    };
+  });
 }

@@ -242,6 +242,7 @@ fun OwnerAdminPanelScreen(
     errorMessage: String?,
     onStartWatch: () -> Unit,
     onStopWatch: () -> Unit,
+    onRefreshShops: () -> Unit = {},
     onQuickSetStatus: (RegisteredShopInfo, String, String) -> Unit,
     onRenew30Days: (RegisteredShopInfo) -> Unit = {},
     onUpdateShop: (RegisteredShopInfo, String, String, Long?, String, String, String, Boolean, Boolean, String, String) -> Unit,
@@ -400,6 +401,9 @@ fun OwnerAdminPanelScreen(
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         TopBarHeader("BILLQIVA Owner Admin", onBack, actions = {
+            IconButton(onClick = onRefreshShops) {
+                Icon(Icons.Default.Refresh, contentDescription = "Refresh Registered Shops", tint = BrandBlue)
+            }
             Surface(color = EmeraldBg, shape = RoundedCornerShape(999.dp)) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),

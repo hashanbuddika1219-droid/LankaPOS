@@ -1,19 +1,35 @@
 import React, { useMemo, useState } from 'react';
-import { Eye, Printer, RotateCcw, Search, Share2, X } from 'lucide-react';
-import type { SaleDoc, ShopDoc } from '../types';
-import { formatDateTime, formatMoney, toCents } from '../utils';
+import { Eye, Minus, Plus, Printer, RotateCcw, Search, Share2, X } from 'lucide-react';
+import type { CartItem, ProductDoc, SaleDoc, ShopDoc } from '../types';
+import { formatDateTime, formatMoney, formatQty, toCents } from '../utils';
+import { resolveReceiptItems } from '../saleItemsCodec';
+
+export interface ReturnedLinePayload {
+  productId?: string;
+  name: string;
+  barcode?: string;
+  qty: number;
+}
 
 interface Props {
   shop: ShopDoc;
   sales: SaleDoc[];
+  products: ProductDoc[];
   onPrintSale: (sale: SaleDoc) => void;
   onShareSale: (sale: SaleDoc) => void;
-  onReturnOrCancel: (sale: SaleDoc, refundCents: number, reason: string, cancelBill: boolean) => Promise<void>;
+  onReturnOrCancel: (
+    sale: SaleDoc,
+    refundCents: number,
+    reason: string,
+    cancelBill: boolean,
+    returnedItems?: ReturnedLinePayload[]
+  ) => Promise<void>;
 }
 
 export const BillsReturnsView: React.FC<Props> = ({
   shop,
   sales,
+  products,
   onPrintSale,
   onShareSale,
   onReturnOrCancel,
@@ -22,11 +38,45 @@ export const BillsReturnsView: React.FC<Props> = ({
   const [filter, setFilter] = useState<'ALL' | 'COMPLETED' | 'CREDIT' | 'RETURNED'>('ALL');
   const [previewSale, setPreviewSale] = useState<SaleDoc | null>(null);
   const [returnTarget, setReturnTarget] = useState<SaleDoc | null>(null);
+  const [returnLines, setReturnLines] = useState<CartItem[]>([]);
+  const [selectedQtyByIdx, setSelectedQtyByIdx] = useState<Record<number, number>>({});
   const [refundStr, setRefundStr] = useState('');
   const [returnReason, setReturnReason] = useState('Customer return');
   const [busy, setBusy] = useState(false);
 
   const cur = shop.currency || 'LKR';
+
+  const openReturnDialog = (sl: SaleDoc) => {
+    const parsed = resolveReceiptItems(sl, [], products);
+    setReturnTarget(sl);
+    setReturnLines(parsed);
+    const initialMap: Record<number, number> = {};
+    parsed.forEach((it, idx) => {
+      initialMap[idx] = it.qty;
+    });
+    setSelectedQtyByIdx(initialMap);
+    const remCents = Math.max(0, sl.grandTotalCents - sl.returnedTotalCents);
+    setRefundStr((remCents / 100).toFixed(2));
+    setReturnReason('Customer return');
+  };
+
+  const recalcRefundFromSelection = (lines: CartItem[], sel: Record<number, number>, sl: SaleDoc) => {
+    if (lines.length === 0) return;
+    const allFull = lines.every((it, idx) => (sel[idx] || 0) >= it.qty - 0.0001);
+    if (allFull) {
+      const rem = Math.max(0, sl.grandTotalCents - sl.returnedTotalCents);
+      setRefundStr((rem / 100).toFixed(2));
+      return;
+    }
+    const calc = lines.reduce((sum, it, idx) => {
+      const q = Math.min(it.qty, Math.max(0, sel[idx] || 0));
+      if (q <= 0) return sum;
+      const lineNet = Math.max(0, Math.round(it.qty * it.unitPriceCents - it.discountCents));
+      const ratio = it.qty > 0 ? q / it.qty : 0;
+      return sum + Math.round(lineNet * ratio);
+    }, 0);
+    setRefundStr((Math.min(sl.grandTotalCents - sl.returnedTotalCents, calc) / 100).toFixed(2));
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -50,6 +100,16 @@ export const BillsReturnsView: React.FC<Props> = ({
     if (st === 'CREDIT' || st === 'PARTIAL' || st === 'PARTIAL_RETURN') return 'badge-amber';
     return 'badge-emerald';
   };
+
+  const selectedReturnedPayload = (): ReturnedLinePayload[] =>
+    returnLines
+      .map((it, idx) => ({
+        productId: it.productId,
+        name: it.name,
+        barcode: it.barcode,
+        qty: Math.min(it.qty, Math.max(0, selectedQtyByIdx[idx] || 0)),
+      }))
+      .filter((x) => x.qty > 0.0001);
 
   return (
     <div className="col" style={{ gap: 10 }}>
@@ -108,13 +168,9 @@ export const BillsReturnsView: React.FC<Props> = ({
                   <button
                     className="btn btn-outline btn-sm"
                     style={{ color: 'var(--rose)' }}
-                    onClick={() => {
-                      setReturnTarget(sl);
-                      setRefundStr(((sl.grandTotalCents - sl.returnedTotalCents) / 100).toFixed(2));
-                      setReturnReason('Customer return');
-                    }}
+                    onClick={() => openReturnDialog(sl)}
                   >
-                    <RotateCcw size={13} /> Return
+                    <RotateCcw size={13} /> Return / Cancel
                   </button>
                 )}
               </div>
@@ -161,17 +217,90 @@ export const BillsReturnsView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* RETURN / CANCEL MODAL */}
+      {/* RETURN / CANCEL MODAL (AUTO-RESTORES STOCK!) */}
       {returnTarget && (
         <div className="modal-backdrop" onClick={() => setReturnTarget(null)}>
-          <div className="modal-card col" style={{ gap: 10 }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card col" style={{ gap: 10, maxHeight: '88dvh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
             <div className="row-between">
               <h3 style={{ margin: 0 }}>Return / Cancel {returnTarget.invoiceNumber}</h3>
               <button className="btn btn-outline btn-sm" onClick={() => setReturnTarget(null)}><X size={15} /></button>
             </div>
             <div style={{ fontSize: 12.5, color: 'var(--text-subtle)' }}>
-              Bill Total: <strong>{formatMoney(returnTarget.grandTotalCents, cur)}</strong>
+              Bill Total: <strong>{formatMoney(returnTarget.grandTotalCents, cur)}</strong> • Stock automatically adds back to inventory ✓
             </div>
+
+            {returnLines.length > 0 && (
+              <div className="col" style={{ gap: 6, background: 'var(--surface-soft, rgba(148,163,184,0.08))', padding: 10, borderRadius: 12 }}>
+                <div className="row-between">
+                  <span style={{ fontSize: 12, fontWeight: 700 }}>Items to Return &amp; Restore to Stock</span>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => {
+                      const allSel = returnLines.every((it, i) => (selectedQtyByIdx[i] || 0) >= it.qty - 0.0001);
+                      const next: Record<number, number> = {};
+                      if (!allSel) returnLines.forEach((it, i) => { next[i] = it.qty; });
+                      setSelectedQtyByIdx(next);
+                      recalcRefundFromSelection(returnLines, next, returnTarget);
+                    }}
+                  >
+                    {returnLines.every((it, i) => (selectedQtyByIdx[i] || 0) >= it.qty - 0.0001) ? 'Clear' : 'Select All'}
+                  </button>
+                </div>
+                {returnLines.map((it, idx) => {
+                  const curSel = selectedQtyByIdx[idx] || 0;
+                  return (
+                    <div key={`${it.productId}_${idx}`} className="row-between" style={{ gap: 8, padding: '4px 0', borderTop: idx > 0 ? '1px solid var(--border)' : 'none' }}>
+                      <label className="row" style={{ gap: 8, flex: 1, cursor: 'pointer', minWidth: 0 }}>
+                        <input
+                          type="checkbox"
+                          checked={curSel > 0}
+                          onChange={(e) => {
+                            const next = { ...selectedQtyByIdx, [idx]: e.target.checked ? it.qty : 0 };
+                            setSelectedQtyByIdx(next);
+                            recalcRefundFromSelection(returnLines, next, returnTarget);
+                          }}
+                        />
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 700, fontSize: 13 }}>{it.name}</div>
+                          <div style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>
+                            Billed: {formatQty(it.qty)} {it.unit}
+                          </div>
+                        </div>
+                      </label>
+                      {curSel > 0 && it.qty > 1 && (
+                        <div className="row" style={{ gap: 4 }}>
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            onClick={() => {
+                              const next = { ...selectedQtyByIdx, [idx]: Math.max(0, curSel - 1) };
+                              setSelectedQtyByIdx(next);
+                              recalcRefundFromSelection(returnLines, next, returnTarget);
+                            }}
+                          >
+                            <Minus size={12} />
+                          </button>
+                          <span className="tnum" style={{ fontWeight: 800, minWidth: 24, textAlign: 'center' }}>{formatQty(curSel)}</span>
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            onClick={() => {
+                              const next = { ...selectedQtyByIdx, [idx]: Math.min(it.qty, curSel + 1) };
+                              setSelectedQtyByIdx(next);
+                              recalcRefundFromSelection(returnLines, next, returnTarget);
+                            }}
+                          >
+                            <Plus size={12} />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
             <div>
               <label className="label">Refund Amount ({cur})</label>
               <input className="input tnum" type="number" step="0.01" value={refundStr} onChange={(e) => setRefundStr(e.target.value)} />
@@ -187,14 +316,15 @@ export const BillsReturnsView: React.FC<Props> = ({
                 onClick={async () => {
                   setBusy(true);
                   try {
-                    await onReturnOrCancel(returnTarget, toCents(refundStr), returnReason, false);
+                    const selItems = selectedReturnedPayload();
+                    await onReturnOrCancel(returnTarget, toCents(refundStr), returnReason, false, selItems);
                     setReturnTarget(null);
                   } finally {
                     setBusy(false);
                   }
                 }}
               >
-                Process Return
+                Refund &amp; Restore Stock
               </button>
               <button
                 className="btn btn-rose"
@@ -202,14 +332,20 @@ export const BillsReturnsView: React.FC<Props> = ({
                 onClick={async () => {
                   setBusy(true);
                   try {
-                    await onReturnOrCancel(returnTarget, returnTarget.grandTotalCents, returnReason || 'Bill cancelled', true);
+                    const allItems: ReturnedLinePayload[] = returnLines.map((it) => ({
+                      productId: it.productId,
+                      name: it.name,
+                      barcode: it.barcode,
+                      qty: it.qty,
+                    }));
+                    await onReturnOrCancel(returnTarget, returnTarget.grandTotalCents, returnReason || 'Bill cancelled', true, allItems);
                     setReturnTarget(null);
                   } finally {
                     setBusy(false);
                   }
                 }}
               >
-                Cancel Full Bill
+                Cancel / Delete Bill &amp; Restore Stock
               </button>
             </div>
           </div>

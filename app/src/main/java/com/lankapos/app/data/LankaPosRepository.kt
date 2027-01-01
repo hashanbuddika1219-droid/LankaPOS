@@ -418,6 +418,22 @@ class LankaPosRepository(val db: LankaPosDatabase) {
         return savedSale to savedItems
     }
 
+    private suspend fun resolveProductIdForRestore(
+        shopId: String,
+        item: SaleItemEntity,
+        cachedProducts: MutableList<ProductEntity>?
+    ): Pair<String?, MutableList<ProductEntity>?> {
+        if (item.productId.isNotBlank()) {
+            val direct = db.productDao().getById(item.productId)
+            if (direct != null && !direct.isDeleted) {
+                return direct.id to cachedProducts
+            }
+        }
+        val list = cachedProducts ?: db.productDao().getAllNow(shopId).toMutableList()
+        val matched = com.lankapos.app.core.SaleItemsCodec.findMatchingProduct(item.name, item.barcode, list)
+        return matched?.id to list
+    }
+
     suspend fun returnSaleItemsAtomic(
         shop: ShopEntity,
         sale: SaleEntity,
@@ -429,7 +445,23 @@ class LankaPosRepository(val db: LankaPosDatabase) {
         val now = System.currentTimeMillis()
         var refundTotal = 0L
         db.withTransaction {
-            val items = db.saleDao().getSaleItems(sale.id)
+            var items = db.saleDao().getSaleItems(sale.id)
+            var cachedProds: MutableList<ProductEntity>? = null
+            if (items.isEmpty() && sale.notes.isNotBlank()) {
+                val prods = db.productDao().getAllNow(shop.id).toMutableList()
+                cachedProds = prods
+                val parsed = com.lankapos.app.core.SaleItemsCodec.parseItemsFromNote(
+                    saleId = sale.id,
+                    shopId = shop.id,
+                    notes = sale.notes,
+                    products = prods,
+                    expectedSubtotalCents = sale.subtotalCents
+                )
+                if (parsed.isNotEmpty()) {
+                    db.saleDao().insertSaleItems(parsed)
+                    items = parsed
+                }
+            }
             for (item in items) {
                 val remaining = (item.qty - item.returnedQty).coerceAtLeast(0.0)
                 val rQty = (returnQtyByItemId[item.id] ?: 0.0).coerceIn(0.0, remaining)
@@ -438,12 +470,14 @@ class LankaPosRepository(val db: LankaPosDatabase) {
                 val lineRefund = (item.totalCents * ratio).toLong()
                 refundTotal += lineRefund
                 db.saleDao().addReturnedQty(item.id, rQty)
-                if (item.productId.isNotBlank()) {
-                    db.productDao().adjustStock(item.productId, rQty, -rQty, now)
+                val (resolvedPid, nextCache) = resolveProductIdForRestore(shop.id, item, cachedProds)
+                cachedProds = nextCache
+                if (!resolvedPid.isNullOrBlank()) {
+                    db.productDao().adjustStock(resolvedPid, rQty, -rQty, now)
                     db.stockDao().insertMovement(
                         StockMovementEntity(
                             id = id("mov"), shopId = shop.id, branchId = sale.branchId,
-                            productId = item.productId, productName = item.name,
+                            productId = resolvedPid, productName = item.name,
                             type = if (isExchange) "EXCHANGE" else "RETURN",
                             qtyDelta = rQty, reason = "${if (isExchange) "Exchange" else "Return"} ${sale.invoiceNumber}: $reason",
                             referenceId = sale.id, actorName = actorName, createdAt = now
@@ -580,21 +614,41 @@ class LankaPosRepository(val db: LankaPosDatabase) {
         }
     }
 
-    suspend fun cancelSaleAtomic(shop: ShopEntity, sale: SaleEntity, reason: String, actorName: String) {
-        if (sale.status == "CANCELLED" || sale.status == "RETURNED") return
+    suspend fun cancelSaleAtomic(shop: ShopEntity, sale: SaleEntity, reason: String, actorName: String): Double {
+        if (sale.status == "CANCELLED" || sale.status == "RETURNED") return 0.0
         val now = System.currentTimeMillis()
+        var restoredTotalQty = 0.0
         db.withTransaction {
-            val items = db.saleDao().getSaleItems(sale.id)
+            var items = db.saleDao().getSaleItems(sale.id)
+            var cachedProds: MutableList<ProductEntity>? = null
+            if (items.isEmpty() && sale.notes.isNotBlank()) {
+                val prods = db.productDao().getAllNow(shop.id).toMutableList()
+                cachedProds = prods
+                val parsed = com.lankapos.app.core.SaleItemsCodec.parseItemsFromNote(
+                    saleId = sale.id,
+                    shopId = shop.id,
+                    notes = sale.notes,
+                    products = prods,
+                    expectedSubtotalCents = sale.subtotalCents
+                )
+                if (parsed.isNotEmpty()) {
+                    db.saleDao().insertSaleItems(parsed)
+                    items = parsed
+                }
+            }
             for (item in items) {
                 val remaining = (item.qty - item.returnedQty).coerceAtLeast(0.0)
                 if (remaining <= 0.0001) continue
                 db.saleDao().addReturnedQty(item.id, remaining)
-                if (item.productId.isNotBlank()) {
-                    db.productDao().adjustStock(item.productId, remaining, -remaining, now)
+                val (resolvedPid, nextCache) = resolveProductIdForRestore(shop.id, item, cachedProds)
+                cachedProds = nextCache
+                if (!resolvedPid.isNullOrBlank()) {
+                    db.productDao().adjustStock(resolvedPid, remaining, -remaining, now)
+                    restoredTotalQty += remaining
                     db.stockDao().insertMovement(
                         StockMovementEntity(
                             id = id("mov"), shopId = shop.id, branchId = sale.branchId,
-                            productId = item.productId, productName = item.name, type = "CANCEL",
+                            productId = resolvedPid, productName = item.name, type = "CANCEL",
                             qtyDelta = remaining, reason = "Cancelled ${sale.invoiceNumber}: $reason",
                             referenceId = sale.id, actorName = actorName, createdAt = now
                         )
@@ -627,6 +681,7 @@ class LankaPosRepository(val db: LankaPosDatabase) {
                 AuditLogEntity(id("aud"), shop.id, actorName, "SALE_CANCEL", "${sale.invoiceNumber} • $reason", now)
             )
         }
+        return restoredTotalQty
     }
 
     suspend fun createPurchaseAtomic(
