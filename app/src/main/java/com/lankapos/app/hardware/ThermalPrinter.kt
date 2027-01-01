@@ -1043,11 +1043,26 @@ object ThermalPrinter {
         addRule()
         addSpacer(2)
 
-        items.forEachIndexed { idx, it ->
-            addRow(it.name, Money.formatPlain(it.totalCents), baseSize, bold = true, extraBottomPx = 2)
-            val detail = "  ${Money.formatQty(it.qty)} ${it.unit} x ${Money.formatPlain(it.unitPriceCents)}" +
-                if (shop.showDiscounts && it.discountCents > 0L) "  (-${Money.formatPlain(it.discountCents)})" else ""
-            addTextBlock(detail, baseSize - 2.5f, extraBottomPx = if (idx == items.lastIndex) 4 else spec.itemGapPx)
+        val effectiveItems = if (items.isNotEmpty()) {
+            items
+        } else {
+            com.lankapos.app.core.SaleItemsCodec.parseItemsFromNote(
+                saleId = sale.id,
+                shopId = sale.shopId,
+                notes = sale.notes,
+                expectedSubtotalCents = sale.subtotalCents
+            )
+        }
+        effectiveItems.forEachIndexed { idx, it ->
+            val hasPrice = it.totalCents > 0L || it.unitPriceCents > 0L
+            if (hasPrice) {
+                addRow(it.name, Money.formatPlain(it.totalCents), baseSize, bold = true, extraBottomPx = 2)
+                val detail = "  ${Money.formatQty(it.qty)} ${it.unit} x ${Money.formatPlain(it.unitPriceCents)}" +
+                    if (shop.showDiscounts && it.discountCents > 0L) "  (-${Money.formatPlain(it.discountCents)})" else ""
+                addTextBlock(detail, baseSize - 2.5f, extraBottomPx = if (idx == effectiveItems.lastIndex) 4 else spec.itemGapPx)
+            } else {
+                addRow(it.name, "${Money.formatQty(it.qty)} ${it.unit}", baseSize, bold = true, extraBottomPx = if (idx == effectiveItems.lastIndex) 4 else spec.itemGapPx)
+            }
         }
         addRule()
         addSpacer(2)
@@ -1069,8 +1084,10 @@ object ThermalPrinter {
 
         addRule()
         addSpacer(spec.sectionGapPx / 2)
-        val totalQty = items.sumOf { it.qty }
-        addTextBlock("Items: ${items.size}  •  Qty: ${Money.formatQty(totalQty)}", baseSize - 2f, alignment = Layout.Alignment.ALIGN_CENTER, extraBottomPx = 5)
+        val totalQty = effectiveItems.sumOf { it.qty }
+        if (effectiveItems.isNotEmpty()) {
+            addTextBlock("Items: ${effectiveItems.size}  •  Qty: ${Money.formatQty(totalQty)}", baseSize - 2f, alignment = Layout.Alignment.ALIGN_CENTER, extraBottomPx = 5)
+        }
         if (shop.showDiscounts && totalDisc > 0L) {
             addTextBlock("*** You Saved ${Money.format(totalDisc, cur)} ***", baseSize - 1f, bold = true, alignment = Layout.Alignment.ALIGN_CENTER, extraBottomPx = 5)
         }

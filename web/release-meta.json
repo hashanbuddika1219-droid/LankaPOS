@@ -1,9 +1,9 @@
 {
   "app": "ZELVO",
-  "version": "1.18.2",
-  "versionCode": 36,
-  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.2/ZELVO.apk",
+  "version": "1.18.3",
+  "versionCode": 37,
+  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.3/ZELVO.apk",
   "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
-  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.2",
-  "notes": "v1.18.2: Delete Business Profile option with confirmation dialog (local + cloud cleanup, automatic active-profile switching & minimum-1-profile safety) + 100% Same-Gmail Cross-Device Sync."
+  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.3",
+  "notes": "v1.18.3: Fixed itemized receipt printing across Android APK & Desktop/Web (Sales History reprints & cloud-synced bills now always print full item name, qty × unit price, line total & item count + Powered by BILLQIVA footer)."
 }

@@ -89,6 +89,7 @@ import {
   type PrinterWorkMode,
 } from './printEngine';
 import { smartPrintReceipt, subscribeLivePrinter, type LivePrinterState } from './webThermalPrinter';
+import { resolveReceiptItems } from './saleItemsCodec';
 import type {
   AuditLogDoc,
   BatchDoc,
@@ -1716,7 +1717,8 @@ export function App() {
                 shop={shop}
                 sales={sales}
                 onPrintSale={async (sl) => {
-                  await smartPrintReceipt(shop, sl, [], printerWorkMode);
+                  const resolvedItems = resolveReceiptItems(sl, [], products);
+                  await smartPrintReceipt(shop, sl, resolvedItems, printerWorkMode);
                   notify(`Printing ${sl.invoiceNumber}...`);
                 }}
                 onShareSale={shareReceiptWhatsApp}

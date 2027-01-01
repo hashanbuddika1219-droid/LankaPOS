@@ -293,12 +293,18 @@ class CloudSyncEngine(
                 count += chunk.size
             }
 
-            // 4. Push pending sales
+            // 4. Push pending sales (including full itemized unit prices & totals via SaleItemsCodec)
             db.saleDao().getPendingSales(shopId).chunked(200).forEach { chunk ->
                 val batch = fs.batch()
-                chunk.forEach { s ->
+                for (s in chunk) {
                     val safeGrand = s.grandTotalCents.coerceAtLeast(0L)
                     val safeCreated = s.createdAt.coerceAtLeast(0L)
+                    val localLines = db.saleDao().getSaleItems(s.id)
+                    val encodedNotes = if (localLines.isNotEmpty()) {
+                        com.lankapos.app.core.SaleItemsCodec.encodeItemsToNote(localLines)
+                    } else {
+                        s.notes
+                    }
                     batch.set(
                         shopRef.collection("sales").document(s.id),
                         mapOf(
@@ -313,7 +319,7 @@ class CloudSyncEngine(
                             "paymentMethod" to s.paymentMethod, "cashPaidCents" to s.cashPaidCents.coerceAtLeast(0L),
                             "cardPaidCents" to s.cardPaidCents.coerceAtLeast(0L), "bankPaidCents" to s.bankPaidCents.coerceAtLeast(0L),
                             "paidAmountCents" to s.paidAmountCents.coerceIn(0L, safeGrand), "creditAmountCents" to s.creditAmountCents.coerceIn(0L, safeGrand),
-                            "changeAmountCents" to s.changeAmountCents.coerceAtLeast(0L), "notes" to s.notes.take(1000),
+                            "changeAmountCents" to s.changeAmountCents.coerceAtLeast(0L), "notes" to encodedNotes.take(1000),
                             "createdAt" to safeCreated, "updatedAt" to s.updatedAt.coerceAtLeast(safeCreated)
                         ),
                         SetOptions.merge()
@@ -470,9 +476,10 @@ class CloudSyncEngine(
                 custCursor = maxCustUpdated
             }
 
-            // 7. Delta pull sales (same Gmail across devices shows identical bills, revenue & 7-day charts!)
+            // 7. Delta pull sales (same Gmail across devices shows identical bills, items, revenue & 7-day charts!)
             var maxSaleUpdated = prevSaleCursor
             var saleCursor = prevSaleCursor
+            var cachedProductsForSales: List<ProductEntity>? = null
             while (true) {
                 val saleSnap = shopRef.collection("sales")
                     .whereGreaterThan("updatedAt", saleCursor)
@@ -486,6 +493,9 @@ class CloudSyncEngine(
                     if (rUpdated > maxSaleUpdated) maxSaleUpdated = rUpdated
                     val saleId = doc.getString("id")?.takeIf { it.isNotBlank() } ?: doc.id
                     val existing = db.saleDao().getSale(saleId)
+                    val notesStr = doc.getString("notes").orEmpty()
+                    val grand = (doc.getLong("grandTotalCents") ?: 0L).coerceAtLeast(0L)
+                    val subCents = (doc.getLong("subtotalCents") ?: grand).coerceAtLeast(0L)
                     if (existing == null || rUpdated > existing.updatedAt) {
                         var invNo = doc.getString("invoiceNumber")?.takeIf { it.isNotBlank() } ?: saleId
                         val collision = db.saleDao().getSaleByInvoice(shopId, invNo)
@@ -493,7 +503,6 @@ class CloudSyncEngine(
                             invNo = "${invNo}-${saleId.takeLast(4)}"
                         }
                         val created = doc.getLong("createdAt") ?: rUpdated
-                        val grand = (doc.getLong("grandTotalCents") ?: 0L).coerceAtLeast(0L)
                         runCatching {
                             db.saleDao().insertSale(
                                 SaleEntity(
@@ -506,7 +515,7 @@ class CloudSyncEngine(
                                     customerId = doc.getString("customerId").orEmpty(),
                                     customerName = doc.getString("customerName").orEmpty(),
                                     cashierName = doc.getString("cashierName")?.takeIf { it.isNotBlank() } ?: "Owner",
-                                    subtotalCents = (doc.getLong("subtotalCents") ?: grand).coerceAtLeast(0L),
+                                    subtotalCents = subCents,
                                     itemDiscountCents = (doc.getLong("itemDiscountCents") ?: 0L).coerceAtLeast(0L),
                                     billDiscountCents = (doc.getLong("billDiscountCents") ?: 0L).coerceAtLeast(0L),
                                     taxCents = (doc.getLong("taxCents") ?: 0L).coerceAtLeast(0L),
@@ -521,13 +530,27 @@ class CloudSyncEngine(
                                     paidAmountCents = (doc.getLong("paidAmountCents") ?: grand).coerceIn(0L, grand),
                                     creditAmountCents = (doc.getLong("creditAmountCents") ?: 0L).coerceIn(0L, grand),
                                     changeAmountCents = (doc.getLong("changeAmountCents") ?: 0L).coerceAtLeast(0L),
-                                    notes = doc.getString("notes").orEmpty(),
+                                    notes = notesStr,
                                     createdAt = created,
                                     updatedAt = maxOf(rUpdated, created),
                                     syncStatus = SyncStatus.SYNCED
                                 )
                             )
                             count++
+                        }
+                    }
+                    // Ensure sale_items exist locally for every pulled sale so Receipts & Reprints always show itemized lines!
+                    if (notesStr.isNotBlank() && db.saleDao().getSaleItems(saleId).isEmpty()) {
+                        val prods = cachedProductsForSales ?: db.productDao().getAllNow(shopId).also { cachedProductsForSales = it }
+                        val parsedItems = com.lankapos.app.core.SaleItemsCodec.parseItemsFromNote(
+                            saleId = saleId,
+                            shopId = shopId,
+                            notes = notesStr,
+                            products = prods,
+                            expectedSubtotalCents = subCents
+                        )
+                        if (parsedItems.isNotEmpty()) {
+                            runCatching { db.saleDao().insertSaleItems(parsedItems) }
                         }
                     }
                 }

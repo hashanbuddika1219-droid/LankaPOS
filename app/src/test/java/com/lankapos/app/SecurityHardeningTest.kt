@@ -140,4 +140,47 @@ class SecurityHardeningTest {
         assertTrue(freeDay29.isDay28Warning)
         assertFalse(freeDay29.isHardExpired)
     }
+
+    @Test
+    fun saleItemsCodec_roundTripAndLegacyRecovery() {
+        val original = listOf(
+            com.lankapos.app.data.local.SaleItemEntity(
+                id = "sli1", saleId = "sal1", shopId = "shp1", productId = "p1",
+                name = "BABY SWITCH", unit = "pcs", qty = 4.0,
+                purchasePriceCents = 15000L, unitPriceCents = 25000L, discountCents = 0L, totalCents = 100000L
+            ),
+            com.lankapos.app.data.local.SaleItemEntity(
+                id = "sli2", saleId = "sal1", shopId = "shp1", productId = "p2",
+                name = "FAN MOTOR 18MM", unit = "pcs", qty = 1.0,
+                purchasePriceCents = 100000L, unitPriceCents = 150000L, discountCents = 5000L, totalCents = 145000L
+            )
+        )
+        val encoded = com.lankapos.app.core.SaleItemsCodec.encodeItemsToNote(original)
+        val decoded = com.lankapos.app.core.SaleItemsCodec.parseItemsFromNote("sal1", "shp1", encoded)
+        assertEquals(2, decoded.size)
+        assertEquals("BABY SWITCH", decoded[0].name)
+        assertEquals(4.0, decoded[0].qty, 0.001)
+        assertEquals(25000L, decoded[0].unitPriceCents)
+        assertEquals(100000L, decoded[0].totalCents)
+        assertEquals("FAN MOTOR 18MM", decoded[1].name)
+        assertEquals(5000L, decoded[1].discountCents)
+        assertEquals(145000L, decoded[1].totalCents)
+
+        // Legacy note format without prices still parses into clean individual rows & matches catalog prices
+        val legacy = "BABY SWITCH (4 pcs), FAN MOTOR 18MM (1 pcs)"
+        val catalog = listOf(
+            com.lankapos.app.data.local.ProductEntity(
+                id = "p1", shopId = "shp1", name = "BABY SWITCH", sellingPriceCents = 25000L
+            ),
+            com.lankapos.app.data.local.ProductEntity(
+                id = "p2", shopId = "shp1", name = "FAN MOTOR 18MM", sellingPriceCents = 150000L
+            )
+        )
+        val recovered = com.lankapos.app.core.SaleItemsCodec.parseItemsFromNote(
+            saleId = "sal_old", shopId = "shp1", notes = legacy, products = catalog, expectedSubtotalCents = 250000L
+        )
+        assertEquals(2, recovered.size)
+        assertEquals(100000L, recovered[0].totalCents)
+        assertEquals(150000L, recovered[1].totalCents)
+    }
 }

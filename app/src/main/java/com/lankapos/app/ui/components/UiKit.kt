@@ -885,7 +885,16 @@ fun ReceiptPreviewCard(
         com.lankapos.app.hardware.ThermalPrinter.resolveEffectiveReceiptWidthMm(shop)
     }
 
-    val totalQty = remember(items) { items.sumOf { it.qty } }
+    val effectiveItems = remember(items, sale.id, sale.notes, sale.subtotalCents) {
+        if (items.isNotEmpty()) items
+        else com.lankapos.app.core.SaleItemsCodec.parseItemsFromNote(
+            saleId = sale.id,
+            shopId = sale.shopId,
+            notes = sale.notes,
+            expectedSubtotalCents = sale.subtotalCents
+        )
+    }
+    val totalQty = remember(effectiveItems) { effectiveItems.sumOf { it.qty } }
     val paymentLabel = when (sale.paymentMethod.uppercase()) {
         "BANK" -> "LankaQR"
         "CASH" -> "Cash"
@@ -1040,24 +1049,38 @@ fun ReceiptPreviewCard(
                 }
                 HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(bottom = 2.dp))
 
-                items.forEach { line ->
+                effectiveItems.forEach { line ->
+                    val hasPrice = line.totalCents > 0L || line.unitPriceCents > 0L
                     Column(Modifier.fillMaxWidth().padding(vertical = 2.5.dp)) {
-                        Text(line.name, fontSize = (baseSp + 0.5f).sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F172A), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(
-                                "${Money.formatQty(line.qty)} ${if (line.unit != "pcs") line.unit + " " else ""}× ${Money.formatPlain(line.unitPriceCents)}" +
-                                    if (shop.showDiscounts && line.discountCents > 0) " (-${Money.formatPlain(line.discountCents)})" else "",
-                                fontSize = (baseSp - 1f).sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = Color(0xFF475569)
-                            )
-                            Text(
-                                Money.formatPlain(line.totalCents),
-                                fontSize = fontSizeSp,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF0F172A)
-                            )
+                        if (hasPrice) {
+                            Text(line.name, fontSize = (baseSp + 0.5f).sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F172A), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(
+                                    "${Money.formatQty(line.qty)} ${if (line.unit != "pcs") line.unit + " " else ""}× ${Money.formatPlain(line.unitPriceCents)}" +
+                                        if (shop.showDiscounts && line.discountCents > 0) " (-${Money.formatPlain(line.discountCents)})" else "",
+                                    fontSize = (baseSp - 1f).sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = Color(0xFF475569)
+                                )
+                                Text(
+                                    Money.formatPlain(line.totalCents),
+                                    fontSize = fontSizeSp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF0F172A)
+                                )
+                            }
+                        } else {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(line.name, fontSize = (baseSp + 0.5f).sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F172A), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text(
+                                    "${Money.formatQty(line.qty)} ${line.unit}",
+                                    fontSize = (baseSp - 0.5f).sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF0F172A)
+                                )
+                            }
                         }
                     }
                 }
@@ -1123,7 +1146,7 @@ fun ReceiptPreviewCard(
 
                 DashedLine()
                 Text(
-                    text = "Items: ${items.size}  •  Qty: ${Money.formatQty(totalQty)}",
+                    text = "Items: ${effectiveItems.size}  •  Qty: ${Money.formatQty(totalQty)}",
                     fontSize = (baseSp - 1f).sp,
                     color = Color(0xFF64748B),
                     textAlign = TextAlign.Center,

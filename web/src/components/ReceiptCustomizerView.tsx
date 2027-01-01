@@ -225,7 +225,7 @@ export const ReceiptCustomizerView: React.FC<Props> = ({
               : draft.receiptFooter}
           </div>
           {draft.showAppBranding && (
-            <div style={{ textAlign: 'center', fontSize: 10, color: '#64748b', marginTop: 4 }}>Powered by ZELVO</div>
+            <div style={{ textAlign: 'center', fontSize: 10, color: '#64748b', marginTop: 4 }}>Powered by BILLQIVA</div>
           )}
         </div>
       </div>

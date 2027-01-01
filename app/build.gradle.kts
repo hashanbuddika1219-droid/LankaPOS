@@ -17,8 +17,8 @@ android {
         applicationId = "com.lankapos.app"
         minSdk = 24
         targetSdk = 37
-        versionCode = 36
-        versionName = "1.18.2"
+        versionCode = 37
+        versionName = "1.18.3"
 
         val gsFile = file("google-services.json")
         val extractedWebClientId = if (gsFile.exists()) {

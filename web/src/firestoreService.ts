@@ -36,6 +36,7 @@ import type {
   SupplierDoc,
 } from './types';
 import { detectDeviceLabel, generateEan13, makeId } from './utils';
+import { encodeSaleItemsNote } from './saleItemsCodec';
 
 /** Deterministic primary shop ID matching Android AccountIsolation.primaryShopIdForUid(uid). */
 export function primaryShopIdForUid(uid: string): string {
@@ -413,10 +414,7 @@ export async function recordSaleAtomic(
   const status: SaleDoc['status'] =
     creditAmountCents <= 0 ? 'COMPLETED' : paidAmountCents > 0 ? 'PARTIAL' : 'CREDIT';
 
-  const itemSummary = cart
-    .map((l) => `${l.name} (${l.qty} ${l.unit})`)
-    .join(', ')
-    .slice(0, 1000);
+  const itemSummary = encodeSaleItemsNote(cart);
 
   const saleId = makeId('sal');
   const sale: SaleDoc = {

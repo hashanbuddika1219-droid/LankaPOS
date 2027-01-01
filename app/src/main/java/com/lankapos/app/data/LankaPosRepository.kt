@@ -335,8 +335,17 @@ class LankaPosRepository(val db: LankaPosDatabase) {
                 timeZoneId = freshShop.timeZone
             )
             val saleId = id("sal")
+            savedItems = items.map { line ->
+                SaleItemEntity(
+                    id = id("sli"), saleId = saleId, shopId = shop.id,
+                    productId = line.productId, name = line.name, barcode = line.barcode, unit = line.unit,
+                    qty = line.qty, purchasePriceCents = line.purchasePriceCents,
+                    unitPriceCents = line.unitPriceCents, discountCents = line.discountCents,
+                    totalCents = line.lineTotalCents
+                )
+            }
             val effectiveNotes = notes.trim().ifBlank {
-                items.joinToString(", ") { "${it.name} (${Money.formatQty(it.qty)} ${it.unit})" }.take(950)
+                com.lankapos.app.core.SaleItemsCodec.encodeItemsToNote(savedItems)
             }
             savedSale = SaleEntity(
                 id = saleId, shopId = shop.id, branchId = freshShop.activeBranchId, branchName = branchName,
@@ -353,15 +362,6 @@ class LankaPosRepository(val db: LankaPosDatabase) {
                 exchangeRefInvoiceNumber = exchangeRefInvoiceNumber, notes = effectiveNotes,
                 createdAt = now, updatedAt = now, syncStatus = SyncStatus.PENDING
             )
-            savedItems = items.map { line ->
-                SaleItemEntity(
-                    id = id("sli"), saleId = saleId, shopId = shop.id,
-                    productId = line.productId, name = line.name, barcode = line.barcode, unit = line.unit,
-                    qty = line.qty, purchasePriceCents = line.purchasePriceCents,
-                    unitPriceCents = line.unitPriceCents, discountCents = line.discountCents,
-                    totalCents = line.lineTotalCents
-                )
-            }
             db.saleDao().insertSale(savedSale)
             db.saleDao().insertSaleItems(savedItems)
 

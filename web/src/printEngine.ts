@@ -1,6 +1,7 @@
 import JsBarcode from 'jsbarcode';
 import type { BarcodeLabelPreset, CartItem, ProductDoc, SaleDoc, ShopDoc } from './types';
 import { formatDateTime, formatMoney, formatPlain, formatQty } from './utils';
+import { resolveReceiptItems } from './saleItemsCodec';
 
 export function renderBarcodeSvgDataUrl(code: string, height = 46): string {
   const clean = (code || '').trim() || '2000000000002';
@@ -100,30 +101,41 @@ export function printReceiptAutoSize(
   const align = shop.headerAlign === 'LEFT' ? 'left' : 'center';
   const fontSize =
     shop.receiptFontSize === 'COMPACT' ? '10px' : shop.receiptFontSize === 'LARGE' ? '13px' : '11.5px';
+  const effectiveItems = resolveReceiptItems(sale, items);
   const totalDisc = sale.itemDiscountCents + sale.billDiscountCents;
-  const totalQty = items.reduce((s, it) => s + it.qty, 0);
+  const totalQty = effectiveItems.reduce((s, it) => s + it.qty, 0);
   const footerText =
     !shop.receiptFooter || shop.receiptFooter.trim() === 'Thank you! Come again.'
       ? 'ස්තූතියි! නැවත එන්න.\nThank you! Come again.'
       : shop.receiptFooter;
 
   const rowsHtml =
-    items.length > 0
-      ? items
-          .map(
-            (it) => `
+    effectiveItems.length > 0
+      ? effectiveItems
+          .map((it) => {
+            const lineTotal = Math.round(it.qty * it.unitPriceCents - it.discountCents);
+            if (it.unitPriceCents > 0 || lineTotal > 0) {
+              return `
           <div style="margin-bottom:5px;">
             <div style="display:flex;justify-content:space-between;gap:6px;font-weight:700;">
               <span style="word-break:break-word;">${escapeHtml(it.name)}</span>
-              <span style="white-space:nowrap;">${escapeHtml(formatPlain(Math.round(it.qty * it.unitPriceCents - it.discountCents)))}</span>
+              <span style="white-space:nowrap;">${escapeHtml(formatPlain(lineTotal))}</span>
             </div>
             <div style="font-size:0.88em;color:#333;">
               ${escapeHtml(formatQty(it.qty))} ${escapeHtml(it.unit)} × ${escapeHtml(formatPlain(it.unitPriceCents))}${
                 shop.showDiscounts && it.discountCents > 0 ? ` (-${escapeHtml(formatPlain(it.discountCents))})` : ''
               }
             </div>
-          </div>`
-          )
+          </div>`;
+            }
+            return `
+          <div style="margin-bottom:5px;">
+            <div style="display:flex;justify-content:space-between;gap:6px;font-weight:700;">
+              <span style="word-break:break-word;">${escapeHtml(it.name)}</span>
+              <span style="white-space:nowrap;">${escapeHtml(formatQty(it.qty))} ${escapeHtml(it.unit)}</span>
+            </div>
+          </div>`;
+          })
           .join('')
       : `<div style="margin:6px 0;font-size:0.95em;">${escapeHtml(sale.notes || 'Sale items')}</div>`;
 
@@ -139,7 +151,7 @@ export function printReceiptAutoSize(
     <div style="width:${effectiveMm}mm;margin:0 auto;padding:${shop.showLogo ? '6mm' : '7.5mm'} 3.5mm 6mm 3.5mm;box-sizing:border-box;font-family:'Inter','Noto Sans Sinhala',sans-serif;font-size:${fontSize};line-height:1.36;color:#000;">
       <div style="text-align:${align};">
         ${shop.showLogo ? `<img src="${customLogo}" alt="Logo" style="max-height:${shop.logoSize === 'SMALL' ? 34 : shop.logoSize === 'LARGE' ? 62 : 46}px;max-width:68%;width:auto;height:auto;object-fit:contain;margin-bottom:6px;display:${align === 'left' ? 'inline-block' : 'block'};margin-left:${align === 'left' ? '0' : 'auto'};margin-right:${align === 'left' ? '0' : 'auto'};" />` : ''}
-        <div style="font-size:${(shop.name || '').length > 24 ? '1.18em' : '1.28em'};font-weight:800;">${escapeHtml(shop.name || 'ZELVO')}</div>
+        <div style="font-size:${(shop.name || '').length > 24 ? '1.18em' : '1.28em'};font-weight:800;">${escapeHtml(shop.name || 'BILLQIVA')}</div>
         ${shop.headerNote ? `<div>${escapeHtml(shop.headerNote)}</div>` : ''}
         ${shop.showAddress && shop.address ? `<div>${escapeHtml(shop.address)}</div>` : ''}
         ${shop.showPhone && shop.phone ? `<div>Tel: ${escapeHtml(shop.phone)}</div>` : ''}
@@ -166,10 +178,10 @@ export function printReceiptAutoSize(
           : ''
       }
       <div style="border-top:1px dashed #000;margin:6px 0;"></div>
-      ${items.length > 0 ? `<div style="text-align:center;font-size:0.88em;">Items: ${items.length} • Qty: ${escapeHtml(formatQty(totalQty))}</div>` : ''}
+      ${effectiveItems.length > 0 ? `<div style="text-align:center;font-size:0.88em;">Items: ${effectiveItems.length} • Qty: ${escapeHtml(formatQty(totalQty))}</div>` : ''}
       ${shop.showDiscounts && totalDisc > 0 ? `<div style="text-align:center;font-weight:800;margin-top:4px;">★ You Saved ${escapeHtml(formatMoney(totalDisc, cur))}! ★</div>` : ''}
       <div style="text-align:center;margin-top:5px;white-space:pre-line;">${escapeHtml(footerText)}</div>
-      ${shop.showAppBranding ? `<div style="text-align:center;font-size:0.8em;color:#555;margin-top:4px;">Powered by ZELVO</div>` : ''}
+      ${shop.showAppBranding ? `<div style="text-align:center;font-size:0.8em;color:#555;margin-top:4px;">Powered by BILLQIVA</div>` : ''}
     </div>
   `;
 

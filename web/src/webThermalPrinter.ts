@@ -1,6 +1,7 @@
 import JsBarcode from 'jsbarcode';
 import type { BarcodeLabelPreset, CartItem, ProductDoc, SaleDoc, ShopDoc } from './types';
 import { formatDateTime, formatMoney, formatPlain, formatQty } from './utils';
+import { resolveReceiptItems } from './saleItemsCodec';
 import {
   getStoredPrinterWorkMode,
   loadSavedBarcodePrintOptions,
@@ -633,17 +634,30 @@ async function renderReceiptCanvas(shop: ShopDoc, sale: SaleDoc, items: CartItem
   if (shop.showCustomer && sale.customerName) cmds.push({ kind: 'text', txt: `Customer: ${sale.customerName}`, size: basePx - 2, align: 'left', gap: 3 });
   cmds.push({ kind: 'rule' });
 
-  if (items.length > 0) {
-    items.forEach((it, idx) => {
+  const effectiveItems = resolveReceiptItems(sale, items);
+  if (effectiveItems.length > 0) {
+    effectiveItems.forEach((it, idx) => {
       const lineTotal = Math.round(it.qty * it.unitPriceCents - it.discountCents);
-      cmds.push({ kind: 'row', left: it.name, right: formatPlain(lineTotal), size: basePx, bold: true, gap: 2 });
-      cmds.push({
-        kind: 'text',
-        txt: `  ${formatQty(it.qty)} ${it.unit} x ${formatPlain(it.unitPriceCents)}`,
-        size: basePx - 2.5,
-        align: 'left',
-        gap: idx === items.length - 1 ? 4 : itemGapPx,
-      });
+      if (it.unitPriceCents > 0 || lineTotal > 0) {
+        cmds.push({ kind: 'row', left: it.name, right: formatPlain(lineTotal), size: basePx, bold: true, gap: 2 });
+        const discPart = shop.showDiscounts && it.discountCents > 0 ? `  (-${formatPlain(it.discountCents)})` : '';
+        cmds.push({
+          kind: 'text',
+          txt: `  ${formatQty(it.qty)} ${it.unit} x ${formatPlain(it.unitPriceCents)}${discPart}`,
+          size: basePx - 2.5,
+          align: 'left',
+          gap: idx === effectiveItems.length - 1 ? 4 : itemGapPx,
+        });
+      } else {
+        cmds.push({
+          kind: 'row',
+          left: it.name,
+          right: `${formatQty(it.qty)} ${it.unit}`,
+          size: basePx,
+          bold: true,
+          gap: idx === effectiveItems.length - 1 ? 4 : itemGapPx,
+        });
+      }
     });
   } else if (sale.notes) {
     cmds.push({ kind: 'text', txt: sale.notes, size: basePx - 1, align: 'left', gap: 4 });
@@ -663,9 +677,9 @@ async function renderReceiptCanvas(shop: ShopDoc, sale: SaleDoc, items: CartItem
     if (sale.creditAmountCents > 0) cmds.push({ kind: 'row', left: 'Balance Due', right: formatMoney(sale.creditAmountCents, cur), size: basePx + 1, bold: true, gap: 3 });
   }
   cmds.push({ kind: 'rule' });
-  if (items.length > 0) {
-    const totalQty = items.reduce((s, it) => s + it.qty, 0);
-    cmds.push({ kind: 'text', txt: `Items: ${items.length}  •  Qty: ${formatQty(totalQty)}`, size: basePx - 2, align: 'center', gap: 5 });
+  if (effectiveItems.length > 0) {
+    const totalQty = effectiveItems.reduce((s, it) => s + it.qty, 0);
+    cmds.push({ kind: 'text', txt: `Items: ${effectiveItems.length}  •  Qty: ${formatQty(totalQty)}`, size: basePx - 2, align: 'center', gap: 5 });
   }
   if (shop.showDiscounts && totDisc > 0) {
     cmds.push({ kind: 'text', txt: `*** You Saved ${formatMoney(totDisc, cur)} ***`, size: basePx - 1, bold: true, align: 'center', gap: 5 });
@@ -675,7 +689,7 @@ async function renderReceiptCanvas(shop: ShopDoc, sale: SaleDoc, items: CartItem
       ? 'ස්තූතියි! නැවත එන්න. • Thank you! Come again.'
       : shop.receiptFooter;
   cmds.push({ kind: 'text', txt: footerText, size: basePx - 1, align: 'center', gap: 5 });
-  if (shop.showAppBranding) cmds.push({ kind: 'text', txt: 'Powered by ZELVO', size: basePx - 4, align: 'center', gap: 2 });
+  if (shop.showAppBranding) cmds.push({ kind: 'text', txt: 'Powered by BILLQIVA', size: basePx - 4, align: 'center', gap: 2 });
 
   // Measure height with wrapping
   const temp = document.createElement('canvas');
