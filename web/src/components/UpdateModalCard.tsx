@@ -16,6 +16,7 @@ export const UpdateModalCard: React.FC<UpdateModalCardProps> = ({
   const [progress, setProgress] = useState(0);
   const [stepText, setStepText] = useState('');
   const mountedRef = useRef(true);
+  const progressRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -26,13 +27,18 @@ export const UpdateModalCard: React.FC<UpdateModalCardProps> = ({
 
   const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 
+  const setProgressSafe = (val: number) => {
+    const clamped = Math.max(progressRef.current, Math.min(100, Math.round(val)));
+    progressRef.current = clamped;
+    setProgress(clamped);
+  };
+
   const animateTo = async (target: number, durationMs: number) => {
-    const start = progress;
-    const steps = Math.max(4, Math.round(durationMs / 35));
+    const start = progressRef.current;
+    const steps = Math.max(6, Math.round(durationMs / 35));
     for (let i = 1; i <= steps; i++) {
       if (!mountedRef.current) return;
-      const val = Math.round(start + ((target - start) * i) / steps);
-      setProgress((prev) => Math.max(prev, Math.min(100, val)));
+      setProgressSafe(start + ((target - start) * i) / steps);
       await sleep(Math.round(durationMs / steps));
     }
   };
@@ -40,7 +46,8 @@ export const UpdateModalCard: React.FC<UpdateModalCardProps> = ({
   const handleUpdateNow = async () => {
     if (updating) return;
     setUpdating(true);
-    setProgress(6);
+    progressRef.current = 0;
+    setProgressSafe(6);
     setStepText('Protecting session & checking latest build...');
 
     try {
