@@ -297,6 +297,10 @@ body {
   gap: 10px;
 }
 
+.grid-2 > * {
+  min-width: 0;
+}
+
 .kpi-stat-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -449,15 +453,20 @@ body {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  padding: 10px 15px;
+  padding: 10px 14px;
   border-radius: 12px;
   font-weight: 700;
   font-size: 13.5px;
+  line-height: 1.25;
+  text-align: center;
   border: 1px solid transparent;
   cursor: pointer;
   transition: opacity 0.15s ease, transform 0.1s ease, background 0.15s ease;
   font-family: inherit;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .btn:active {
@@ -658,7 +667,7 @@ body {
 .ios-tip {
   background: var(--blue-soft);
   border: 1px solid var(--blue-tint);
-  color: #1e3a8a;
+  color: var(--blue);
   border-radius: 12px;
   padding: 10px 12px;
   font-size: 12.5px;
@@ -1212,6 +1221,12 @@ body {
   border-color: #334155;
 }
 
+[data-theme="dark"] .pinned-pill:not(.in-cart) {
+  background: #451a03;
+  border-color: #b45309;
+  color: #fde68a;
+}
+
 .btn-rose {
   background: var(--rose);
   color: #ffffff;
@@ -1220,13 +1235,14 @@ body {
 
 .modal-card {
   width: 100%;
-  max-width: 440px;
+  max-width: 500px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 18px;
   padding: 18px;
   max-height: 90dvh;
   overflow-y: auto;
+  overflow-x: hidden;
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.25);
 }
 

@@ -805,13 +805,13 @@ fun CompanyDailyAttendanceScreen(
                                 Icon(Icons.Default.ChevronLeft, "Previous Day")
                             }
                             TextButton(onClick = { openDateKeyPicker(context, dateKey) { dateKey = it } }) {
-                                Icon(Icons.Default.CalendarToday, null, modifier = Modifier.size(15.dp), tint = BrandBlue)
+                                Icon(Icons.Default.CalendarToday, null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     if (dateKey == TuitionHelpers.todayDateKey()) "${s.today} ($dateKey)" else dateKey,
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 13.5.sp,
-                                    color = InkDark
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                             IconButton(onClick = { dateKey = CompanyAttendanceHelpers.shiftDateKey(dateKey, 1) }, modifier = Modifier.size(36.dp)) {
@@ -1080,9 +1080,9 @@ fun CompanyDailyAttendanceScreen(
                                 shareCompanyText(context, text, s.share, onNotify)
                             },
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, NeutralBorder)
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                         ) {
-                            Icon(Icons.Default.Share, s.share, tint = InkDark)
+                            Icon(Icons.Default.Share, s.share, tint = MaterialTheme.colorScheme.onSurface)
                         }
                     }
                 }
@@ -1223,8 +1223,8 @@ fun CompanyDailyAttendanceScreen(
                                             val meta = CompanyAttendanceHelpers.parseMeta(rec.note)
                                             Surface(
                                                 shape = RoundedCornerShape(9.dp),
-                                                color = NeutralPillBg,
-                                                border = BorderStroke(0.8.dp, NeutralBorder),
+                                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline),
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Row(
@@ -1238,7 +1238,7 @@ fun CompanyDailyAttendanceScreen(
                                                             meta.shiftLabel.isNotBlank() -> meta.shiftLabel
                                                             else -> "Shift #${meta.shiftNo}"
                                                         }
-                                                        Text(shiftTitle, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = InkDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        Text(shiftTitle, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                         val details = listOfNotNull(
                                                             meta.checkIn.takeIf { it.isNotBlank() }?.let { "In $it" },
                                                             meta.checkOut.takeIf { it.isNotBlank() }?.let { "Out $it" },
@@ -1252,7 +1252,7 @@ fun CompanyDailyAttendanceScreen(
                                                             Text(
                                                                 details,
                                                                 fontSize = 11.sp,
-                                                                color = if (meta.lateMinutes > 0) AmberWarn else InkSubtle,
+                                                                color = if (meta.lateMinutes > 0) AmberWarn else MaterialTheme.colorScheme.onSurfaceVariant,
                                                                 maxLines = 2,
                                                                 overflow = TextOverflow.Ellipsis
                                                             )
@@ -1330,18 +1330,18 @@ fun CompanyDailyAttendanceScreen(
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(activePeriodLabel, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${overallSummary.totalShiftsWorked} ${s.shiftsWorked} • ${scopedEmployees.size} ${s.translateTerm(terms.partyPlural)}", fontSize = 11.5.sp, color = InkSubtle)
+                                    Text("${overallSummary.totalShiftsWorked} ${s.shiftsWorked} • ${scopedEmployees.size} ${s.translateTerm(terms.partyPlural)}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 StatusBadge("${overallSummary.attendancePercent}%", BrandBlueDark, BrandBlueSoft)
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                MiniMetric(s.shiftsWorked, overallSummary.totalShiftsWorked.toString(), BrandBlue)
+                                MiniMetric(s.shiftsWorked, overallSummary.totalShiftsWorked.toString(), MaterialTheme.colorScheme.primary)
                                 MiniMetric(s.present, overallSummary.presentDays.toString(), EmeraldPay)
                                 MiniMetric(s.late, overallSummary.lateDays.toString(), AmberWarn)
-                                MiniMetric(s.halfDay, overallSummary.halfDays.toString(), Color(0xFF0369A1))
-                                MiniMetric(s.leave, overallSummary.leaveDays.toString(), Color(0xFF7C3AED))
+                                MiniMetric(s.halfDay, overallSummary.halfDays.toString(), Color(0xFF0284C7))
+                                MiniMetric(s.leave, overallSummary.leaveDays.toString(), Color(0xFF8B5CF6))
                                 MiniMetric(s.absent, overallSummary.absentDays.toString(), RoseDanger)
-                                MiniMetric("OT", "${CompanyAttendanceHelpers.formatHours(overallSummary.totalOtHours)}h", InkDark)
+                                MiniMetric("OT", "${CompanyAttendanceHelpers.formatHours(overallSummary.totalOtHours)}h", MaterialTheme.colorScheme.onSurface)
                             }
 
                             // Primary Bulk Excel + Share Row
@@ -1497,7 +1497,7 @@ fun CompanyDailyAttendanceScreen(
                                 MiniMetric("½", sum.halfDays.toString(), Color(0xFF0369A1))
                                 MiniMetric("Lv", sum.leaveDays.toString(), Color(0xFF7C3AED))
                                 MiniMetric("A", sum.absentDays.toString(), RoseDanger)
-                                MiniMetric("OT", "${CompanyAttendanceHelpers.formatHours(sum.totalOtHours)}h", InkDark)
+                                MiniMetric("OT", "${CompanyAttendanceHelpers.formatHours(sum.totalOtHours)}h", MaterialTheme.colorScheme.onSurface)
                             }
                             if (sum.totalWorkedMinutes > 0 || sum.totalLateMinutes > 0) {
                                 val extraMeta = listOfNotNull(
@@ -1624,9 +1624,9 @@ fun CompanyDailyAttendanceScreen(
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     // Auto-Calculate Toggle + Live Preview Banner
                     Surface(
-                        color = if (autoCalcEnabled) BrandBlueSoft else NeutralPillBg,
+                        color = if (autoCalcEnabled) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surfaceVariant,
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, if (autoCalcEnabled) BrandBlue.copy(alpha = 0.3f) else NeutralBorder),
+                        border = BorderStroke(1.dp, if (autoCalcEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outline),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1636,12 +1636,12 @@ fun CompanyDailyAttendanceScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(Modifier.weight(1f)) {
-                                    Text("Auto-Calculate Shift, Status & OT", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = InkDark)
+                                    Text("Auto-Calculate Shift, Status & OT", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
                                     Text(
                                         if (autoCalcEnabled) "${CompanyAttendanceHelpers.statusShortLabel(liveEval.status)} • ${liveEval.summaryReason}"
                                         else "Manual status & OT override active",
                                         fontSize = 11.sp,
-                                        color = if (autoCalcEnabled) BrandBlueDark else InkSubtle
+                                        color = if (autoCalcEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 Switch(
@@ -2635,31 +2635,33 @@ fun CompanyEmployeesScreen(
                                     Surface(
                                         onClick = { qrPreviewEmployee = emp },
                                         shape = RoundedCornerShape(9.dp),
-                                        color = NeutralPillBg,
-                                        border = BorderStroke(1.dp, NeutralBorder),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                         modifier = Modifier.weight(1f).height(34.dp)
                                     ) {
-                                        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Default.QrCode2, null, tint = InkDark, modifier = Modifier.size(15.dp))
+                                        Row(Modifier.fillMaxSize().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Default.QrCode2, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(15.dp))
                                             Spacer(Modifier.width(5.dp))
-                                            Text(s.employeeQrCode, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = InkDark)
+                                            Text(s.employeeQrCode, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                     Surface(
                                         onClick = { faceEnrollEmployee = emp },
                                         shape = RoundedCornerShape(9.dp),
-                                        color = if (hasFaceId) EmeraldBg else NeutralPillBg,
-                                        border = BorderStroke(1.dp, if (hasFaceId) EmeraldPay.copy(alpha = 0.45f) else NeutralBorder),
+                                        color = if (hasFaceId) EmeraldPay.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
+                                        border = BorderStroke(1.dp, if (hasFaceId) EmeraldPay.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline),
                                         modifier = Modifier.weight(1f).height(34.dp)
                                     ) {
-                                        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Default.Face, null, tint = if (hasFaceId) EmeraldPay else InkDark, modifier = Modifier.size(15.dp))
+                                        Row(Modifier.fillMaxSize().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Default.Face, null, tint = if (hasFaceId) EmeraldPay else MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(15.dp))
                                             Spacer(Modifier.width(5.dp))
                                             Text(
                                                 if (hasFaceId) s.faceIdEnrolled else s.enrollFaceId,
                                                 fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = if (hasFaceId) EmeraldPay else InkDark
+                                                color = if (hasFaceId) EmeraldPay else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }

@@ -311,9 +311,10 @@ export const BillsReturnsView: React.FC<Props> = ({
               <label className="label">Reason</label>
               <input className="input" value={returnReason} onChange={(e) => setReturnReason(e.target.value)} />
             </div>
-            <div className="grid-2">
+            <div className="col" style={{ gap: 8, marginTop: 4 }}>
               <button
                 className="btn btn-primary"
+                style={{ width: '100%', minHeight: 44 }}
                 disabled={busy}
                 onClick={async () => {
                   setBusy(true);
@@ -326,10 +327,11 @@ export const BillsReturnsView: React.FC<Props> = ({
                   }
                 }}
               >
-                Refund &amp; Restore Stock
+                <RotateCcw size={15} /> Refund &amp; Restore Stock
               </button>
               <button
                 className="btn btn-rose"
+                style={{ width: '100%', minHeight: 44 }}
                 disabled={busy}
                 onClick={async () => {
                   setBusy(true);
@@ -347,7 +349,7 @@ export const BillsReturnsView: React.FC<Props> = ({
                   }
                 }}
               >
-                Cancel / Delete Bill &amp; Restore Stock
+                <X size={15} /> Cancel / Delete Bill &amp; Restore Stock
               </button>
             </div>
           </div>

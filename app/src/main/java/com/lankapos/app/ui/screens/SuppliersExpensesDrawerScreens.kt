@@ -538,9 +538,9 @@ fun SuppliersAndPurchasesScreen(
                                     Text("${Money.format(po.totalCents, cur)} • ${Money.formatDate(po.createdAt)}", style = MaterialTheme.typography.labelSmall, color = InkMuted, fontWeight = FontWeight.SemiBold)
                                     // Itemized preview right on the card!
                                     Surface(
-                                        color = NeutralPillBg,
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
                                         shape = RoundedCornerShape(8.dp),
-                                        border = BorderStroke(0.7.dp, NeutralBorder),
+                                        border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outline),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Row(
@@ -548,16 +548,16 @@ fun SuppliersAndPurchasesScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            Icon(Icons.Default.Inventory2, null, tint = BrandBlue, modifier = Modifier.size(14.dp))
-                                            Text(itemsPreview, fontSize = 11.5.sp, color = InkDark, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                            Icon(Icons.Default.ChevronRight, null, tint = InkSubtle, modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Default.Inventory2, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                                            Text(itemsPreview, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                            Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                                         }
                                     }
                                     if (po.outstandingCents > 0L) {
                                         Text("${s.balanceDue}: ${Money.format(po.outstandingCents, cur)}", style = MaterialTheme.typography.labelSmall, color = AmberWarn, fontWeight = FontWeight.Bold)
                                     }
                                     if (po.notes.isNotBlank()) {
-                                        Text(po.notes, style = MaterialTheme.typography.labelSmall, color = InkSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(po.notes, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                                         item {
@@ -636,20 +636,20 @@ fun SuppliersAndPurchasesScreen(
                             Text(po.purchaseNumber, fontWeight = FontWeight.ExtraBold)
                             StatusBadge(po.status, stFg, stBg)
                         }
-                        Text("${po.supplierName} • ${Money.formatDateTime(po.createdAt, shop.timeZone)}", fontSize = 12.sp, color = InkSubtle)
+                        Text("${po.supplierName} • ${Money.formatDateTime(po.createdAt, shop.timeZone)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
                 text = {
                     Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Items (${poLines.size})", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = InkDark)
+                        Text("Items (${poLines.size})", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
                         if (poLines.isEmpty()) {
-                            Text("No item rows linked to this order.", fontSize = 12.sp, color = InkSubtle)
+                            Text("No item rows linked to this order.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {
                             poLines.forEachIndexed { idx, line ->
                                 Surface(
-                                    color = NeutralPillBg,
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
                                     shape = RoundedCornerShape(9.dp),
-                                    border = BorderStroke(0.8.dp, NeutralBorder),
+                                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(

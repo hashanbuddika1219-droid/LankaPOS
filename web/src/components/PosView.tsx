@@ -690,7 +690,7 @@ export const PosView: React.FC<Props> = ({
           <div className="divider" style={{ margin: '10px 0' }} />
           <div className="row-between" style={{ alignItems: 'center' }}>
             <span style={{ fontSize: 16, fontWeight: 800 }}>{strings.total}</span>
-            <span className="tnum" style={{ fontSize: 24, fontWeight: 900, color: '#1e3a8a' }}>
+            <span className="tnum" style={{ fontSize: 24, fontWeight: 900, color: 'var(--blue)' }}>
               {formatMoney(grandTotalCents, cur)}
             </span>
           </div>

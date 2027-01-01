@@ -173,18 +173,20 @@ export const BarcodePrintView: React.FC<Props> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 10,
+          flexWrap: 'wrap',
+          gap: 8,
           padding: '10px 13px',
           borderRadius: 12,
           cursor: 'pointer',
-          background: printerWorkMode === 'LABEL' ? '#fffbeb' : '#eff6ff',
-          border: `1px solid ${printerWorkMode === 'LABEL' ? '#f59e0b' : '#93c5fd'}`,
-          color: printerWorkMode === 'LABEL' ? '#b45309' : '#1d4ed8',
+          background: printerWorkMode === 'LABEL' ? 'var(--amber-bg)' : 'var(--blue-soft)',
+          border: `1px solid ${printerWorkMode === 'LABEL' ? 'var(--amber)' : 'var(--blue-tint)'}`,
+          color: printerWorkMode === 'LABEL' ? 'var(--amber)' : 'var(--blue)',
           fontWeight: 800,
           fontSize: 13,
+          textAlign: 'left',
         }}
       >
-        <span>
+        <span style={{ flex: '1 1 180px' }}>
           {printerWorkMode === 'LABEL'
             ? `🏷️ Label Mode (${effectiveDims.displayLabel} • XP-365B / TSPL)`
             : `🧾 Receipt Mode (${shop.paperWidthMm === 80 ? '80mm 2-Up' : '58mm'} Roll)`}
@@ -196,9 +198,10 @@ export const BarcodePrintView: React.FC<Props> = ({
             gap: 4,
             background: printerWorkMode === 'LABEL' ? '#d97706' : '#2563eb',
             color: '#fff',
-            padding: '4px 10px',
+            padding: '5px 11px',
             borderRadius: 999,
             fontSize: 11.5,
+            flexShrink: 0,
           }}
         >
           <ArrowLeftRight size={13} /> {printerWorkMode === 'LABEL' ? 'Switch → Bill' : 'Switch → Label'}
@@ -215,8 +218,8 @@ export const BarcodePrintView: React.FC<Props> = ({
         </div>
 
         {/* Arrow Dropdown Size Selector + Persistent Save Button */}
-        <div className="row" style={{ gap: 8, alignItems: 'flex-end' }}>
-          <div style={{ flex: 1 }}>
+        <div className="row" style={{ gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+          <div style={{ flex: '1 1 210px', minWidth: 0 }}>
             <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--text-subtle)', marginBottom: 4 }}>
               Sticker / Label Size (▼ තෝරන්න)
             </label>
@@ -224,11 +227,11 @@ export const BarcodePrintView: React.FC<Props> = ({
               className="select"
               value={opts.preset}
               onChange={(e) => setOpts((o) => ({ ...o, preset: e.target.value as BarcodeLabelPreset }))}
-              style={{ width: '100%', fontWeight: 700 }}
+              style={{ width: '100%', fontWeight: 700, textOverflow: 'ellipsis' }}
             >
               {BARCODE_SIZE_OPTIONS.map((sz) => (
                 <option key={sz.id} value={sz.id}>
-                  {sz.id === 'AUTO' ? `Auto (${autoResolvedLabel})` : sz.label} — {sz.subtitle}
+                  {sz.id === 'AUTO' ? `Auto (${autoResolvedLabel})` : `${sz.label} (${sz.subtitle})`}
                 </option>
               ))}
             </select>
@@ -239,10 +242,10 @@ export const BarcodePrintView: React.FC<Props> = ({
             onClick={() => handleSaveOpts(false)}
             style={{
               height: 42,
-              whiteSpace: 'nowrap',
-              borderColor: hasUnsaved ? undefined : '#10b981',
-              color: hasUnsaved ? '#fff' : '#059669',
-              background: hasUnsaved ? undefined : '#ecfdf5',
+              flexShrink: 0,
+              borderColor: hasUnsaved ? undefined : 'var(--emerald)',
+              color: hasUnsaved ? '#fff' : 'var(--emerald)',
+              background: hasUnsaved ? undefined : 'var(--emerald-bg)',
             }}
           >
             {hasUnsaved ? <Save size={15} /> : <Check size={15} />}
@@ -253,7 +256,7 @@ export const BarcodePrintView: React.FC<Props> = ({
         {/* Custom Width × Height (mm) Inputs when CUSTOM is chosen */}
         {opts.preset === 'CUSTOM' && (
           <div className="row" style={{ gap: 8 }}>
-            <div style={{ flex: 1 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
               <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: 'var(--text-subtle)', marginBottom: 3 }}>
                 Width (20–80 mm)
               </label>
@@ -273,7 +276,7 @@ export const BarcodePrintView: React.FC<Props> = ({
                 }}
               />
             </div>
-            <div style={{ flex: 1 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
               <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: 'var(--text-subtle)', marginBottom: 3 }}>
                 Height (12–60 mm)
               </label>
@@ -303,7 +306,8 @@ export const BarcodePrintView: React.FC<Props> = ({
               aspectRatio: `${previewAspect}`,
               margin: '4px auto',
               width: '100%',
-              background: '#fff',
+              background: '#ffffff',
+              color: '#0f172a',
               border: '1.5px dashed #cbd5e1',
               borderRadius: 12,
               padding: ultraCompactPreview ? '6px 10px' : compactPreview ? '8px 10px' : '10px 12px',
@@ -336,6 +340,7 @@ export const BarcodePrintView: React.FC<Props> = ({
               style={{
                 fontSize: ultraCompactPreview ? (opts.showShopName ? 11 : 12) : compactPreview ? 12.5 : 13.5,
                 fontWeight: 800,
+                color: '#0f172a',
                 maxWidth: '100%',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
@@ -354,12 +359,12 @@ export const BarcodePrintView: React.FC<Props> = ({
               }}
             />
             {opts.showCodeText && (
-              <div style={{ fontSize: ultraCompactPreview ? 9.5 : 11, fontFamily: 'monospace', color: '#334155' }}>
+              <div style={{ fontSize: ultraCompactPreview ? 9.5 : 11, fontFamily: 'monospace', color: '#334155', fontWeight: 600 }}>
                 {previewCode}
               </div>
             )}
             {opts.showPrice && (
-              <div style={{ fontSize: ultraCompactPreview ? 12 : compactPreview ? 13.5 : 15, fontWeight: 800 }}>
+              <div style={{ fontSize: ultraCompactPreview ? 12 : compactPreview ? 13.5 : 15, fontWeight: 900, color: '#0f172a' }}>
                 {formatMoney(previewProd.sellingPriceCents, shop.currency)}
                 {opts.showUnit && previewProd.unit ? ` / ${previewProd.unit}` : ''}
               </div>
@@ -367,7 +372,7 @@ export const BarcodePrintView: React.FC<Props> = ({
           </div>
         )}
 
-        <div className="chip-bar">
+        <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
           <button className={`chip ${opts.showShopName ? 'active' : ''}`} onClick={() => setOpts((o) => ({ ...o, showShopName: !o.showShopName }))}>
             Shop Name
           </button>
@@ -470,7 +475,7 @@ export const BarcodePrintView: React.FC<Props> = ({
           ))}
         </div>
 
-        <div className="chip-bar">
+        <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
           <button
             className="btn btn-outline btn-sm"
             onClick={() => {
@@ -478,7 +483,7 @@ export const BarcodePrintView: React.FC<Props> = ({
               onNotify(`Added +1 label for ${activeProducts.length} items in ${selectedCat}`);
             }}
           >
-            <CheckSquare size={14} /> +1 All in {selectedCat}
+            <CheckSquare size={14} /> +1 All ({selectedCat})
           </button>
           <button
             className="btn btn-outline btn-sm"
@@ -500,19 +505,19 @@ export const BarcodePrintView: React.FC<Props> = ({
             className="btn btn-outline btn-sm"
             onClick={() => onGenerateMissingInCategory(selectedCat)}
           >
-            <Sparkles size={14} /> Auto-Gen Missing Barcodes
+            <Sparkles size={14} /> Auto-Gen Missing
           </button>
         </div>
       </div>
 
       {/* Product Rows with Quantity Stepper */}
-      <div className="col" style={{ gap: 8 }}>
-        {activeProducts.length === 0 ? (
-          <div className="card" style={{ textAlign: 'center', padding: 28, color: 'var(--text-subtle)' }}>
-            No products in <strong>{selectedCat}</strong>. Add items in Inventory first.
-          </div>
-        ) : (
-          activeProducts.map((p) => {
+      {activeProducts.length === 0 ? (
+        <div className="card" style={{ textAlign: 'center', padding: 28, color: 'var(--text-subtle)' }}>
+          No products in <strong>{selectedCat}</strong>. Add items in Inventory first.
+        </div>
+      ) : (
+        <div className="desktop-card-grid">
+          {activeProducts.map((p) => {
             const qty = queue[p.id]?.copies || 0;
             const code = p.barcode.trim() || queue[p.id]?.barcodeValue || '';
             return (
@@ -590,9 +595,9 @@ export const BarcodePrintView: React.FC<Props> = ({
                 </div>
               </div>
             );
-          })
-        )}
-      </div>
+          })}
+        </div>
+      )}
     </div>
   );
 };

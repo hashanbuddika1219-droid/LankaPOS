@@ -1,19 +1,19 @@
 {
   "app": "ZELVO",
-  "version": "1.18.7",
-  "versionCode": 41,
-  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.7/ZELVO.apk",
+  "version": "1.18.8",
+  "versionCode": 42,
+  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.8/ZELVO.apk",
   "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
-  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.7",
-  "notes": "v1.18.7: Complete Premium Desktop & Mobile Web UI alignment (full-width workspace with zero sidebar gap, sticky desktop topbar, on-demand desktop Camera Scan toggle so USB barcode & catalog fill POS, full-height sticky order dock, executive 2-column Dashboard + 4-column KPI bar, 3-column categorized More Hub, multi-column Inventory/Customers/Bills/Admin grids, business-category-gated More items) plus matching zero-data-loss Android APK v1.18.7.",
+  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.8",
+  "notes": "v1.18.8: Complete Dark/Light Mode contrast & zero-clipping UI polish across Web/Desktop & Android APK — fixed Return/Cancel modal button overflow, global safe button wrapping, Dark Mode white-sticker Barcode preview ink, wrapping Barcode size & batch-action bar, Android Dark Mode invisible text (Reports WhatsApp/Filters/P&L/Z-Report/Tax, POS Clear/Payment Summary, Suppliers PO items, Attendance Date/Share/OT/QR).",
   "adminRelease": {
     "app": "ZELVO",
-    "version": "1.18.7",
-    "versionCode": 41,
+    "version": "1.18.8",
+    "versionCode": 42,
     "adminOnly": false,
-    "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.7/ZELVO.apk",
+    "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.8/ZELVO.apk",
     "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
-    "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.7",
-    "notes": "v1.18.7: Complete Premium Desktop & Mobile Web UI alignment plus matching zero-data-loss Android APK v1.18.7 (includes all Owner Admin shop removal & Unused filter features)."
+    "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.8",
+    "notes": "v1.18.8: Complete Dark/Light Mode contrast & zero-clipping UI polish across Web/Desktop & Android APK (100% zero data loss)."
   }
 }

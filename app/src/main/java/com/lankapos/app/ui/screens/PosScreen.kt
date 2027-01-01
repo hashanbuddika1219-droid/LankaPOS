@@ -342,7 +342,7 @@ fun PosScreen(
                                         },
                                         modifier = Modifier.size(38.dp)
                                     ) {
-                                        Icon(Icons.Default.DeleteSweep, "Clear Order", tint = InkDark, modifier = Modifier.size(22.dp))
+                                        Icon(Icons.Default.DeleteSweep, "Clear Order", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
                                     }
                                 }
                             }
@@ -1276,7 +1276,7 @@ private fun ActiveOrderItemRow(
                 modifier = Modifier
                     .size(38.dp)
                     .background(
-                        if (highlighted) BrandBlueTint else MaterialTheme.colorScheme.surface,
+                        if (highlighted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                         RoundedCornerShape(11.dp)
                     ),
                 contentAlignment = Alignment.Center
@@ -1284,7 +1284,7 @@ private fun ActiveOrderItemRow(
                 Icon(
                     Icons.Default.Inventory2,
                     contentDescription = null,
-                    tint = if (highlighted) BrandBlue else InkDark,
+                    tint = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -1308,7 +1308,7 @@ private fun ActiveOrderItemRow(
                     text = priceSummary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (highlighted) BrandBlueDark else InkMuted,
+                    color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
                 )
             }
@@ -1521,9 +1521,9 @@ private fun PaymentSettlementDialog(
 
                     // Soft Tinted Order Summary Card (Subtotal / Discount / Total)
                     Surface(
-                        color = BrandBlueSoft,
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
                         shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, BrandBlueTint),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -1531,12 +1531,12 @@ private fun PaymentSettlementDialog(
                             verticalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(s.subtotal, fontSize = 14.sp, color = InkMuted)
+                                Text(s.subtotal, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(
                                     Money.format(cart.subtotalCents, cur),
                                     fontSize = 14.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = InkDark,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
                                 )
                             }
@@ -1550,20 +1550,20 @@ private fun PaymentSettlementDialog(
                                 Text(
                                     if (canApplyDiscount) "${s.discount} (tap to edit)" else s.discount,
                                     fontSize = 14.sp,
-                                    color = if (canApplyDiscount) BrandBlue else InkMuted
+                                    color = if (canApplyDiscount) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
                                     if (totalDiscCents > 0L) "-${Money.format(totalDiscCents, cur)}" else Money.format(0L, cur),
                                     fontSize = 14.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (totalDiscCents > 0L) EmeraldPay else InkDark,
+                                    color = if (totalDiscCents > 0L) EmeraldPay else MaterialTheme.colorScheme.onSurface,
                                     style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
                                 )
                             }
                             if (taxCents > 0L) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Tax (${shop.taxRate}%)", fontSize = 14.sp, color = InkMuted)
-                                    Text(Money.format(taxCents, cur), fontSize = 14.5.sp, color = InkDark)
+                                    Text("Tax (${shop.taxRate}%)", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(Money.format(taxCents, cur), fontSize = 14.5.sp, color = MaterialTheme.colorScheme.onSurface)
                                 }
                             }
                             if (cart.exchangeCreditCents > 0L) {
@@ -1572,18 +1572,18 @@ private fun PaymentSettlementDialog(
                                     Text("-${Money.format(cart.exchangeCreditCents, cur)}", fontSize = 14.5.sp, color = EmeraldPay, fontWeight = FontWeight.Bold)
                                 }
                             }
-                            HorizontalDivider(color = BrandBlueTint, modifier = Modifier.padding(vertical = 2.dp))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(vertical = 2.dp))
                             Row(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(s.total, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = InkDark)
+                                Text(s.total, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                                 Text(
                                     Money.format(total, cur),
                                     fontSize = 24.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = BrandBlueDark,
+                                    color = MaterialTheme.colorScheme.primary,
                                     style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum")
                                 )
                             }

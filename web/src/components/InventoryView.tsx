@@ -419,9 +419,9 @@ export const InventoryView: React.FC<Props> = ({
                     <button
                       className="btn btn-outline btn-sm"
                       style={{
-                        color: p.isFavorite ? '#d97706' : 'var(--text-muted)',
-                        borderColor: p.isFavorite ? '#fde68a' : undefined,
-                        background: p.isFavorite ? '#fffbeb' : undefined,
+                        color: p.isFavorite ? 'var(--amber)' : 'var(--text-muted)',
+                        borderColor: p.isFavorite ? 'var(--amber)' : undefined,
+                        background: p.isFavorite ? 'var(--amber-bg)' : undefined,
                       }}
                       onClick={() => onSaveProduct({ ...p, isFavorite: !p.isFavorite })}
                     >

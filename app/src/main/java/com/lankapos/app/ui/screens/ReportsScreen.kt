@@ -684,16 +684,18 @@ fun ReportsScreen(
                             Surface(
                                 onClick = { showFilters = !showFilters },
                                 shape = RoundedCornerShape(999.dp),
-                                color = if (activeFilterCount > 0 || showFilters) BrandBlueSoft else NeutralPillBg,
-                                border = BorderStroke(1.dp, if (activeFilterCount > 0 || showFilters) BrandBlue else NeutralBorder)
+                                color = if (activeFilterCount > 0 || showFilters) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, if (activeFilterCount > 0 || showFilters) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)
                             ) {
                                 Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(Icons.Default.FilterList, null, tint = if (activeFilterCount > 0) BrandBlue else InkMuted, modifier = Modifier.size(14.dp))
+                                    Icon(Icons.Default.FilterList, null, tint = if (activeFilterCount > 0 || showFilters) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
                                     Text(
                                         if (activeFilterCount > 0) "${s.filters} ($activeFilterCount)" else s.filters,
-                                        color = if (activeFilterCount > 0) BrandBlueDark else InkMuted,
+                                        color = if (activeFilterCount > 0 || showFilters) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                         fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
@@ -711,31 +713,31 @@ fun ReportsScreen(
                             OutlinedButton(
                                 onClick = { openDatePicker(singleDayMs) { singleDayMs = startOfDay(it); filterMode = DateFilterMode.SINGLE_DAY } },
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text(if (filterMode == DateFilterMode.SINGLE_DAY) dateFmt.format(Date(singleDayMs)) else "Day", fontSize = 11.5.sp, maxLines = 1)
+                                Text(if (filterMode == DateFilterMode.SINGLE_DAY) dateFmt.format(Date(singleDayMs)) else "Day", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             OutlinedButton(
                                 onClick = { openDatePicker(rangeFromMs) { rangeFromMs = startOfDay(it); filterMode = DateFilterMode.CUSTOM_RANGE } },
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("${s.fromDate}: ${dateFmt.format(Date(rangeFromMs)).take(6)}", fontSize = 11.sp, maxLines = 1)
+                                Text("${s.fromDate}: ${dateFmt.format(Date(rangeFromMs)).take(6)}", fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             OutlinedButton(
                                 onClick = { openDatePicker(rangeToMs) { rangeToMs = endOfDay(it); filterMode = DateFilterMode.CUSTOM_RANGE } },
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("${s.toDate}: ${dateFmt.format(Date(rangeToMs)).take(6)}", fontSize = 11.sp, maxLines = 1)
+                                Text("${s.toDate}: ${dateFmt.format(Date(rangeToMs)).take(6)}", fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
 
                         if (showFilters) {
-                            HorizontalDivider(color = NeutralBorder)
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Box(Modifier.weight(1f)) {
                                     PosDropdownField(s.category, selectedCategory, categoryOptions, onSelect = { selectedCategory = it.value })
@@ -786,34 +788,34 @@ fun ReportsScreen(
                         onClick = { exportActivePdf() },
                         colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
                         shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Default.PictureAsPdf, null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.PictureAsPdf, null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(s.exportPdf, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(s.exportPdf, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                     Button(
                         onClick = { exportActiveExcel() },
                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldPay, contentColor = Color.White),
                         shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Default.TableChart, null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.TableChart, null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(s.exportExcel, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(s.exportExcel, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                     OutlinedButton(
                         onClick = { shareActiveWhatsApp() },
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, NeutralBorder),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Default.Share, null, tint = EmeraldPay, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Share, null, tint = EmeraldPay, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(s.whatsapp, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = InkDark, maxLines = 1)
+                        Text(s.whatsapp, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -824,7 +826,7 @@ fun ReportsScreen(
                     val cr = bundle.categoryReport
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ReportKpiTile("Net Sales", Money.format(cr.netRevenueCents, cur), "${cr.billsCount} bills", BrandBlue, Modifier.weight(1f))
+                            ReportKpiTile("Net Sales", Money.format(cr.netRevenueCents, cur), "${cr.billsCount} bills", MaterialTheme.colorScheme.primary, Modifier.weight(1f))
                             ReportKpiTile("Discounts", Money.format(bundle.totalDiscountCents, cur), "Returns: ${Money.formatPlain(bundle.totalReturnedCents)}", AmberWarn, Modifier.weight(1f))
                         }
                     }
@@ -845,13 +847,13 @@ fun ReportsScreen(
                                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                                 Text("${row.category} (${String.format(Locale.US, "%.1f%%", row.sharePercent)})", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                                Text(Money.format(row.revenueCents, cur), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = BrandBlueDark)
+                                                Text(Money.format(row.revenueCents, cur), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
                                             }
                                             LinearProgressIndicator(
                                                 progress = { (row.revenueCents.toFloat() / maxRev.toFloat()).coerceIn(0.03f, 1f) },
                                                 modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
                                                 color = CategoryPalette[idx % CategoryPalette.size],
-                                                trackColor = NeutralPillBg
+                                                trackColor = MaterialTheme.colorScheme.surfaceVariant
                                             )
                                         }
                                     }
@@ -869,11 +871,11 @@ fun ReportsScreen(
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                             Column(Modifier.weight(1f)) {
                                                 Text(st.staffName, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                                Text("${st.billsCount} bills • Avg ${Money.format(st.avgBillCents, cur)} • Voids: ${st.voidedCount}", fontSize = 11.sp, color = InkSubtle)
+                                                Text("${st.billsCount} bills • Avg ${Money.format(st.avgBillCents, cur)} • Voids: ${st.voidedCount}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             }
-                                            Text(Money.format(st.netSalesCents, cur), fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = BrandBlueDark)
+                                            Text(Money.format(st.netSalesCents, cur), fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
                                         }
-                                        HorizontalDivider(color = NeutralBorder.copy(alpha = 0.6f))
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                     }
                                 }
                             }
@@ -884,16 +886,16 @@ fun ReportsScreen(
                         Text("Item-Wise Sales (${bundle.itemSales.size})", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
                     }
                     if (bundle.itemSales.isEmpty()) {
-                        item { PosCard { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { Text("No sales in selected period", color = InkSubtle) } } }
+                        item { PosCard { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { Text("No sales in selected period", color = MaterialTheme.colorScheme.onSurfaceVariant) } } }
                     } else {
                         items(bundle.itemSales.take(50), key = { it.productId.ifBlank { it.name } }) { item ->
                             PosCard {
                                 Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text(item.name, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("${item.category} • Qty ${Money.formatQty(item.qtySold)} ${item.unit} • Profit ${Money.format(item.profitCents, cur)}", fontSize = 11.5.sp, color = InkSubtle)
+                                        Text("${item.category} • Qty ${Money.formatQty(item.qtySold)} ${item.unit} • Profit ${Money.format(item.profitCents, cur)}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    Text(Money.format(item.revenueCents, cur), fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp, color = BrandBlueDark)
+                                    Text(Money.format(item.revenueCents, cur), fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp, color = MaterialTheme.colorScheme.primary)
                                 }
                             }
                         }
@@ -1023,8 +1025,8 @@ fun ReportsScreen(
                                 ReportLineRow("Cash In (+)", Money.format(z.totalCashInCents, cur), EmeraldPay)
                                 ReportLineRow("Cash Out (-)", "-${Money.format(z.totalCashOutCents, cur)}", RoseDanger)
                                 ReportLineRow("Refunds (-)", "-${Money.format(z.totalRefundCents, cur)}", RoseDanger)
-                                HorizontalDivider(color = NeutralBorder)
-                                ReportLineRow("Expected Drawer Cash", Money.format(z.totalExpectedCashCents, cur), BrandBlueDark, bold = true)
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                ReportLineRow("Expected Drawer Cash", Money.format(z.totalExpectedCashCents, cur), MaterialTheme.colorScheme.primary, bold = true)
                             }
                         }
                     }
@@ -1035,10 +1037,10 @@ fun ReportsScreen(
                             PosCard {
                                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("${sn.cashierName} • ${Money.formatDateTime(sn.openedAt, shop.timeZone)}", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                                        Text("${sn.cashierName} • ${Money.formatDateTime(sn.openedAt, shop.timeZone)}", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         NeutralBadge(sn.status)
                                     }
-                                    Text("Open ${Money.format(sn.openingCashCents, cur)} • Expected ${Money.format(exp, cur)} • Variance ${Money.format(sn.varianceCents, cur)}", fontSize = 11.5.sp, color = InkSubtle)
+                                    Text("Open ${Money.format(sn.openingCashCents, cur)} • Expected ${Money.format(exp, cur)} • Variance ${Money.format(sn.varianceCents, cur)}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
@@ -1049,7 +1051,7 @@ fun ReportsScreen(
                     val tx = bundle.taxSummary
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ReportKpiTile("Tax / VAT Collected", Money.format(tx.totalTaxCollectedCents, cur), "${tx.taxableBillsCount} taxed bills", BrandBlue, Modifier.weight(1f))
+                            ReportKpiTile("Tax / VAT Collected", Money.format(tx.totalTaxCollectedCents, cur), "${tx.taxableBillsCount} taxed bills", MaterialTheme.colorScheme.primary, Modifier.weight(1f))
                             ReportKpiTile("Taxable Sales", Money.format(tx.taxableSalesExTaxCents, cur), "Eff. ${String.format(Locale.US, "%.2f%%", tx.effectiveTaxPercent)}", EmeraldPay, Modifier.weight(1f))
                         }
                     }
@@ -1059,7 +1061,7 @@ fun ReportsScreen(
                                 Text("Tax / VAT Summary", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
                                 ReportLineRow("Shop Tax Rate", "${tx.taxRatePercent}%")
                                 ReportLineRow("Taxable Sales (Ex-Tax)", Money.format(tx.taxableSalesExTaxCents, cur))
-                                ReportLineRow("Total Tax / VAT", Money.format(tx.totalTaxCollectedCents, cur), BrandBlueDark, bold = true)
+                                ReportLineRow("Total Tax / VAT", Money.format(tx.totalTaxCollectedCents, cur), MaterialTheme.colorScheme.primary, bold = true)
                                 ReportLineRow("Gross Sales (Incl. Tax)", Money.format(tx.grossSalesInclTaxCents, cur))
                             }
                         }
@@ -1071,9 +1073,9 @@ fun ReportsScreen(
                                 Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text(sl.invoiceNumber, fontWeight = FontWeight.Bold)
-                                        Text("${Money.formatDate(sl.createdAt)} • Total ${Money.format(sl.grandTotalCents, cur)}", fontSize = 11.5.sp, color = InkSubtle)
+                                        Text("${Money.formatDate(sl.createdAt)} • Total ${Money.format(sl.grandTotalCents, cur)}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    Text(Money.format(sl.taxCents, cur), fontWeight = FontWeight.ExtraBold, color = BrandBlueDark)
+                                    Text(Money.format(sl.taxCents, cur), fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
                                 }
                             }
                         }
@@ -1095,11 +1097,11 @@ fun ReportsScreen(
                                 ReportLineRow("Gross Sales", Money.format(p.grossSalesCents, cur))
                                 ReportLineRow("Less: Discounts", "-${Money.format(p.totalDiscountCents, cur)}", AmberWarn)
                                 ReportLineRow("Less: Returns / Refunds", "-${Money.format(p.totalReturnedCents, cur)}", RoseDanger)
-                                ReportLineRow("Net Revenue (Ex-Tax)", Money.format(p.netRevenueExTaxCents, cur), BrandBlueDark, bold = true)
+                                ReportLineRow("Net Revenue (Ex-Tax)", Money.format(p.netRevenueExTaxCents, cur), MaterialTheme.colorScheme.primary, bold = true)
                                 ReportLineRow("Less: Cost of Goods (COGS)", "-${Money.format(p.cogsCents, cur)}")
                                 ReportLineRow("Gross Profit (${String.format(Locale.US, "%.1f%%", p.grossMarginPercent)})", Money.format(p.grossProfitCents, cur), EmeraldPay, bold = true)
                                 ReportLineRow("Less: Operating Expenses", "-${Money.format(p.totalExpensesCents, cur)}", RoseDanger)
-                                HorizontalDivider(color = NeutralBorder)
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 ReportLineRow("NET PROFIT", Money.format(p.netProfitCents, cur), if (p.netProfitCents >= 0) EmeraldPay else RoseDanger, bold = true)
                             }
                         }
@@ -1111,7 +1113,7 @@ fun ReportsScreen(
                                     Text("Expenses by Category", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
                                     p.expenseByCategory.forEach { e ->
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text("${e.category} (${e.count}) • ${String.format(Locale.US, "%.1f%%", e.sharePercent)}", fontSize = 12.5.sp)
+                                            Text("${e.category} (${e.count}) • ${String.format(Locale.US, "%.1f%%", e.sharePercent)}", fontSize = 12.5.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text(Money.format(e.totalCents, cur), fontWeight = FontWeight.Bold, color = RoseDanger)
                                         }
                                     }
@@ -1129,17 +1131,32 @@ fun ReportsScreen(
 private fun ReportKpiTile(label: String, value: String, sub: String, accent: Color, modifier: Modifier) {
     PosCard(modifier = modifier) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(label, fontSize = 11.sp, color = InkSubtle, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(value, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(sub, fontSize = 10.5.sp, color = InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sub, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
 @Composable
-private fun ReportLineRow(label: String, value: String, color: Color = InkDark, bold: Boolean = false) {
+private fun ReportLineRow(label: String, value: String, color: Color = Color.Unspecified, bold: Boolean = false) {
+    val resolvedValueColor = if (color == Color.Unspecified) MaterialTheme.colorScheme.onSurface else color
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text(label, fontSize = 12.5.sp, fontWeight = if (bold) FontWeight.ExtraBold else FontWeight.Medium, color = if (bold) InkDark else InkMuted)
-        Text(value, fontSize = 13.sp, fontWeight = if (bold) FontWeight.ExtraBold else FontWeight.SemiBold, color = color)
+        Text(
+            text = label,
+            fontSize = 12.5.sp,
+            fontWeight = if (bold) FontWeight.ExtraBold else FontWeight.Medium,
+            color = if (bold) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(end = 8.dp)
+        )
+        Text(
+            text = value,
+            fontSize = 13.sp,
+            fontWeight = if (bold) FontWeight.ExtraBold else FontWeight.SemiBold,
+            color = resolvedValueColor,
+            maxLines = 1
+        )
     }
 }

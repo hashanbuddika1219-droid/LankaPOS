@@ -637,13 +637,13 @@ fun BarcodePrintScreen(
                                         Surface(
                                             onClick = { customQtyTarget = p },
                                             shape = RoundedCornerShape(8.dp),
-                                            color = if (copies > 0) BrandBlueSoft else MaterialTheme.colorScheme.surfaceVariant,
-                                            border = BorderStroke(1.dp, if (copies > 0) BrandBlue else MaterialTheme.colorScheme.outline)
+                                            color = if (copies > 0) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                            border = BorderStroke(1.dp, if (copies > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)
                                         ) {
                                             Text(
                                                 text = "$copies",
                                                 fontWeight = FontWeight.ExtraBold,
-                                                color = if (copies > 0) BrandBlueDark else InkSubtle,
+                                                color = if (copies > 0) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                                             )
                                         }
