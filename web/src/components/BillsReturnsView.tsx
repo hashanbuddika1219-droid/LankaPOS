@@ -140,43 +140,45 @@ export const BillsReturnsView: React.FC<Props> = ({
           No matching bills found.
         </div>
       ) : (
-        filtered.slice(0, 120).map((sl) => (
-          <div key={sl.id} className="card col" style={{ gap: 6 }}>
-            <div className="row-between">
-              <strong style={{ fontSize: 15 }}>{sl.invoiceNumber}</strong>
-              <span className={`badge ${statusBadgeClass(sl.status)}`}>{sl.status}</span>
-            </div>
-            <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>
-              {sl.customerName || 'Walk-in'} • {formatDateTime(sl.createdAt)} • {sl.paymentMethod}
-            </div>
-            {sl.notes && <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{sl.notes}</div>}
-            <div className="row-between" style={{ flexWrap: 'wrap', marginTop: 2 }}>
-              <strong className="tnum" style={{ color: 'var(--blue)', fontSize: 16 }}>
-                {formatMoney(sl.grandTotalCents, cur)}
-              </strong>
-              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                <button className="btn btn-outline btn-sm" onClick={() => setPreviewSale(sl)}>
-                  <Eye size={13} /> Preview
-                </button>
-                <button className="btn btn-outline btn-sm" onClick={() => onPrintSale(sl)}>
-                  <Printer size={13} /> Print
-                </button>
-                <button className="btn btn-outline btn-sm" onClick={() => onShareSale(sl)}>
-                  <Share2 size={13} /> WhatsApp
-                </button>
-                {sl.status !== 'RETURNED' && sl.status !== 'CANCELLED' && (
-                  <button
-                    className="btn btn-outline btn-sm"
-                    style={{ color: 'var(--rose)' }}
-                    onClick={() => openReturnDialog(sl)}
-                  >
-                    <RotateCcw size={13} /> Return / Cancel
+        <div className="desktop-card-grid">
+          {filtered.slice(0, 120).map((sl) => (
+            <div key={sl.id} className="card col" style={{ gap: 6 }}>
+              <div className="row-between">
+                <strong style={{ fontSize: 15 }}>{sl.invoiceNumber}</strong>
+                <span className={`badge ${statusBadgeClass(sl.status)}`}>{sl.status}</span>
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>
+                {sl.customerName || 'Walk-in'} • {formatDateTime(sl.createdAt)} • {sl.paymentMethod}
+              </div>
+              {sl.notes && <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{sl.notes}</div>}
+              <div className="row-between" style={{ flexWrap: 'wrap', marginTop: 'auto', paddingTop: 4 }}>
+                <strong className="tnum" style={{ color: 'var(--blue)', fontSize: 16 }}>
+                  {formatMoney(sl.grandTotalCents, cur)}
+                </strong>
+                <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                  <button className="btn btn-outline btn-sm" onClick={() => setPreviewSale(sl)}>
+                    <Eye size={13} /> Preview
                   </button>
-                )}
+                  <button className="btn btn-outline btn-sm" onClick={() => onPrintSale(sl)}>
+                    <Printer size={13} /> Print
+                  </button>
+                  <button className="btn btn-outline btn-sm" onClick={() => onShareSale(sl)}>
+                    <Share2 size={13} /> WhatsApp
+                  </button>
+                  {sl.status !== 'RETURNED' && sl.status !== 'CANCELLED' && (
+                    <button
+                      className="btn btn-outline btn-sm"
+                      style={{ color: 'var(--rose)' }}
+                      onClick={() => openReturnDialog(sl)}
+                    >
+                      <RotateCcw size={13} /> Return / Cancel
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-        ))
+          ))}
+        </div>
       )}
 
       {/* RECEIPT PREVIEW MODAL */}

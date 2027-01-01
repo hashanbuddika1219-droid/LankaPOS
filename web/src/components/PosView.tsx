@@ -21,6 +21,7 @@ import {
   Star,
   PauseCircle,
   Tag,
+  Camera,
 } from 'lucide-react';
 import type { CartItem, CustomerDoc, HeldBillLocal, ProductDoc, SaleDoc, ShopDoc } from '../types';
 import type { Strings } from '../i18n';
@@ -75,7 +76,24 @@ export const PosView: React.FC<Props> = ({
 }) => {
   const [stage, setStage] = useState<PosStage>('order');
   const [mobileMode, setMobileMode] = useState<'scan' | 'catalog'>('scan');
+  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 960px)').matches : false
+  );
+  const [showDesktopCamera, setShowDesktopCamera] = useState(false);
   const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 960px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktopViewport(e.matches);
+    setIsDesktopViewport(mq.matches);
+    if (mq.addEventListener) {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    mq.addListener(onChange);
+    return () => mq.removeListener(onChange);
+  }, []);
   const [cat, setCat] = useState('All');
   const [cart, setCart] = useState<CartItem[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
@@ -943,12 +961,12 @@ export const PosView: React.FC<Props> = ({
       )}
 
       {cart.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '26px 12px', color: 'var(--text-subtle)' }}>
+        <div style={{ textAlign: 'center', padding: '28px 14px', color: 'var(--text-subtle)', margin: 'auto 0' }}>
           <div style={{ fontWeight: 700, color: 'var(--text)', fontSize: 14.5, marginBottom: 4 }}>
-            Scan barcode above or tap ⭐ pinned items
+            {isDesktopViewport ? 'Scan USB barcode or click items to start billing' : 'Scan barcode above or tap ⭐ pinned items'}
           </div>
           <div style={{ fontSize: 12.5, marginBottom: 12 }}>
-            Every scanned product appears clearly right here with price &amp; quick quantity controls.
+            Every scanned or selected product appears right here with price &amp; quick quantity controls.
           </div>
           <button
             className="btn btn-outline btn-sm mobile-only-btn"
@@ -1013,60 +1031,76 @@ export const PosView: React.FC<Props> = ({
         </div>
       )}
 
-      <div className="divider" style={{ margin: '6px 0' }} />
+      <div className="pos-order-footer">
+        <div className="divider" style={{ margin: '2px 0' }} />
 
-      <div className="row-between" style={{ padding: '2px 2px 4px' }}>
-        <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-subtle)' }}>
-          {cart.length} {cart.length === 1 ? 'item' : 'items'}
-        </span>
-        <span className="tnum" style={{ fontSize: 25, fontWeight: 900, color: 'var(--text)' }}>
-          {formatMoney(grandTotalCents, cur)}
-        </span>
+        <div className="row-between" style={{ padding: '2px 2px 4px' }}>
+          <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-subtle)' }}>
+            {cart.length} {cart.length === 1 ? 'item' : 'items'}
+          </span>
+          <span className="tnum" style={{ fontSize: 25, fontWeight: 900, color: 'var(--text)' }}>
+            {formatMoney(grandTotalCents, cur)}
+          </span>
+        </div>
+
+        <button
+          className="btn btn-primary"
+          style={{ width: '100%', height: 52, borderRadius: 999, fontSize: 16 }}
+          disabled={cart.length === 0}
+          onClick={openPaymentStage}
+        >
+          {cart.length === 0 ? 'Scan or select items to start billing' : `Checkout • ${formatMoney(grandTotalCents, cur)}`}
+          {cart.length > 0 && <ArrowRight size={18} />}
+        </button>
       </div>
-
-      <button
-        className="btn btn-primary"
-        style={{ width: '100%', height: 52, borderRadius: 999, fontSize: 16 }}
-        disabled={cart.length === 0}
-        onClick={openPaymentStage}
-      >
-        {cart.length === 0 ? 'Scan items to start billing' : `Checkout • ${formatMoney(grandTotalCents, cur)}`}
-        {cart.length > 0 && <ArrowRight size={18} />}
-      </button>
     </div>
   );
 
   return (
     <>
       <div className={`pos-split-layout ${mobileMode === 'scan' ? 'mode-scan' : 'mode-catalog'}`}>
-        {/* Left / Top Zone: Live Camera Scanner + Catalog */}
-        <div className="col pos-left-zone" style={{ gap: 10 }}>
-          {/* Embedded Live Camera Scanner (shown on top in Scan mode on mobile & always available on desktop) */}
-          <div className={mobileMode === 'catalog' ? 'desktop-only-block' : ''}>
-            <LiveScannerBox
-              isPaused={stage !== 'order' || Boolean(unitModalProd) || quickQtyIdx !== null}
-              feedback={lastScan}
-              onDetected={handleLiveBarcode}
-              onOpenCatalog={() => setMobileMode('catalog')}
-              showCatalogToggle={true}
-            />
-          </div>
+        {/* Left / Top Zone: Search + Catalog (and on-demand Camera Scanner on desktop, Live Scanner on mobile) */}
+        <div className="col pos-left-zone" style={{ gap: 12 }}>
+          {/* Embedded Live Camera Scanner: always mounted in mobile Scan mode, toggleable on Desktop so USB scanners & catalog fill the screen */}
+          {((!isDesktopViewport && mobileMode === 'scan') || (isDesktopViewport && showDesktopCamera)) && (
+            <div>
+              <LiveScannerBox
+                isPaused={stage !== 'order' || Boolean(unitModalProd) || quickQtyIdx !== null}
+                feedback={lastScan}
+                onDetected={handleLiveBarcode}
+                onOpenCatalog={() => {
+                  if (isDesktopViewport) setShowDesktopCamera(false);
+                  else setMobileMode('catalog');
+                }}
+                showCatalogToggle={true}
+              />
+            </div>
+          )}
 
-          {/* Search & Catalog (shown in Catalog mode on mobile, and directly below scanner on desktop!) */}
-          <div className={mobileMode === 'scan' ? 'desktop-only-block' : ''}>
-            <div className="card col" style={{ gap: 8, padding: 12 }}>
+          {/* Search & Catalog (shown in Catalog mode on mobile, and immediately at the top on desktop!) */}
+          <div className={!isDesktopViewport && mobileMode === 'scan' ? 'desktop-only-block' : ''}>
+            <div className="card col" style={{ gap: 10, padding: 14 }}>
               <div className="row" style={{ gap: 8 }}>
                 <div style={{ position: 'relative', flex: 1 }}>
                   <Search size={16} style={{ position: 'absolute', left: 12, top: 13, color: 'var(--blue)' }} />
                   <input
                     className="input"
                     style={{ paddingLeft: 36 }}
-                    placeholder="Scan barcode or search item name..."
+                    placeholder="Scan USB barcode or search item name..."
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     onKeyDown={handleBarcodeEnter}
                   />
                 </div>
+                <button
+                  type="button"
+                  className={`btn ${showDesktopCamera ? 'btn-primary' : 'btn-outline'} desktop-only-inline`}
+                  onClick={() => setShowDesktopCamera((v) => !v)}
+                  style={{ height: 42 }}
+                  title="Toggle webcam barcode scanner"
+                >
+                  <Camera size={16} /> {showDesktopCamera ? 'Hide Camera' : 'Camera Scan'}
+                </button>
                 <button
                   className="btn btn-primary mobile-only-btn"
                   onClick={() => setMobileMode('scan')}

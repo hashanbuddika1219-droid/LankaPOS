@@ -347,30 +347,30 @@ export const InventoryView: React.FC<Props> = ({
         </div>
       </div>
 
-      <div className="col" style={{ gap: 8 }}>
-        {filtered.length === 0 ? (
-          <div className="card col" style={{ textAlign: 'center', alignItems: 'center', gap: 10, padding: 28, color: 'var(--text-subtle)' }}>
-            {search.trim() ? (
-              <>
-                <div>No item matches <strong>&ldquo;{search.trim()}&rdquo;</strong></div>
-                <button
-                  className="btn btn-primary"
-                  onClick={() => {
-                    const q = search.trim();
-                    openNew();
-                    if (/^\d{4,}$/.test(q)) setBarcode(q);
-                    else setName(q);
-                  }}
-                >
-                  <Plus size={16} /> Add New Product ({search.trim()})
-                </button>
-              </>
-            ) : (
-              <div>No products yet. Tap <strong>+ Add Item</strong> to add your first item!</div>
-            )}
-          </div>
-        ) : (
-          filtered.map((p) => {
+      {filtered.length === 0 ? (
+        <div className="card col" style={{ textAlign: 'center', alignItems: 'center', gap: 10, padding: 28, color: 'var(--text-subtle)' }}>
+          {search.trim() ? (
+            <>
+              <div>No item matches <strong>&ldquo;{search.trim()}&rdquo;</strong></div>
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  const q = search.trim();
+                  openNew();
+                  if (/^\d{4,}$/.test(q)) setBarcode(q);
+                  else setName(q);
+                }}
+              >
+                <Plus size={16} /> Add New Product ({search.trim()})
+              </button>
+            </>
+          ) : (
+            <div>No products yet. Tap <strong>+ Add Item</strong> to add your first item!</div>
+          )}
+        </div>
+      ) : (
+        <div className="desktop-card-grid">
+          {filtered.map((p) => {
             const bd = unitBreakdownSummary(p.unit, p.sellingPriceCents, cur);
             return (
               <div key={p.id} className="card" style={{ padding: 13, borderColor: p.isFavorite ? '#f59e0b' : undefined }}>
@@ -459,9 +459,9 @@ export const InventoryView: React.FC<Props> = ({
                 </div>
               </div>
             );
-          })
-        )}
-      </div>
+          })}
+        </div>
+      )}
 
       {/* Add / Edit Product Modal (with Built-In Live Camera Barcode Scan!) */}
       {showEditor && (

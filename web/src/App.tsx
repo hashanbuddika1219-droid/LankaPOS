@@ -986,6 +986,28 @@ export function App() {
   const maxWeekCents = Math.max(1, ...todayStats.weeklyDays.map((d) => d.cents));
   const userInitial = (user?.displayName || user?.email || 'U').trim().charAt(0).toUpperCase();
 
+  const activeNavTitle =
+    tab === 'more' && moreView !== 'hub'
+      ? {
+          printer: 'Thermal Printer Setup',
+          receipt_design: 'Receipt & Logo Customizer',
+          bills: 'Bills & Returns',
+          suppliers: 'Suppliers & Purchases',
+          drawer: 'Cash Drawer & Expenses',
+          reports: 'Category Reports',
+          branches: 'Branches & Transfers',
+          batches: 'Batches & Expiry',
+          staff: 'Staff Roles & Audit Logs',
+          businesses: 'Business Profiles',
+          status: 'System Status & Backup',
+          settings: 'Business & App Settings',
+          admin: s.ownerAdmin,
+          tuition: 'Tuition Class & Academy',
+          company_attendance: 'Company Attendance & HR',
+          rep_portal: 'Sales Rep Portal',
+        }[moreView] || s.navMore
+      : navItems.find((n) => n.id === tab)?.label || 'BILLQIVA';
+
   return (
     <div className="app-shell">
       {/* Desktop / iPad Landscape Sidebar */}
@@ -994,9 +1016,26 @@ export function App() {
           <img src="/zelvo-logo.png" alt="BILLQIVA" className="brand-logo" />
           <div>
             <div className="brand-title">BILLQIVA</div>
-            <div className="brand-sub">v{APP_VERSION} • Web &amp; Mobile</div>
+            <div className="brand-sub">v{APP_VERSION} • Cloud POS</div>
           </div>
         </div>
+
+        <button
+          type="button"
+          className="sidebar-shop-pill"
+          title="Switch shop or business category"
+          onClick={() => openMore('businesses')}
+        >
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={{ fontWeight: 800, fontSize: 13.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {shop.name}
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-subtle)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {businessProfile.iconEmoji} {businessProfile.displayName}
+            </div>
+          </div>
+          <ChevronDown size={15} color="var(--text-subtle)" />
+        </button>
 
         {navItems.map((it) => (
           <button
@@ -1040,8 +1079,123 @@ export function App() {
         </div>
       </aside>
 
-      {/* Main Content Area */}
-      <main className="main-content">
+      {/* Main Workspace (Sticky Desktop Topbar + Content) */}
+      <div className="main-workspace">
+        <header className="desktop-topbar">
+          <div className="row" style={{ gap: 12, minWidth: 0 }}>
+            <div style={{ fontWeight: 800, fontSize: 17, letterSpacing: '-0.015em', whiteSpace: 'nowrap' }}>
+              {activeNavTitle}
+            </div>
+            <button
+              type="button"
+              className="exec-pill"
+              style={{
+                background: user ? 'var(--emerald-bg)' : 'var(--amber-bg)',
+                color: user ? 'var(--emerald)' : 'var(--amber)',
+                borderColor: user ? 'rgba(16,185,129,0.35)' : 'rgba(245,158,11,0.35)',
+              }}
+              onClick={() => (user ? openMore('status') : ensureSignedIn())}
+            >
+              <span style={{ width: 7, height: 7, borderRadius: 999, background: user ? 'var(--emerald)' : 'var(--amber)' }} />
+              <span>{user ? s.synced : 'Sign in to Sync'}</span>
+            </button>
+            {activationInfo && (
+              <button
+                type="button"
+                className="exec-pill"
+                style={{
+                  background: activationInfo.isDay28Warning || activationInfo.isExpired ? 'var(--amber-bg)' : 'var(--blue-soft)',
+                  color: activationInfo.isDay28Warning || activationInfo.isExpired ? 'var(--amber)' : 'var(--blue)',
+                  borderColor: activationInfo.isDay28Warning || activationInfo.isExpired ? 'rgba(245,158,11,0.45)' : 'var(--blue-tint)',
+                }}
+                onClick={() => openMore('status')}
+              >
+                <span style={{ width: 7, height: 7, borderRadius: 999, background: activationInfo.isDay28Warning ? 'var(--amber)' : 'var(--emerald)' }} />
+                <span>{activationInfo.compactLabel}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="row" style={{ gap: 8, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="exec-pill"
+              onClick={() => openMore('printer')}
+              title="Printer Setup"
+            >
+              <Printer size={13} color={livePrinter.status === 'connected' ? 'var(--emerald)' : 'var(--blue)'} />
+              <span>
+                {livePrinter.status === 'connected'
+                  ? livePrinter.label.slice(0, 14)
+                  : printerWorkMode === 'LABEL'
+                    ? 'Label (TSPL)'
+                    : 'Printer'}
+              </span>
+            </button>
+
+            {tab !== 'pos' && (
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setTab('pos')}>
+                <ShoppingBag size={14} /> {s.startBilling}
+              </button>
+            )}
+
+            {isSuperAdmin && (
+              <button
+                type="button"
+                className="exec-pill"
+                style={{ background: '#0f172a', color: '#fff', borderColor: 'rgba(74,222,128,0.45)' }}
+                onClick={() => openMore('admin')}
+              >
+                <ShieldCheck size={13} color="#4ade80" />
+                <span>Admin</span>
+              </button>
+            )}
+
+            {myRepProfile?.active && myRepProfile.repCode && (
+              <button
+                type="button"
+                className="exec-pill"
+                style={{ background: '#065f46', color: '#fff', borderColor: 'rgba(52,211,153,0.45)' }}
+                onClick={() => openMore('rep_portal')}
+              >
+                <BadgeCheck size={13} color="#a7f3d0" />
+                <span>#{myRepProfile.repCode}</span>
+              </button>
+            )}
+
+            <button type="button" className="exec-icon-btn" title="Dark Mode" onClick={() => setDarkMode((d) => !d)}>
+              {darkMode ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+
+            <button
+              type="button"
+              className="exec-icon-btn"
+              title="Lock POS"
+              onClick={() => {
+                if (ownerPin) setIsLocked(true);
+                else {
+                  openMore('settings');
+                  notify('Set a 4-digit Owner PIN in Settings first');
+                }
+              }}
+            >
+              <Lock size={16} />
+            </button>
+
+            {user ? (
+              <button type="button" className="exec-avatar-btn" title={user.email || 'Account'} onClick={() => openMore('hub')}>
+                {userInitial}
+              </button>
+            ) : authReady ? (
+              <button type="button" className="btn btn-primary btn-sm" style={{ borderRadius: 999 }} onClick={() => ensureSignedIn()}>
+                <LogIn size={14} /> Sign In
+              </button>
+            ) : null}
+          </div>
+        </header>
+
+        {/* Main Content Area */}
+        <main className="main-content">
         {updateAvailable && (
           <div className="update-banner" style={{ marginBottom: 12 }}>
             <span>
@@ -1097,9 +1251,9 @@ export function App() {
 
         {/* TAB 1: DASHBOARD */}
         {tab === 'dashboard' && (
-          <div className="col" style={{ gap: 12 }}>
-            {/* Executive 2-Row Top Header (above the blue sales card — matches BILLQIVA Android v1.18.0) */}
-            <div className="col" style={{ gap: 10 }}>
+          <div className="col" style={{ gap: 14 }}>
+            {/* Mobile-only Executive 2-Row Top Header (Desktop uses sticky desktop-topbar) */}
+            <div className="col mobile-only-header" style={{ gap: 10 }}>
               {/* Row 1: Framed Logo + Full Shop Name + Symmetric Action Icons */}
               <div className="row-between" style={{ gap: 10 }}>
                 <div className="row" style={{ gap: 11, minWidth: 0, flex: 1 }}>
@@ -1259,85 +1413,106 @@ export function App() {
               </button>
             )}
 
-            <div className="hero-card col" style={{ gap: 8 }}>
-              <div className="row-between">
-                <span style={{ fontSize: 13, fontWeight: 700, opacity: 0.85 }}>{s.todaySales}</span>
-                <span style={{ fontSize: 13, fontWeight: 700, opacity: 0.85 }}>{todayStats.todayBills} {s.bills}</span>
+            <div className="dashboard-desktop-grid">
+              {/* Left Column: Iconic Blue Hero KPI Card + 7-Day Sales Trend */}
+              <div className="col" style={{ gap: 14 }}>
+                <div className="hero-card col" style={{ gap: 8 }}>
+                  <div className="row-between">
+                    <span style={{ fontSize: 13, fontWeight: 700, opacity: 0.85 }}>{s.todaySales}</span>
+                    <span style={{ fontSize: 13, fontWeight: 700, opacity: 0.85 }}>{todayStats.todayBills} {s.bills}</span>
+                  </div>
+                  <div className="tnum" style={{ fontSize: 32, fontWeight: 800, letterSpacing: '-0.02em' }}>
+                    {formatMoney(todayStats.todaySalesCents, shop.currency)}
+                  </div>
+                  <div style={{ fontSize: 13, opacity: 0.9 }}>
+                    {s.netProfit}: <strong className="tnum">{formatMoney(todayStats.todayNetProfitCents, shop.currency)}</strong>
+                    {todayStats.todayExpensesCents > 0 && ` • Exp: ${formatMoney(todayStats.todayExpensesCents, shop.currency)}`}
+                  </div>
+                </div>
+
+                {/* 7-Day Sales Mini Bar Chart */}
+                <div className="card col" style={{ gap: 8 }}>
+                  <div className="row-between">
+                    <span style={{ fontWeight: 800, fontSize: 14 }}>Last 7 Days Sales</span>
+                    <button className="btn btn-outline btn-sm" onClick={() => openMore('reports')}>Full Report →</button>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 8, alignItems: 'end', height: 98, paddingTop: 10 }}>
+                    {todayStats.weeklyDays.map((d, idx) => {
+                      const pct = Math.max(8, Math.round((d.cents / maxWeekCents) * 100));
+                      return (
+                        <div key={idx} className="col" style={{ alignItems: 'center', gap: 5, height: '100%', justifyContent: 'flex-end' }}>
+                          <div
+                            title={`${d.label}: ${formatMoney(d.cents, shop.currency)}`}
+                            style={{
+                              width: '100%',
+                              maxWidth: 32,
+                              height: `${pct}%`,
+                              borderRadius: '7px 7px 3px 3px',
+                              background: idx === 6 ? 'var(--blue)' : 'var(--blue-tint)',
+                            }}
+                          />
+                          <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-subtle)' }}>{d.label}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
-              <div className="tnum" style={{ fontSize: 32, fontWeight: 800, letterSpacing: '-0.02em' }}>
-                {formatMoney(todayStats.todaySalesCents, shop.currency)}
-              </div>
-              <div style={{ fontSize: 13, opacity: 0.9 }}>
-                {s.netProfit}: <strong className="tnum">{formatMoney(todayStats.todayNetProfitCents, shop.currency)}</strong>
-                {todayStats.todayExpensesCents > 0 && ` • Exp: ${formatMoney(todayStats.todayExpensesCents, shop.currency)}`}
+
+              {/* Right Column: Quick Operations Panel */}
+              <div className="card col" style={{ gap: 12 }}>
+                <div className="row-between">
+                  <div>
+                    <div style={{ fontWeight: 800, fontSize: 15 }}>Quick Operations</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>1-click POS, printer, labels &amp; reports</div>
+                  </div>
+                  <span className="badge badge-blue">{businessProfile.iconEmoji} {businessProfile.displayName}</span>
+                </div>
+                <div className="grid-2" style={{ gap: 10 }}>
+                  <button className="btn btn-emerald" style={{ height: 54, fontSize: 14.5 }} onClick={() => setTab('pos')}>
+                    <ShoppingBag size={18} /> {s.startBilling}
+                  </button>
+                  <button className="btn btn-primary" style={{ height: 54, fontSize: 14.5 }} onClick={() => openMore('printer')}>
+                    <Printer size={18} /> Printer Search
+                  </button>
+                  <button className="btn btn-outline" style={{ height: 48 }} onClick={() => setTab('barcodes')}>
+                    <QrCode size={16} /> Barcode Print
+                  </button>
+                  <button className="btn btn-outline" style={{ height: 48 }} onClick={() => openMore('reports')}>
+                    <BarChart3 size={16} /> Reports
+                  </button>
+                  <button className="btn btn-outline" style={{ height: 44 }} onClick={() => openMore('bills')}>
+                    <Receipt size={16} /> Bills ({sales.length})
+                  </button>
+                  <button className="btn btn-outline" style={{ height: 44 }} onClick={() => openMore('drawer')}>
+                    <Wallet size={16} /> Cash Drawer
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div className="grid-2">
-              <button className="btn btn-emerald" style={{ height: 50, fontSize: 14.5 }} onClick={() => setTab('pos')}>
-                <ShoppingBag size={18} /> {s.startBilling}
-              </button>
-              <button className="btn btn-primary" style={{ height: 50, fontSize: 14.5 }} onClick={() => openMore('printer')}>
-                <Printer size={18} /> Printer Search
-              </button>
-              <button className="btn btn-outline" style={{ height: 44 }} onClick={() => setTab('barcodes')}>
-                <QrCode size={16} /> Barcode Print
-              </button>
-              <button className="btn btn-outline" style={{ height: 44 }} onClick={() => openMore('reports')}>
-                <BarChart3 size={16} /> Reports
-              </button>
-            </div>
-
-            {/* 7-Day Sales Mini Bar Chart */}
-            <div className="card col" style={{ gap: 8 }}>
-              <div className="row-between">
-                <span style={{ fontWeight: 800, fontSize: 14 }}>Last 7 Days Sales</span>
-                <button className="btn btn-outline btn-sm" onClick={() => openMore('reports')}>Full Report →</button>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 6, alignItems: 'end', height: 86, paddingTop: 10 }}>
-                {todayStats.weeklyDays.map((d, idx) => {
-                  const pct = Math.max(8, Math.round((d.cents / maxWeekCents) * 100));
-                  return (
-                    <div key={idx} className="col" style={{ alignItems: 'center', gap: 4, height: '100%', justifyContent: 'flex-end' }}>
-                      <div
-                        title={`${d.label}: ${formatMoney(d.cents, shop.currency)}`}
-                        style={{
-                          width: '100%',
-                          maxWidth: 28,
-                          height: `${pct}%`,
-                          borderRadius: '6px 6px 2px 2px',
-                          background: idx === 6 ? 'var(--blue)' : 'var(--blue-tint)',
-                        }}
-                      />
-                      <span style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--text-subtle)' }}>{d.label}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="grid-2">
+            <div className="kpi-stat-grid">
               <div className="card" style={{ cursor: 'pointer' }} onClick={() => setTab('inventory')}>
                 <div style={{ fontSize: 12, color: 'var(--text-subtle)', fontWeight: 700 }}>{s.lowStock}</div>
-                <div className="tnum" style={{ fontSize: 22, fontWeight: 800, color: todayStats.lowStockCount > 0 ? 'var(--amber)' : 'var(--text)' }}>
+                <div className="tnum" style={{ fontSize: 22, fontWeight: 800, marginTop: 4, color: todayStats.lowStockCount > 0 ? 'var(--amber)' : 'var(--text)' }}>
                   {todayStats.lowStockCount} / {todayStats.productCount}
                 </div>
               </div>
               <div className="card" style={{ cursor: 'pointer' }} onClick={() => setTab('customers')}>
                 <div style={{ fontSize: 12, color: 'var(--text-subtle)', fontWeight: 700 }}>{s.creditDue}</div>
-                <div className="tnum" style={{ fontSize: 20, fontWeight: 800, color: todayStats.customerDueCents > 0 ? 'var(--rose)' : 'var(--text)' }}>
+                <div className="tnum" style={{ fontSize: 20, fontWeight: 800, marginTop: 4, color: todayStats.customerDueCents > 0 ? 'var(--rose)' : 'var(--text)' }}>
                   {formatMoney(todayStats.customerDueCents, shop.currency)}
                 </div>
               </div>
               <div className="card" style={{ cursor: 'pointer' }} onClick={() => openMore('batches')}>
                 <div style={{ fontSize: 12, color: 'var(--text-subtle)', fontWeight: 700 }}>Expiring (30d)</div>
-                <div className="tnum" style={{ fontSize: 20, fontWeight: 800, color: todayStats.expiringCount > 0 ? 'var(--amber)' : 'var(--emerald)' }}>
+                <div className="tnum" style={{ fontSize: 22, fontWeight: 800, marginTop: 4, color: todayStats.expiringCount > 0 ? 'var(--amber)' : 'var(--emerald)' }}>
                   {todayStats.expiringCount}
                 </div>
               </div>
               <div className="card" style={{ cursor: 'pointer' }} onClick={() => openMore('printer')}>
                 <div style={{ fontSize: 12, color: 'var(--text-subtle)', fontWeight: 700 }}>Thermal Printer</div>
-                <div style={{ fontSize: 13.5, fontWeight: 800, color: livePrinter.status === 'connected' ? 'var(--emerald)' : 'var(--blue)', marginTop: 4 }}>
+                <div style={{ fontSize: 14, fontWeight: 800, color: livePrinter.status === 'connected' ? 'var(--emerald)' : 'var(--blue)', marginTop: 8 }}>
                   {livePrinter.status === 'connected' ? `✓ ${livePrinter.label.slice(0, 14)}` : printerWorkMode === 'LABEL' ? 'Label (TSPL)' : 'Receipt / AirPrint'}
                 </div>
               </div>
@@ -1439,62 +1614,64 @@ export function App() {
                 No customers found. Tap <strong>+ Add Customer</strong> to track credit &amp; discounts.
               </div>
             ) : (
-              filteredCustomers.map((c) => (
-                <div key={c.id} className="card col" style={{ gap: 8 }}>
-                  <div className="row-between" style={{ alignItems: 'flex-start' }}>
-                    <div>
-                      <div style={{ fontWeight: 800, fontSize: 15 }}>
-                        {c.name} {c.discountPercent > 0 && <span className="badge badge-blue">{c.discountPercent}% OFF</span>}
+              <div className="desktop-card-grid">
+                {filteredCustomers.map((c) => (
+                  <div key={c.id} className="card col" style={{ gap: 8 }}>
+                    <div className="row-between" style={{ alignItems: 'flex-start' }}>
+                      <div>
+                        <div style={{ fontWeight: 800, fontSize: 15 }}>
+                          {c.name} {c.discountPercent > 0 && <span className="badge badge-blue">{c.discountPercent}% OFF</span>}
+                        </div>
+                        <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>
+                          {c.phone || 'No phone'} {c.address ? `• ${c.address}` : ''}
+                        </div>
+                        <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>
+                          Purchased: {formatMoney(c.totalPurchasesCents, shop.currency)}
+                          {c.creditLimitCents > 0 ? ` • Limit: ${formatMoney(c.creditLimitCents, shop.currency)}` : ''}
+                        </div>
                       </div>
-                      <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>
-                        {c.phone || 'No phone'} {c.address ? `• ${c.address}` : ''}
-                      </div>
-                      <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>
-                        Purchased: {formatMoney(c.totalPurchasesCents, shop.currency)}
-                        {c.creditLimitCents > 0 ? ` • Limit: ${formatMoney(c.creditLimitCents, shop.currency)}` : ''}
+                      <div className="tnum" style={{ fontWeight: 900, fontSize: 15.5, color: c.outstandingCents > 0 ? 'var(--rose)' : 'var(--emerald)' }}>
+                        {formatMoney(c.outstandingCents, shop.currency)}
                       </div>
                     </div>
-                    <div className="tnum" style={{ fontWeight: 900, fontSize: 15.5, color: c.outstandingCents > 0 ? 'var(--rose)' : 'var(--emerald)' }}>
-                      {formatMoney(c.outstandingCents, shop.currency)}
-                    </div>
-                  </div>
-                  <div className="row" style={{ justifyContent: 'flex-end', gap: 6 }}>
-                    {c.outstandingCents > 0 && (
+                    <div className="row" style={{ justifyContent: 'flex-end', gap: 6, marginTop: 'auto' }}>
+                      {c.outstandingCents > 0 && (
+                        <button
+                          className="btn btn-emerald btn-sm"
+                          onClick={() => {
+                            setPayDueCustomer(c);
+                            setPayDueAmt((c.outstandingCents / 100).toFixed(2));
+                          }}
+                        >
+                          Receive Payment
+                        </button>
+                      )}
+                      <button className="btn btn-outline btn-sm" onClick={() => openCustomerEditor(c)}>
+                        <Edit3 size={13} /> Edit
+                      </button>
                       <button
-                        className="btn btn-emerald btn-sm"
-                        onClick={() => {
-                          setPayDueCustomer(c);
-                          setPayDueAmt((c.outstandingCents / 100).toFixed(2));
+                        className="btn btn-outline btn-sm"
+                        style={{ color: 'var(--rose)' }}
+                        onClick={async () => {
+                          const u = await ensureSignedIn();
+                          if (!u) return;
+                          await saveCustomerDoc(u.uid, shop.id, { ...c, isDeleted: true });
+                          notify(`Removed ${c.name}`);
                         }}
                       >
-                        Receive Payment
+                        <Trash2 size={13} />
                       </button>
-                    )}
-                    <button className="btn btn-outline btn-sm" onClick={() => openCustomerEditor(c)}>
-                      <Edit3 size={13} /> Edit
-                    </button>
-                    <button
-                      className="btn btn-outline btn-sm"
-                      style={{ color: 'var(--rose)' }}
-                      onClick={async () => {
-                        const u = await ensureSignedIn();
-                        if (!u) return;
-                        await saveCustomerDoc(u.uid, shop.id, { ...c, isDeleted: true });
-                        notify(`Removed ${c.name}`);
-                      }}
-                    >
-                      <Trash2 size={13} />
-                    </button>
+                    </div>
                   </div>
-                </div>
-              ))
+                ))}
+              </div>
             )}
           </div>
         )}
 
         {/* TAB 6: MORE HUB & ALL 14 ANDROID-PARITY SUB-VIEWS */}
         {tab === 'more' && (
-          <div className="col" style={{ gap: 12 }}>
+          <div className="col" style={{ gap: 14 }}>
             {moreView !== 'hub' && (
               <button className="btn btn-outline btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => setMoreView('hub')}>
                 ← Back to More
@@ -1503,7 +1680,7 @@ export function App() {
 
             {moreView === 'hub' && (
               <>
-                <div className="row-between">
+                <div className="row-between mobile-only-header">
                   <div>
                     <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800 }}>{s.navMore}</h1>
                     <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>{shop.name} • v{APP_VERSION}</div>
@@ -1513,80 +1690,133 @@ export function App() {
                   </button>
                 </div>
 
-                {isSuperAdmin && (
-                  <button className="card row-between" style={{ background: '#0f172a', color: '#fff', borderColor: 'var(--blue)', cursor: 'pointer', width: '100%' }} onClick={() => setMoreView('admin')}>
-                    <span className="row"><ShieldCheck size={20} color="#4ade80" /> <strong>{s.ownerAdmin}</strong></span>
-                    <ChevronRight size={18} />
-                  </button>
-                )}
-
-                {myRepProfile?.active && myRepProfile.repCode && (
-                  <button className="card row-between" style={{ background: '#065f46', color: '#fff', borderColor: '#34d399', cursor: 'pointer', width: '100%' }} onClick={() => setMoreView('rep_portal')}>
-                    <span className="row"><BadgeCheck size={20} color="#a7f3d0" /> <strong>Sales Rep Portal (#{myRepProfile.repCode} • {myReferredShops.length} shops)</strong></span>
-                    <ChevronRight size={18} />
-                  </button>
-                )}
-
-                <div className="card col" style={{ gap: 10 }}>
-                  <div className="row-between" style={{ flexWrap: 'wrap' }}>
-                    <div>
-                      <div style={{ fontWeight: 800 }}>{user ? user.displayName || user.email : 'Not signed in'}</div>
-                      <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>{user?.email || 'Sign in with Google to sync with Android'}</div>
+                {/* Top 2-Column Account & Role/Shop Summary Row on Desktop */}
+                <div className="more-top-grid">
+                  <div className="card col" style={{ gap: 10 }}>
+                    <div className="row-between" style={{ flexWrap: 'wrap' }}>
+                      <div className="row" style={{ gap: 10, minWidth: 0 }}>
+                        <div className="exec-avatar-btn" style={{ width: 40, height: 40, fontSize: 16 }}>
+                          {userInitial}
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 800, fontSize: 15 }}>{user ? user.displayName || user.email : 'Not signed in'}</div>
+                          <div style={{ fontSize: 12, color: 'var(--text-subtle)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {user?.email || 'Sign in with Google to sync with Android'}
+                          </div>
+                        </div>
+                      </div>
+                      {user ? (
+                        <button className="btn btn-outline btn-sm" style={{ color: 'var(--rose)' }} onClick={() => void handleSignOut()}>
+                          <LogOut size={14} /> {s.signOut}
+                        </button>
+                      ) : (
+                        <button className="btn btn-primary btn-sm" onClick={() => setShowLoginGate(true)}>
+                          <LogIn size={14} /> Create Account / Sign In
+                        </button>
+                      )}
                     </div>
-                    {user ? (
-                      <button className="btn btn-outline btn-sm" style={{ color: 'var(--rose)' }} onClick={() => void handleSignOut()}>
-                        <LogOut size={14} /> {s.signOut}
-                      </button>
-                    ) : (
-                      <button className="btn btn-primary btn-sm" onClick={() => setShowLoginGate(true)}>
-                        <LogIn size={14} /> Create Account / Sign In
-                      </button>
+                    {activationInfo && (
+                      <div className="row-between" style={{ fontSize: 12.5, padding: '8px 11px', borderRadius: 10, background: activationInfo.isDay28Warning ? 'var(--amber-bg)' : 'var(--blue-soft)', color: activationInfo.isDay28Warning ? 'var(--amber)' : 'var(--blue)', fontWeight: 700 }}>
+                        <span>30-Day Activation Status</span>
+                        <span>{activationInfo.compactLabel}</span>
+                      </div>
+                    )}
+                    {user && !isSuperAdmin && (
+                      myRegistry?.repCode ? (
+                        <div style={{ fontSize: 12, color: 'var(--emerald)', fontWeight: 700 }}>
+                          <BadgeCheck size={14} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+                          Linked Sales Rep: {myRegistry.repName || 'Partner'} (#{myRegistry.repCode})
+                        </div>
+                      ) : (
+                        <div className="row" style={{ gap: 6 }}>
+                          <input
+                            className="input tnum"
+                            style={{ height: 36, fontSize: 13 }}
+                            maxLength={4}
+                            placeholder="4-Digit Sales Rep Code (optional)"
+                            value={repCodeInput}
+                            onChange={(e) => setRepCodeInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                          />
+                          <button
+                            className="btn btn-emerald btn-sm"
+                            onClick={async () => {
+                              try {
+                                const res = await bindShopRepCode(user.uid, repCodeInput);
+                                setRepCodeInput('');
+                                notify(`Linked to Rep: ${res.repName} (#${res.code}) ✓`);
+                              } catch (err) {
+                                notify(err instanceof Error ? err.message : 'Invalid Rep code');
+                              }
+                            }}
+                          >
+                            Link Rep
+                          </button>
+                        </div>
+                      )
                     )}
                   </div>
-                  {activationInfo && (
-                    <div className="row-between" style={{ fontSize: 12.5, padding: '7px 10px', borderRadius: 10, background: activationInfo.isDay28Warning ? 'var(--amber-bg)' : 'var(--blue-soft)', color: activationInfo.isDay28Warning ? 'var(--amber)' : 'var(--blue)', fontWeight: 700 }}>
-                      <span>30-Day Activation Status</span>
-                      <span>{activationInfo.compactLabel}</span>
-                    </div>
-                  )}
-                  {user && !isSuperAdmin && (
-                    myRegistry?.repCode ? (
-                      <div style={{ fontSize: 12, color: 'var(--emerald)', fontWeight: 700 }}>
-                        <BadgeCheck size={14} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                        Linked Sales Rep: {myRegistry.repName || 'Partner'} (#{myRegistry.repCode})
+
+                  {/* Right Summary Card: Owner Admin / Sales Rep / Active Workspace */}
+                  <div className="col" style={{ gap: 10 }}>
+                    {isSuperAdmin && (
+                      <button
+                        className="card row-between"
+                        style={{ background: '#0f172a', color: '#fff', borderColor: 'var(--blue)', cursor: 'pointer', width: '100%', flex: 1 }}
+                        onClick={() => setMoreView('admin')}
+                      >
+                        <div className="row" style={{ gap: 10 }}>
+                          <ShieldCheck size={22} color="#4ade80" />
+                          <div style={{ textAlign: 'left' }}>
+                            <div style={{ fontWeight: 800, fontSize: 15 }}>{s.ownerAdmin}</div>
+                            <div style={{ fontSize: 12, color: '#94a3b8' }}>Manage all registered shops, activations &amp; sales reps</div>
+                          </div>
+                        </div>
+                        <ChevronRight size={18} />
+                      </button>
+                    )}
+
+                    {myRepProfile?.active && myRepProfile.repCode && (
+                      <button
+                        className="card row-between"
+                        style={{ background: '#065f46', color: '#fff', borderColor: '#34d399', cursor: 'pointer', width: '100%', flex: 1 }}
+                        onClick={() => setMoreView('rep_portal')}
+                      >
+                        <div className="row" style={{ gap: 10 }}>
+                          <BadgeCheck size={22} color="#a7f3d0" />
+                          <div style={{ textAlign: 'left' }}>
+                            <div style={{ fontWeight: 800, fontSize: 15 }}>Sales Rep Portal (#{myRepProfile.repCode})</div>
+                            <div style={{ fontSize: 12, color: '#a7f3d0' }}>{myReferredShops.length} referred shops under your code</div>
+                          </div>
+                        </div>
+                        <ChevronRight size={18} />
+                      </button>
+                    )}
+
+                    {!isSuperAdmin && !(myRepProfile?.active && myRepProfile.repCode) && (
+                      <div className="card col" style={{ gap: 8, flex: 1, justifyContent: 'center' }}>
+                        <div className="row-between">
+                          <div>
+                            <div style={{ fontSize: 11.5, fontWeight: 800, color: 'var(--text-subtle)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                              Active Business Profile
+                            </div>
+                            <div style={{ fontWeight: 800, fontSize: 16, marginTop: 2 }}>{shop.name}</div>
+                            <div style={{ fontSize: 12.5, color: 'var(--text-subtle)' }}>
+                              {businessProfile.iconEmoji} {businessProfile.displayName} • BILLQIVA v{APP_VERSION}
+                            </div>
+                          </div>
+                          <button className="btn btn-outline btn-sm" onClick={() => setMoreView('businesses')}>
+                            Switch
+                          </button>
+                        </div>
                       </div>
-                    ) : (
-                      <div className="row" style={{ gap: 6 }}>
-                        <input
-                          className="input tnum"
-                          style={{ height: 36, fontSize: 13 }}
-                          maxLength={4}
-                          placeholder="4-Digit Sales Rep Code (optional)"
-                          value={repCodeInput}
-                          onChange={(e) => setRepCodeInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                        />
-                        <button
-                          className="btn btn-emerald btn-sm"
-                          onClick={async () => {
-                            try {
-                              const res = await bindShopRepCode(user.uid, repCodeInput);
-                              setRepCodeInput('');
-                              notify(`Linked to Rep: ${res.repName} (#${res.code}) ✓`);
-                            } catch (err) {
-                              notify(err instanceof Error ? err.message : 'Invalid Rep code');
-                            }
-                          }}
-                        >
-                          Link Rep
-                        </button>
-                      </div>
-                    )
-                  )}
+                    )}
+                  </div>
                 </div>
 
                 {/* GROUP 0: Industry Workspace (shown ONLY for matching Business Category — identical to Android) */}
                 {(businessProfile.mode === 'TUITION' || businessProfile.mode === 'COMPANY_ATTENDANCE') && (
                   <div className="hub-group">
+                    <div className="hub-section-title">Industry Workspace</div>
                     {businessProfile.mode === 'TUITION' && (
                       <button className="hub-row" onClick={() => setMoreView('tuition')}>
                         <span className="hub-icon-box" style={{ background: 'var(--emerald-bg)', color: 'var(--emerald)' }}><GraduationCap size={18} /></span>
@@ -1604,104 +1834,110 @@ export function App() {
                   </div>
                 )}
 
-                {/* GROUP 1: Operations & Reports */}
-                <div className="hub-group">
-                  <button className="hub-row" onClick={() => setMoreView('bills')}>
-                    <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Receipt size={18} /></span>
-                    <span style={{ flex: 1 }}>Bills &amp; Returns ({sales.length})</span>
-                    <ChevronRight size={17} color="var(--text-subtle)" />
-                  </button>
-                  <button className="hub-row" onClick={() => setMoreView('suppliers')}>
-                    <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Truck size={18} /></span>
-                    <span style={{ flex: 1 }}>Suppliers &amp; Purchases ({suppliers.filter((x) => !x.isDeleted).length})</span>
-                    <ChevronRight size={17} color="var(--text-subtle)" />
-                  </button>
-                  <button className="hub-row" onClick={() => setMoreView('drawer')}>
-                    <span className="hub-icon-box" style={{ background: 'var(--emerald-bg)', color: 'var(--emerald)' }}><Wallet size={18} /></span>
-                    <span style={{ flex: 1 }}>Cash Drawer &amp; Expenses ({expenses.length})</span>
-                    <ChevronRight size={17} color="var(--text-subtle)" />
-                  </button>
-                  <button className="hub-row" onClick={() => setMoreView('reports')}>
-                    <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><BarChart3 size={18} /></span>
-                    <span style={{ flex: 1 }}>Category Reports (Chart / PDF / Excel)</span>
-                    <ChevronRight size={17} color="var(--text-subtle)" />
-                  </button>
-                </div>
+                {/* 3-Column Categorized Hub Grid on Desktop (1 col mobile, 2 cols tablet, 3 cols wide desktop) */}
+                <div className="more-hub-grid">
+                  {/* GROUP 1: Operations & Reports */}
+                  <div className="hub-group">
+                    <div className="hub-section-title">Operations &amp; Reports</div>
+                    <button className="hub-row" onClick={() => setMoreView('bills')}>
+                      <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Receipt size={18} /></span>
+                      <span style={{ flex: 1 }}>Bills &amp; Returns ({sales.length})</span>
+                      <ChevronRight size={17} color="var(--text-subtle)" />
+                    </button>
+                    <button className="hub-row" onClick={() => setMoreView('suppliers')}>
+                      <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Truck size={18} /></span>
+                      <span style={{ flex: 1 }}>Suppliers &amp; Purchases ({suppliers.filter((x) => !x.isDeleted).length})</span>
+                      <ChevronRight size={17} color="var(--text-subtle)" />
+                    </button>
+                    <button className="hub-row" onClick={() => setMoreView('drawer')}>
+                      <span className="hub-icon-box" style={{ background: 'var(--emerald-bg)', color: 'var(--emerald)' }}><Wallet size={18} /></span>
+                      <span style={{ flex: 1 }}>Cash Drawer &amp; Expenses ({expenses.length})</span>
+                      <ChevronRight size={17} color="var(--text-subtle)" />
+                    </button>
+                    <button className="hub-row" onClick={() => setMoreView('reports')}>
+                      <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><BarChart3 size={18} /></span>
+                      <span style={{ flex: 1 }}>Category Reports (Chart / PDF / Excel)</span>
+                      <ChevronRight size={17} color="var(--text-subtle)" />
+                    </button>
+                  </div>
 
-                {/* GROUP 2: Hardware, Printing, Stock & Team */}
-                <div className="hub-group">
-                  <button className="hub-row" onClick={() => setMoreView('printer')}>
-                    <span className="hub-icon-box" style={{ background: 'var(--amber-bg)', color: 'var(--amber)' }}><Printer size={18} /></span>
-                    <span style={{ flex: 1 }}>
-                      Thermal Printer Setup &amp; Search
-                      <div style={{ fontSize: 11.5, color: 'var(--text-subtle)', fontWeight: 500 }}>Bluetooth BLE • USB • iOS AirPrint • 1-Tap Bill/Label</div>
-                    </span>
-                    <ChevronRight size={17} color="var(--text-subtle)" />
-                  </button>
-                  <button className="hub-row" onClick={() => setMoreView('receipt_design')}>
-                    <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Palette size={18} /></span>
-                    <span style={{ flex: 1 }}>Receipt &amp; Logo Customizer</span>
-                    <ChevronRight size={17} color="var(--text-subtle)" />
-                  </button>
-                  <button className="hub-row" onClick={() => setTab('barcodes')}>
-                    <span className="hub-icon-box" style={{ background: 'var(--emerald-bg)', color: 'var(--emerald)' }}><QrCode size={18} /></span>
-                    <span style={{ flex: 1 }}>{s.barcodeStudio}</span>
-                    <ChevronRight size={17} color="var(--text-subtle)" />
-                  </button>
-                  <button className="hub-row" onClick={() => setMoreView('branches')}>
-                    <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Store size={18} /></span>
-                    <span style={{ flex: 1 }}>Branches &amp; Stock Transfers ({branches.length})</span>
-                    <ChevronRight size={17} color="var(--text-subtle)" />
-                  </button>
-                  <button className="hub-row" onClick={() => setMoreView('batches')}>
-                    <span className="hub-icon-box" style={{ background: 'var(--amber-bg)', color: 'var(--amber)' }}><Calendar size={18} /></span>
-                    <span style={{ flex: 1 }}>Batches &amp; Expiry ({batches.length})</span>
-                    <ChevronRight size={17} color="var(--text-subtle)" />
-                  </button>
-                  <button className="hub-row" onClick={() => setMoreView('staff')}>
-                    <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><UserCheck size={18} /></span>
-                    <span style={{ flex: 1 }}>Staff Roles &amp; Audit Logs ({staff.length})</span>
-                    <ChevronRight size={17} color="var(--text-subtle)" />
-                  </button>
-                  <button className="hub-row" onClick={() => setMoreView('businesses')}>
-                    <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Building2 size={18} /></span>
-                    <span style={{ flex: 1 }}>Business Profiles &amp; Category ({allShops.length})</span>
-                    <ChevronRight size={17} color="var(--text-subtle)" />
-                  </button>
-                </div>
+                  {/* GROUP 2: Hardware, Printing, Stock & Team */}
+                  <div className="hub-group">
+                    <div className="hub-section-title">Hardware, Stock &amp; Team</div>
+                    <button className="hub-row" onClick={() => setMoreView('printer')}>
+                      <span className="hub-icon-box" style={{ background: 'var(--amber-bg)', color: 'var(--amber)' }}><Printer size={18} /></span>
+                      <span style={{ flex: 1 }}>
+                        Thermal Printer Setup &amp; Search
+                        <div style={{ fontSize: 11.5, color: 'var(--text-subtle)', fontWeight: 500 }}>Bluetooth BLE • USB • iOS AirPrint • 1-Tap Bill/Label</div>
+                      </span>
+                      <ChevronRight size={17} color="var(--text-subtle)" />
+                    </button>
+                    <button className="hub-row" onClick={() => setMoreView('receipt_design')}>
+                      <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Palette size={18} /></span>
+                      <span style={{ flex: 1 }}>Receipt &amp; Logo Customizer</span>
+                      <ChevronRight size={17} color="var(--text-subtle)" />
+                    </button>
+                    <button className="hub-row" onClick={() => setTab('barcodes')}>
+                      <span className="hub-icon-box" style={{ background: 'var(--emerald-bg)', color: 'var(--emerald)' }}><QrCode size={18} /></span>
+                      <span style={{ flex: 1 }}>{s.barcodeStudio}</span>
+                      <ChevronRight size={17} color="var(--text-subtle)" />
+                    </button>
+                    <button className="hub-row" onClick={() => setMoreView('branches')}>
+                      <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Store size={18} /></span>
+                      <span style={{ flex: 1 }}>Branches &amp; Stock Transfers ({branches.length})</span>
+                      <ChevronRight size={17} color="var(--text-subtle)" />
+                    </button>
+                    <button className="hub-row" onClick={() => setMoreView('batches')}>
+                      <span className="hub-icon-box" style={{ background: 'var(--amber-bg)', color: 'var(--amber)' }}><Calendar size={18} /></span>
+                      <span style={{ flex: 1 }}>Batches &amp; Expiry ({batches.length})</span>
+                      <ChevronRight size={17} color="var(--text-subtle)" />
+                    </button>
+                    <button className="hub-row" onClick={() => setMoreView('staff')}>
+                      <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><UserCheck size={18} /></span>
+                      <span style={{ flex: 1 }}>Staff Roles &amp; Audit Logs ({staff.length})</span>
+                      <ChevronRight size={17} color="var(--text-subtle)" />
+                    </button>
+                    <button className="hub-row" onClick={() => setMoreView('businesses')}>
+                      <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Building2 size={18} /></span>
+                      <span style={{ flex: 1 }}>Business Profiles &amp; Category ({allShops.length})</span>
+                      <ChevronRight size={17} color="var(--text-subtle)" />
+                    </button>
+                  </div>
 
-                {/* GROUP 3: Security, Status, Android APK & Settings */}
-                <div className="hub-group">
-                  <button
-                    className="hub-row"
-                    onClick={() => {
-                      if (!ownerPin) {
-                        setMoreView('settings');
-                        notify('Set a 4-digit Owner PIN in Settings first');
-                      } else {
-                        setIsLocked(true);
-                      }
-                    }}
-                  >
-                    <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Lock size={18} /></span>
-                    <span style={{ flex: 1 }}>Lock Screen {ownerPin ? '(PIN Set ✓)' : '(Set PIN)'}</span>
-                    <ChevronRight size={17} color="var(--text-subtle)" />
-                  </button>
-                  <button className="hub-row" onClick={() => setMoreView('status')}>
-                    <span className="hub-icon-box" style={{ background: 'var(--emerald-bg)', color: 'var(--emerald)' }}><Activity size={18} /></span>
-                    <span style={{ flex: 1 }}>System Status &amp; JSON Backup</span>
-                    <ChevronRight size={17} color="var(--text-subtle)" />
-                  </button>
-                  <button className="hub-row" onClick={() => setMoreView('settings')}>
-                    <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Settings size={18} /></span>
-                    <span style={{ flex: 1 }}>Business &amp; App Settings</span>
-                    <ChevronRight size={17} color="var(--text-subtle)" />
-                  </button>
-                  <a href="/download" className="hub-row" style={{ textDecoration: 'none' }}>
-                    <span className="hub-icon-box" style={{ background: 'var(--emerald-bg)', color: 'var(--emerald)' }}><Download size={18} /></span>
-                    <span style={{ flex: 1 }}>Download BILLQIVA Android App (APK)</span>
-                    <ChevronRight size={17} color="var(--text-subtle)" />
-                  </a>
+                  {/* GROUP 3: Security, Status, Android APK & Settings */}
+                  <div className="hub-group">
+                    <div className="hub-section-title">Security, Backup &amp; App</div>
+                    <button
+                      className="hub-row"
+                      onClick={() => {
+                        if (!ownerPin) {
+                          setMoreView('settings');
+                          notify('Set a 4-digit Owner PIN in Settings first');
+                        } else {
+                          setIsLocked(true);
+                        }
+                      }}
+                    >
+                      <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Lock size={18} /></span>
+                      <span style={{ flex: 1 }}>Lock Screen {ownerPin ? '(PIN Set ✓)' : '(Set PIN)'}</span>
+                      <ChevronRight size={17} color="var(--text-subtle)" />
+                    </button>
+                    <button className="hub-row" onClick={() => setMoreView('status')}>
+                      <span className="hub-icon-box" style={{ background: 'var(--emerald-bg)', color: 'var(--emerald)' }}><Activity size={18} /></span>
+                      <span style={{ flex: 1 }}>System Status &amp; JSON Backup</span>
+                      <ChevronRight size={17} color="var(--text-subtle)" />
+                    </button>
+                    <button className="hub-row" onClick={() => setMoreView('settings')}>
+                      <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Settings size={18} /></span>
+                      <span style={{ flex: 1 }}>Business &amp; App Settings</span>
+                      <ChevronRight size={17} color="var(--text-subtle)" />
+                    </button>
+                    <a href="/download" className="hub-row" style={{ textDecoration: 'none' }}>
+                      <span className="hub-icon-box" style={{ background: 'var(--emerald-bg)', color: 'var(--emerald)' }}><Download size={18} /></span>
+                      <span style={{ flex: 1 }}>Download BILLQIVA Android App (APK)</span>
+                      <ChevronRight size={17} color="var(--text-subtle)" />
+                    </a>
+                  </div>
                 </div>
               </>
             )}
@@ -2169,7 +2405,8 @@ export function App() {
             )}
           </div>
         )}
-      </main>
+        </main>
+      </div>
 
       {/* Mobile Bottom Nav (iPhone / Android) */}
       <nav className="bottom-nav">

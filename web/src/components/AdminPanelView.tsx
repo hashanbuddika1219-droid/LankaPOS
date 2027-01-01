@@ -268,11 +268,11 @@ export const AdminPanelView: React.FC<Props> = ({
             ))}
           </div>
 
-          <div className="col" style={{ gap: 8 }}>
-            {filtered.length === 0 ? (
-              <div className="card" style={{ textAlign: 'center', color: 'var(--text-subtle)' }}>No shops in this filter.</div>
-            ) : (
-              filtered.map((s) => {
+          {filtered.length === 0 ? (
+            <div className="card" style={{ textAlign: 'center', color: 'var(--text-subtle)' }}>No shops in this filter.</div>
+          ) : (
+            <div className="desktop-card-grid">
+              {filtered.map((s) => {
                 const online = isLiveOnline(s);
                 const old = isOutdated(s);
                 const cycle = getCycle(s);
@@ -380,9 +380,9 @@ export const AdminPanelView: React.FC<Props> = ({
                     )}
                   </div>
                 );
-              })
-            )}
-          </div>
+              })}
+            </div>
+          )}
 
           {removeTarget && onRemoveShop && (
             <div className="modal-backdrop" onClick={() => !removing && setRemoveTarget(null)}>
