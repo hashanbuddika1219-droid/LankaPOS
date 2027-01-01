@@ -1,19 +1,19 @@
 {
   "app": "ZELVO",
-  "version": "1.18.8",
-  "versionCode": 42,
-  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.8/ZELVO.apk",
+  "version": "1.18.9",
+  "versionCode": 43,
+  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.9/ZELVO.apk",
   "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
-  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.8",
-  "notes": "v1.18.8: Complete Dark/Light Mode contrast & zero-clipping UI polish across Web/Desktop & Android APK — fixed Return/Cancel modal button overflow, global safe button wrapping, Dark Mode white-sticker Barcode preview ink, wrapping Barcode size & batch-action bar, Android Dark Mode invisible text (Reports WhatsApp/Filters/P&L/Z-Report/Tax, POS Clear/Payment Summary, Suppliers PO items, Attendance Date/Share/OT/QR).",
+  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.9",
+  "notes": "v1.18.9: Premium BILLQIVA 'New Update' card on BOTH Android APK & Web/Desktop App — appears on every app open/re-entry until updated, with live 0–100% progress loading directly inside the glowing 'Update Now' button and seamless 100% zero-data-loss in-place updating.",
   "adminRelease": {
     "app": "ZELVO",
-    "version": "1.18.8",
-    "versionCode": 42,
+    "version": "1.18.9",
+    "versionCode": 43,
     "adminOnly": false,
-    "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.8/ZELVO.apk",
+    "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.9/ZELVO.apk",
     "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
-    "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.8",
-    "notes": "v1.18.8: Complete Dark/Light Mode contrast & zero-clipping UI polish across Web/Desktop & Android APK (100% zero data loss)."
+    "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.9",
+    "notes": "v1.18.9: Premium BILLQIVA 'New Update' card with live in-button % progress loading on Android APK & Web/Desktop (100% zero data loss)."
   }
 }

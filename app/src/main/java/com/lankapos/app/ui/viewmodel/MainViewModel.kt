@@ -67,7 +67,8 @@ sealed interface AppUpdateUiState {
     ) : AppUpdateUiState
     data class BackingUpData(
         val info: AppUpdateInfo,
-        val stepLabel: String
+        val stepLabel: String,
+        val progressPercent: Int = 8
     ) : AppUpdateUiState
     data class Downloading(
         val info: AppUpdateInfo,
@@ -611,9 +612,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _appUpdateState.value = AppUpdateUiState.Idle
                     if (manual) notify("BILLQIVA is up to date (v${BuildConfig.VERSION_NAME}) ✓")
                 } else {
-                    val dismissedVer = prefs.dismissedUpdateVersionFlow.first()
-                    val shouldPop = manual || info.isMandatory || dismissedVer != info.versionName
-                    _appUpdateState.value = AppUpdateUiState.Available(info = info, showDialog = shouldPop)
+                    // Always present the New Update card on every app entry until updated
+                    _appUpdateState.value = AppUpdateUiState.Available(info = info, showDialog = true)
                 }
             }.onFailure { err ->
                 if (manual) {
@@ -633,7 +633,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissOptionalUpdate(info: AppUpdateInfo) {
         if (info.isMandatory) return
-        viewModelScope.launch { prefs.setDismissedUpdateVersion(info.versionName) }
+        // Dismiss for this foreground session only — will show again next time user enters the app until updated!
         _appUpdateState.value = AppUpdateUiState.Available(info = info, showDialog = false)
     }
 
@@ -664,7 +664,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Step 1: SQLite WAL checkpoint + Local Safety Backup Snapshot
             _appUpdateState.value = AppUpdateUiState.BackingUpData(
                 info = info,
-                stepLabel = "Step 1/3: Saving automatic local safety backup..."
+                stepLabel = "Saving automatic local safety backup...",
+                progressPercent = 8
             )
             val snapRes = withContext(Dispatchers.IO) {
                 ReceiptAndReportExporter.createPreUpdateSafetyBackup(
@@ -685,7 +686,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (canCloud) {
                 _appUpdateState.value = AppUpdateUiState.BackingUpData(
                     info = info,
-                    stepLabel = "Step 2/3: Syncing latest bills & stock to Cloud..."
+                    stepLabel = "Syncing latest bills & stock to Cloud...",
+                    progressPercent = 18
                 )
                 val synced = withTimeoutOrNull(8_000L) {
                     sync.syncNow(shopId, allowCloudSync = true)
@@ -706,7 +708,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _appUpdateState.value = AppUpdateUiState.Downloading(
                 info = info,
                 downloadedBytes = 0L,
-                totalBytes = info.apkSizeBytes,
+                totalBytes = info.effectiveDownloadBytes.coerceAtLeast(info.apkSizeBytes),
                 backupStatus = backupStatus
             )
             val dlResult = AppUpdateManager.downloadAndVerifyApk(app, info) { done, total ->
@@ -811,6 +813,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onAppForeground() {
         isInForeground = true
         val now = System.currentTimeMillis()
+        val wasBackgroundedLong = lastBackgroundedAtMs > 0L && (now - lastBackgroundedAtMs >= 3_000L)
         val hasAnyPin = ownerPinHash.value.isNotBlank() || staff.value.any { it.active && it.pinHash.isNotBlank() }
         if (PinLockoutPolicy.shouldAutoLockOnReturn(lockEnabled.value, hasAnyPin, lastBackgroundedAtMs, now)) {
             _isLocked.value = true
@@ -822,6 +825,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (activeShop.value?.autoSyncEnabled == true && now - lastSyncMs.value > 25_000L) {
                 syncCloudNow(silent = true)
             }
+        }
+        // Re-present the BILLQIVA New Update card every time user re-enters the app if still not updated
+        val curUpd = _appUpdateState.value
+        if (wasBackgroundedLong && curUpd is AppUpdateUiState.Available && !curUpd.showDialog) {
+            _appUpdateState.value = curUpd.copy(showDialog = true)
         }
         checkForAppUpdate(manual = false)
     }

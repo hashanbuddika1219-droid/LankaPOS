@@ -138,6 +138,7 @@ import {
   TuitionWorkspaceView,
 } from './components/WorkspaceModulesView';
 import { WelcomeAuthView } from './components/WelcomeAuthView';
+import { UpdateModalCard } from './components/UpdateModalCard';
 
 const DEFAULT_GLOBAL_CFG: GlobalAppConfigDoc = {
   requireApprovalForNewShops: false,
@@ -195,6 +196,7 @@ export function App() {
   const [popupBlocked, setPopupBlocked] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [updateAvailable, setUpdateAvailable] = useState<string | null>(null);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
   const [showIosBanner, setShowIosBanner] = useState(false);
   const [activeShopId, setActiveShopId] = useState<string>('');
   const [resolvedShopUid, setResolvedShopUid] = useState<string | null>(null);
@@ -333,26 +335,36 @@ export function App() {
   }, []);
 
   // Automatic Update Checker: detects new server deployment immediately
-  // Admin-only releases (adminVersion) prompt ONLY hashanbuddika1219@gmail.com, never regular shops!
+  // Shows the BILLQIVA New Update card on every app open / tab re-entry until user updates!
   useEffect(() => {
-    const checkVersion = async () => {
+    const checkVersion = async (forceReopen: boolean) => {
       try {
         const res = await fetch('/api/version', { cache: 'no-store' });
         if (!res.ok) return;
         const data = await res.json();
+        let nextVer: string | null = null;
         if (data?.version && data.version !== APP_VERSION) {
-          setUpdateAvailable(String(data.version));
+          nextVer = String(data.version);
         } else if (isSuperAdmin && data?.adminVersion && data.adminVersion !== ADMIN_APP_VERSION) {
-          setUpdateAvailable(String(data.adminVersion));
+          nextVer = String(data.adminVersion);
+        }
+        if (nextVer) {
+          setUpdateAvailable(nextVer);
+          if (forceReopen) setShowUpdateModal(true);
+        } else {
+          setUpdateAvailable(null);
+          setShowUpdateModal(false);
         }
       } catch {
         // offline
       }
     };
-    checkVersion();
-    const timer = window.setInterval(checkVersion, 5 * 60 * 1000);
+    void checkVersion(true);
+    const timer = window.setInterval(() => void checkVersion(false), 5 * 60 * 1000);
     const onVis = () => {
-      if (document.visibilityState === 'visible') checkVersion();
+      if (document.visibilityState === 'visible') {
+        void checkVersion(true);
+      }
     };
     document.addEventListener('visibilitychange', onVis);
     return () => {
@@ -1196,26 +1208,16 @@ export function App() {
 
         {/* Main Content Area */}
         <main className="main-content">
-        {updateAvailable && (
+        {updateAvailable && !showUpdateModal && (
           <div className="update-banner" style={{ marginBottom: 12 }}>
             <span>
               <RefreshCw size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-              New BILLQIVA <strong>v{updateAvailable}</strong> ready — 100% Data Safe (දත්ත කිසිවක් නැති නොවේ)
+              New BILLQIVA <strong>v{updateAvailable}</strong> ready — 100% Data Safe
             </span>
             <button
               className="btn btn-sm"
-              style={{ background: '#fff', color: '#065f46' }}
-              onClick={async () => {
-                if ('serviceWorker' in navigator) {
-                  const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
-                  await Promise.all(regs.map((r) => r.update().catch(() => {})));
-                }
-                if ('caches' in window) {
-                  const keys = await caches.keys();
-                  await Promise.all(keys.map((k) => caches.delete(k)));
-                }
-                window.location.reload();
-              }}
+              style={{ background: '#0a66ff', color: '#fff', borderRadius: 999 }}
+              onClick={() => setShowUpdateModal(true)}
             >
               Update Now
             </button>
@@ -2542,6 +2544,14 @@ export function App() {
             </button>
           </div>
         </div>
+      )}
+
+      {updateAvailable && showUpdateModal && (
+        <UpdateModalCard
+          currentVersion={APP_VERSION}
+          newVersion={updateAvailable}
+          onClose={() => setShowUpdateModal(false)}
+        />
       )}
 
       {toast && <div className="toast">{toast}</div>}
