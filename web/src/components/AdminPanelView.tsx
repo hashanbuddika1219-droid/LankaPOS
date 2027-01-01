@@ -27,6 +27,7 @@ interface Props {
   globalConfig: GlobalAppConfigDoc;
   adminError?: string | null;
   onRefreshShops?: () => Promise<void>;
+  onRemoveShop?: (uid: string, createdAt: number) => Promise<void>;
   onUpdateShop: (
     uid: string,
     patch: Partial<Pick<RegisteredShopDoc, 'status' | 'plan' | 'expiresAt' | 'suspendedReason' | 'adminNotice' | 'cloudSyncAllowed'>>
@@ -72,6 +73,7 @@ export const AdminPanelView: React.FC<Props> = ({
   globalConfig,
   adminError,
   onRefreshShops,
+  onRemoveShop,
   onUpdateShop,
   onSaveGlobalConfig,
   onSaveSalesRep,
@@ -79,9 +81,11 @@ export const AdminPanelView: React.FC<Props> = ({
 }) => {
   const [section, setSection] = useState<'shops' | 'reps' | 'controls'>('shops');
   const [cfgDraft, setCfgDraft] = useState<GlobalAppConfigDoc>(globalConfig);
-  const [filter, setFilter] = useState<'ALL' | 'ONLINE' | 'ACTIVE' | 'EXPIRING' | 'EXPIRED' | 'PENDING' | 'SUSPENDED' | 'OUTDATED'>('ALL');
+  const [filter, setFilter] = useState<'ALL' | 'ONLINE' | 'ACTIVE' | 'EXPIRING' | 'EXPIRED' | 'PENDING' | 'SUSPENDED' | 'OUTDATED' | 'UNUSED'>('ALL');
   const [sortBy, setSortBy] = useState<'ACTIVE' | 'NEWEST'>('ACTIVE');
   const [refreshing, setRefreshing] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState<RegisteredShopDoc | null>(null);
+  const [removing, setRemoving] = useState(false);
   const [search, setSearch] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
 
@@ -98,8 +102,9 @@ export const AdminPanelView: React.FC<Props> = ({
   }, [globalConfig]);
 
   const now = Date.now();
+  const publicLatestVer = APP_VERSION.endsWith('-admin') ? '1.18.5' : APP_VERSION;
   const isLiveOnline = (s: RegisteredShopDoc) => s.isOnline && now - s.lastSeenAt <= 5 * 60 * 1000;
-  const isOutdated = (s: RegisteredShopDoc) => !s.appVersion || compareSemver(s.appVersion, APP_VERSION) < 0;
+  const isOutdated = (s: RegisteredShopDoc) => !s.appVersion || compareSemver(s.appVersion, publicLatestVer) < 0;
   const getCycle = (s: RegisteredShopDoc) =>
     evaluateActivationCycle({
       status: s.status,
@@ -109,12 +114,20 @@ export const AdminPanelView: React.FC<Props> = ({
       isSuperAdmin: s.email?.toLowerCase() === 'hashanbuddika1219@gmail.com',
       nowMs: now,
     });
+  const isUnusedShop = (s: RegisteredShopDoc) => {
+    if (s.email?.toLowerCase() === 'hashanbuddika1219@gmail.com') return false;
+    const online = isLiveOnline(s);
+    const idle7d = !online && (s.lastSeenAt || 0) > 0 && now - s.lastSeenAt > 7 * 86_400_000;
+    const zeroAct = !online && (s.salesCount || 0) === 0 && (s.productCount || 0) === 0;
+    return zeroAct || idle7d || s.status === 'SUSPENDED' || Boolean(getCycle(s)?.isHardExpired);
+  };
 
   const onlineCount = shops.filter(isLiveOnline).length;
   const activeCount = shops.filter((s) => s.status === 'ACTIVE').length;
   const expiringCount = shops.filter((s) => getCycle(s)?.isDay28Warning).length;
   const expiredCount = shops.filter((s) => getCycle(s)?.isHardExpired).length;
   const outdatedCount = shops.filter(isOutdated).length;
+  const unusedCount = shops.filter(isUnusedShop).length;
   const upToDateCount = Math.max(0, shops.length - outdatedCount);
 
   const filtered = shops
@@ -136,6 +149,7 @@ export const AdminPanelView: React.FC<Props> = ({
       if (filter === 'SUSPENDED') return s.status === 'SUSPENDED';
       if (filter === 'PENDING') return s.status === 'PENDING';
       if (filter === 'OUTDATED') return isOutdated(s);
+      if (filter === 'UNUSED') return isUnusedShop(s);
       return true;
     })
     .sort((a, b) =>
@@ -240,6 +254,7 @@ export const AdminPanelView: React.FC<Props> = ({
                 ['ALL', `All (${shops.length})`],
                 ['ONLINE', `Online (${onlineCount})`],
                 ['ACTIVE', `Active (${activeCount})`],
+                ['UNUSED', `Unused (${unusedCount})`],
                 ['EXPIRING', `Expiring ≤2d (${expiringCount})`],
                 ['EXPIRED', `Expired (${expiredCount})`],
                 ['OUTDATED', `Outdated (${outdatedCount})`],
@@ -353,6 +368,14 @@ export const AdminPanelView: React.FC<Props> = ({
                             </button>
                           </>
                         )}
+                        {onRemoveShop && (
+                          <button
+                            className="btn btn-rose btn-sm"
+                            onClick={() => setRemoveTarget(s)}
+                          >
+                            <Trash2 size={14} /> Deactivate &amp; Remove
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -360,6 +383,48 @@ export const AdminPanelView: React.FC<Props> = ({
               })
             )}
           </div>
+
+          {removeTarget && onRemoveShop && (
+            <div className="modal-backdrop" onClick={() => !removing && setRemoveTarget(null)}>
+              <div className="modal-card col" style={{ gap: 10 }} onClick={(e) => e.stopPropagation()}>
+                <h3 style={{ margin: 0, color: 'var(--rose)' }}>
+                  Deactivate &amp; Remove {removeTarget.shopName || removeTarget.email}?
+                </h3>
+                <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                  This immediately deactivates &amp; signs out this shop and permanently removes it from your BILLQIVA Admin list.
+                </div>
+                <div className="card" style={{ padding: 10, background: 'var(--rose-bg)', fontSize: 12.5 }}>
+                  <div><strong>{removeTarget.shopName || 'Unnamed Shop'}</strong></div>
+                  <div>{removeTarget.email || removeTarget.uid}</div>
+                  <div>Items: {removeTarget.productCount} • Bills: {removeTarget.salesCount}</div>
+                </div>
+                <div className="grid-2">
+                  <button
+                    className="btn btn-outline"
+                    disabled={removing}
+                    onClick={() => setRemoveTarget(null)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    className="btn btn-rose"
+                    disabled={removing}
+                    onClick={async () => {
+                      setRemoving(true);
+                      try {
+                        await onRemoveShop(removeTarget.uid, removeTarget.createdAt || 0);
+                        setRemoveTarget(null);
+                      } finally {
+                        setRemoving(false);
+                      }
+                    }}
+                  >
+                    <Trash2 size={14} /> {removing ? 'Removing...' : 'Deactivate & Remove'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </>
       )}
 

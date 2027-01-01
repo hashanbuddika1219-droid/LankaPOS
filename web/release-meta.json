@@ -5,5 +5,15 @@
   "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.5/ZELVO.apk",
   "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
   "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.5",
-  "notes": "v1.18.5: 100% reliable automatic stock restoration on Refund, Return & Cancel/Delete Bill across Android APK & Desktop/Web (including cloud-synced bills & credit balance reversal), plus guaranteed visibility for every newly registered shop & newly added customer with manual Admin Refresh and clock-skew-safe cloud sync."
+  "notes": "v1.18.5: 100% reliable automatic stock restoration on Refund, Return & Cancel/Delete Bill across Android APK & Desktop/Web (including cloud-synced bills & credit balance reversal), plus guaranteed visibility for every newly registered shop & newly added customer with manual Admin Refresh and clock-skew-safe cloud sync.",
+  "adminRelease": {
+    "app": "ZELVO",
+    "version": "1.18.6-admin",
+    "versionCode": 40,
+    "adminOnly": true,
+    "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.6-admin/ZELVO.apk",
+    "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.6-admin/ZELVO.apk",
+    "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.6-admin",
+    "notes": "v1.18.6-admin (Admin Only — hashanbuddika1219@gmail.com): Added 1-tap Deactivate & Permanently Remove button + Unused shops filter in Owner Admin Panel, plus dedicated Admin-only update channel."
+  }
 }

@@ -42,6 +42,7 @@ import {
   Bell,
 } from 'lucide-react';
 import {
+  ADMIN_APP_VERSION,
   APP_VERSION,
   auth,
   db,
@@ -51,6 +52,7 @@ import {
 import {
   addCashDrawerEntryDoc,
   addExpenseDoc,
+  adminDeactivateAndRemoveShop,
   adminDeleteSalesRepDoc,
   adminFetchAllRegisteredShopsNow,
   adminSaveGlobalConfig,
@@ -331,6 +333,7 @@ export function App() {
   }, []);
 
   // Automatic Update Checker: detects new server deployment immediately
+  // Admin-only releases (adminVersion) prompt ONLY hashanbuddika1219@gmail.com, never regular shops!
   useEffect(() => {
     const checkVersion = async () => {
       try {
@@ -339,6 +342,8 @@ export function App() {
         const data = await res.json();
         if (data?.version && data.version !== APP_VERSION) {
           setUpdateAvailable(String(data.version));
+        } else if (isSuperAdmin && data?.adminVersion && data.adminVersion !== ADMIN_APP_VERSION) {
+          setUpdateAvailable(String(data.adminVersion));
         }
       } catch {
         // offline
@@ -354,7 +359,7 @@ export function App() {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, []);
+  }, [isSuperAdmin]);
 
   // Auth listener
   useEffect(() => {
@@ -2129,6 +2134,10 @@ export function App() {
                     setAdminShopsError(msg);
                     notify(msg);
                   }
+                }}
+                onRemoveShop={async (targetUid, createdAt) => {
+                  await adminDeactivateAndRemoveShop(targetUid, createdAt);
+                  notify('Shop deactivated & permanently removed ✓');
                 }}
                 onUpdateShop={async (targetUid, patch) => {
                   await adminUpdateRegisteredShop(targetUid, patch);

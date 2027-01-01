@@ -261,6 +261,7 @@ object AppUpdateUtils {
 object AppUpdateManager {
     const val PERMANENT_DOWNLOAD_URL = "https://zelvo-pos-opsmiuckhq-as.a.run.app/download"
     private const val PRIMARY_MANIFEST_URL = "https://zelvo-pos-opsmiuckhq-as.a.run.app/api/android-release"
+    private const val ADMIN_MANIFEST_URL = "https://zelvo-pos-opsmiuckhq-as.a.run.app/api/android-release-admin"
     private const val GITHUB_LATEST_API_URL = "https://api.github.com/repos/hashanbuddika1219-droid/LankaPOS/releases/latest"
     private const val FALLBACK_LATEST_APK_URL = "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk"
     private const val ALLOWED_APK_HOST_1 = "github.com"
@@ -288,10 +289,13 @@ object AppUpdateManager {
      * Also fetches `zelvo-update-manifest.json` (static release CDN, zero API rate limit) to pick:
      * 1) A tiny binary Delta Patch (`.zpatch`) matching the phone's installed APK SHA-256
      * 2) Otherwise the smallest per-CPU Slim APK (`arm64-v8a` / `armeabi-v7a`) for this phone.
+     * When [isAdminChannel] is true (strictly Super Admin `hashanbuddika1219@gmail.com`), also checks
+     * the private `/api/android-release-admin` channel so admin-only updates never reach regular shops.
      */
     suspend fun checkForUpdate(
         minRequiredVersion: String = "",
-        context: Context? = null
+        context: Context? = null,
+        isAdminChannel: Boolean = false
     ): Result<AppUpdateInfo?> = withContext(Dispatchers.IO) {
         runCatching {
             val currentName = BuildConfig.VERSION_NAME
@@ -301,6 +305,20 @@ object AppUpdateManager {
             // 1. Try primary Cloud Run manifest (zero rate limits behind Sri Lankan mobile CGNAT!)
             var candidate = fetchUrlText(PRIMARY_MANIFEST_URL)?.let {
                 AppUpdateUtils.parseCloudRunReleaseJson(it)
+            }
+
+            // 1b. Super-Admin-only update channel (exclusively for hashanbuddika1219@gmail.com)
+            if (isAdminChannel) {
+                val adminCandidate = fetchUrlText(ADMIN_MANIFEST_URL)?.let {
+                    AppUpdateUtils.parseCloudRunReleaseJson(it)
+                }
+                if (adminCandidate != null && (
+                        candidate == null ||
+                        AppUpdateUtils.isNewerRelease(candidate.versionName, candidate.versionCode, adminCandidate.versionName, adminCandidate.versionCode)
+                    )
+                ) {
+                    candidate = adminCandidate
+                }
             }
 
             // 2. Fallback to GitHub Releases API if Cloud Run unreachable or older than minRequiredVersion

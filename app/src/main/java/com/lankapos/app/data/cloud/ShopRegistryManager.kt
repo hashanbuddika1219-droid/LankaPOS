@@ -960,6 +960,22 @@ class ShopRegistryManager(
         val fs = FirebaseBootstrap.firestoreOrNull(context)
             ?: return@withContext Result.failure(IllegalStateException("Firebase not configured"))
         runCatching {
+            val now = System.currentTimeMillis()
+            val safeUpdated = maxOf(now, target.createdAt)
+            // Step 1: Deactivate + force sign-out so any live open session gets locked immediately
+            runCatching {
+                fs.collection("registered_shops").document(target.uid).update(
+                    mapOf(
+                        "status" to "SUSPENDED",
+                        "cloudSyncAllowed" to false,
+                        "forceSignOutAt" to now,
+                        "suspendedReason" to "Shop deactivated and removed by BILLQIVA Admin.",
+                        "updatedAt" to safeUpdated
+                    )
+                ).await()
+                kotlinx.coroutines.delay(250L)
+            }
+            // Step 2: Permanently remove from registered_shops & private admin notes
             fs.collection("registered_shops").document(target.uid).delete().await()
             runCatching { fs.collection("registered_shops_private").document(target.uid).delete().await() }
             Unit

@@ -601,7 +601,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             val minVer = if (isSuperAdmin.value) "" else globalAppConfig.value.minAppVersion
-            val result = AppUpdateManager.checkForUpdate(minRequiredVersion = minVer, context = app)
+            val result = AppUpdateManager.checkForUpdate(
+                minRequiredVersion = minVer,
+                context = app,
+                isAdminChannel = isSuperAdmin.value
+            )
             result.onSuccess { info ->
                 if (info == null) {
                     _appUpdateState.value = AppUpdateUiState.Idle

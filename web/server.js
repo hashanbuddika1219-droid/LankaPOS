@@ -27,10 +27,15 @@ let androidRelease = {
   releasePageUrl: `https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v${appVersion}`,
   notes: '100% Data-Safe ZELVO update with automatic pre-update backup and cloud sync.',
 };
+let androidAdminRelease = null;
 try {
   const raw = JSON.parse(fs.readFileSync(releaseMetaPath, 'utf8'));
   if (raw?.version) {
-    androidRelease = { ...androidRelease, ...raw };
+    const { adminRelease, ...publicMeta } = raw;
+    androidRelease = { ...androidRelease, ...publicMeta };
+    if (adminRelease?.version) {
+      androidAdminRelease = { ...androidRelease, ...adminRelease };
+    }
   }
 } catch {
   // fallback
@@ -53,19 +58,37 @@ app.use((_req, res, next) => {
 // Never cache version endpoints or service worker so iOS/Desktop/Android users detect updates immediately!
 app.get('/api/version', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-  res.json({ version: appVersion, app: 'ZELVO', versionCode: androidRelease.versionCode });
+  res.json({
+    version: appVersion,
+    adminVersion: androidAdminRelease?.version || appVersion,
+    app: 'ZELVO',
+    versionCode: androidRelease.versionCode,
+  });
 });
 
-// Zero-rate-limit Android Auto-Update manifest (handles 100-10,000+ Sri Lankan shops behind mobile CGNAT!)
+// Zero-rate-limit Public Android Auto-Update manifest (handles 100-10,000+ Sri Lankan shops behind mobile CGNAT!)
 app.get('/api/android-release', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.json(androidRelease);
 });
 
-// Permanent single link for new shops to always download the latest verified ZELVO Android APK
+// Dedicated Super-Admin-Only Android Auto-Update manifest (used exclusively by hashanbuddika1219@gmail.com)
+app.get('/api/android-release-admin', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.json(androidAdminRelease || androidRelease);
+});
+
+// Permanent single link for new shops to always download the latest verified public BILLQIVA Android APK
 app.get('/download', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.redirect(302, androidRelease.latestApkUrl);
+});
+
+// Direct download link for the Super-Admin-only APK build
+app.get('/download-admin', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const target = androidAdminRelease?.apkUrl || androidRelease.latestApkUrl;
+  res.redirect(302, target);
 });
 
 app.get('/sw.js', (_req, res) => {

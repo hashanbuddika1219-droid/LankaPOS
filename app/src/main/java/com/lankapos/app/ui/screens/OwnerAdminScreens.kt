@@ -290,15 +290,27 @@ fun OwnerAdminPanelScreen(
     var repSearch by remember { mutableStateOf("") }
     var manageTarget by remember { mutableStateOf<RegisteredShopInfo?>(null) }
     var deactivateTarget by remember { mutableStateOf<RegisteredShopInfo?>(null) }
+    var removeTarget by remember { mutableStateOf<RegisteredShopInfo?>(null) }
     var showRepEditor by remember { mutableStateOf(false) }
     var editRepTarget by remember { mutableStateOf<SalesRepInfo?>(null) }
     var deleteRepTarget by remember { mutableStateOf<SalesRepInfo?>(null) }
 
     val latestVer = com.lankapos.app.BuildConfig.VERSION_NAME
+    // When running an admin-only release (e.g. 1.18.6-admin), compare customer shops against the latest public version (1.18.5).
+    val publicLatestVer = remember(latestVer) {
+        if (latestVer.endsWith("-admin", ignoreCase = true)) "1.18.5" else latestVer
+    }
     fun isShopOutdated(sh: RegisteredShopInfo): Boolean {
         val v = sh.appVersion.trim()
         if (v.isBlank()) return true
-        return com.lankapos.app.core.AppUpdateUtils.compareVersions(v, latestVer) < 0
+        return com.lankapos.app.core.AppUpdateUtils.compareVersions(v, publicLatestVer) < 0
+    }
+    fun isShopUnused(sh: RegisteredShopInfo): Boolean {
+        if (OwnerAdminConfig.isSuperAdminEmail(sh.email)) return false
+        val online = sh.isCurrentlyOnline(nowMs)
+        val idleOver7Days = !online && sh.lastSeenAt > 0L && (nowMs - sh.lastSeenAt) > 7L * 86_400_000L
+        val zeroActivity = !online && sh.salesCount == 0 && sh.productCount == 0
+        return zeroActivity || idleOver7Days || sh.status == "SUSPENDED" || sh.isExpired(nowMs)
     }
 
     val onlineCount = remember(shops, nowMs) { shops.count { it.isCurrentlyOnline(nowMs) } }
@@ -307,6 +319,7 @@ fun OwnerAdminPanelScreen(
     val suspendedCount = remember(shops) { shops.count { it.status == "SUSPENDED" } }
     val expiredCount = remember(shops, nowMs) { shops.count { it.isExpired(nowMs) } }
     val outdatedCount = remember(shops) { shops.count { isShopOutdated(it) } }
+    val unusedCount = remember(shops, nowMs) { shops.count { isShopUnused(it) } }
     val upToDateCount = (shops.size - outdatedCount).coerceAtLeast(0)
     val totalProducts = remember(shops) { shops.sumOf { it.productCount } }
     val totalTodaySales = remember(shops) { shops.sumOf { it.todaySalesCents } }
@@ -381,6 +394,7 @@ fun OwnerAdminPanelScreen(
                 4 -> sh.status == "SUSPENDED"
                 5 -> sh.isExpired(nowMs)
                 6 -> isShopOutdated(sh)
+                7 -> isShopUnused(sh)
                 else -> true
             }
             val qOk = q.isEmpty() ||
@@ -563,7 +577,8 @@ fun OwnerAdminPanelScreen(
                                 "Pending ($pendingCount)",
                                 "Suspended ($suspendedCount)",
                                 "Expired ($expiredCount)",
-                                "Outdated ($outdatedCount)"
+                                "Outdated ($outdatedCount)",
+                                "Unused ($unusedCount)"
                             )
                             chips.forEachIndexed { idx, label ->
                                 item { PosChip(label, filterTab == idx, { filterTab = idx }) }
@@ -840,6 +855,18 @@ fun OwnerAdminPanelScreen(
                                         Icon(Icons.Default.Tune, null, modifier = Modifier.size(15.dp))
                                         Spacer(Modifier.width(4.dp))
                                         Text("Control", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    }
+                                    if (!isSelf) {
+                                        FilledTonalIconButton(
+                                            onClick = { removeTarget = sh },
+                                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                                containerColor = RoseBg,
+                                                contentColor = RoseDanger
+                                            ),
+                                            modifier = Modifier.size(40.dp)
+                                        ) {
+                                            Icon(Icons.Default.DeleteForever, "Deactivate & Remove Shop", modifier = Modifier.size(19.dp))
+                                        }
                                     }
                                     if (sh.phone.isNotBlank()) {
                                         IconButton(
@@ -1327,6 +1354,20 @@ fun OwnerAdminPanelScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
+                    OutlinedButton(
+                        onClick = {
+                            deactivateTarget = null
+                            removeTarget = sh
+                        },
+                        border = BorderStroke(1.dp, RoseDanger),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = RoseDanger),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.DeleteForever, null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Deactivate & Remove Permanently", fontWeight = FontWeight.Bold)
+                    }
                 }
             },
             confirmButton = {
@@ -1336,9 +1377,45 @@ fun OwnerAdminPanelScreen(
                         onQuickSetStatus(sh, "SUSPENDED", reason)
                         deactivateTarget = null
                     }
-                ) { Text("Deactivate Now", fontWeight = FontWeight.Bold) }
+                ) { Text("Deactivate Only", fontWeight = FontWeight.Bold) }
             },
             dismissButton = { TextButton(onClick = { deactivateTarget = null }) { Text("Cancel") } }
+        )
+    }
+
+    // Direct Deactivate & Permanently Remove Unused Shop Confirmation Dialog
+    removeTarget?.let { sh ->
+        AlertDialog(
+            onDismissRequest = { removeTarget = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            icon = { Icon(Icons.Default.DeleteForever, null, tint = RoseDanger) },
+            title = { Text("Deactivate & Remove ${sh.shopName.ifBlank { sh.email }}?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "This will immediately deactivate & force sign-out this shop, and permanently remove it from your BILLQIVA Admin list.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = InkMuted
+                    )
+                    Surface(color = RoseBg, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(sh.shopName.ifBlank { "Unnamed Shop" }, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = RoseDanger)
+                            Text(sh.email.ifBlank { sh.uid }, fontSize = 11.5.sp, color = InkMuted)
+                            Text("Stock: ${sh.productCount} • Bills: ${sh.salesCount}", fontSize = 11.sp, color = InkSubtle)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = RoseDanger, contentColor = Color.White),
+                    onClick = {
+                        onDeleteShop(sh)
+                        removeTarget = null
+                    }
+                ) { Text("Deactivate & Remove", fontWeight = FontWeight.ExtraBold) }
+            },
+            dismissButton = { TextButton(onClick = { removeTarget = null }) { Text("Cancel") } }
         )
     }
 

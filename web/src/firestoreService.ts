@@ -1067,6 +1067,26 @@ export async function adminUpdateRegisteredShop(
   }
 }
 
+export async function adminDeactivateAndRemoveShop(targetUid: string, createdAt = 0): Promise<void> {
+  const path = `registered_shops/${targetUid}`;
+  const now = Date.now();
+  const safeUpdated = Math.max(now, Number(createdAt || 0));
+  try {
+    await updateDoc(doc(db, 'registered_shops', targetUid), {
+      status: 'SUSPENDED',
+      cloudSyncAllowed: false,
+      forceSignOutAt: now,
+      suspendedReason: 'Shop deactivated and removed by BILLQIVA Admin.',
+      updatedAt: safeUpdated,
+    }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 250));
+    await deleteDoc(doc(db, 'registered_shops', targetUid));
+    await deleteDoc(doc(db, 'registered_shops_private', targetUid)).catch(() => {});
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
 export async function adminSaveGlobalConfig(cfg: GlobalAppConfigDoc): Promise<void> {
   const path = 'app_config/global';
   const payload: GlobalAppConfigDoc = {
