@@ -1584,19 +1584,25 @@ export function App() {
                   )}
                 </div>
 
-                {/* GROUP 0: Industry Workspaces (Tuition Academy & Company Attendance / HR) */}
-                <div className="hub-group">
-                  <button className="hub-row" onClick={() => setMoreView('tuition')}>
-                    <span className="hub-icon-box" style={{ background: 'var(--emerald-bg)', color: 'var(--emerald)' }}><GraduationCap size={18} /></span>
-                    <span style={{ flex: 1 }}>Tuition Class &amp; Academy (Students, Attendance, Fees)</span>
-                    <ChevronRight size={17} color="var(--text-subtle)" />
-                  </button>
-                  <button className="hub-row" onClick={() => setMoreView('company_attendance')}>
-                    <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Building2 size={18} /></span>
-                    <span style={{ flex: 1 }}>Company Attendance &amp; HR (Auto 3-Shift &amp; Monthly Sheet)</span>
-                    <ChevronRight size={17} color="var(--text-subtle)" />
-                  </button>
-                </div>
+                {/* GROUP 0: Industry Workspace (shown ONLY for matching Business Category — identical to Android) */}
+                {(businessProfile.mode === 'TUITION' || businessProfile.mode === 'COMPANY_ATTENDANCE') && (
+                  <div className="hub-group">
+                    {businessProfile.mode === 'TUITION' && (
+                      <button className="hub-row" onClick={() => setMoreView('tuition')}>
+                        <span className="hub-icon-box" style={{ background: 'var(--emerald-bg)', color: 'var(--emerald)' }}><GraduationCap size={18} /></span>
+                        <span style={{ flex: 1 }}>Tuition Class &amp; Academy (Students, Attendance, Fees)</span>
+                        <ChevronRight size={17} color="var(--text-subtle)" />
+                      </button>
+                    )}
+                    {businessProfile.mode === 'COMPANY_ATTENDANCE' && (
+                      <button className="hub-row" onClick={() => setMoreView('company_attendance')}>
+                        <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Building2 size={18} /></span>
+                        <span style={{ flex: 1 }}>Company Attendance &amp; HR (Auto 3-Shift &amp; Monthly Sheet)</span>
+                        <ChevronRight size={17} color="var(--text-subtle)" />
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {/* GROUP 1: Operations & Reports */}
                 <div className="hub-group">
