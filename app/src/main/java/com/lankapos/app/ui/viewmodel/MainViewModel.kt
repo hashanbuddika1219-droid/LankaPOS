@@ -1981,6 +1981,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun deleteShop(shopId: String) {
+        val currentUid = _currentUser.value?.uid.orEmpty()
+        viewModelScope.launch {
+            val target = db.shopDao().getShop(shopId) ?: return@launch
+            if (!AccountIsolation.canAccessShop(currentUid, target.ownerUid)) {
+                notify("Cannot delete another account's business profile")
+                return@launch
+            }
+            val owned = db.shopDao().getShopsForOwner(currentUid)
+            if (owned.size <= 1) {
+                notify("You must keep at least 1 active business profile")
+                return@launch
+            }
+            val replacement = owned.firstOrNull { it.id != shopId } ?: return@launch
+            if (activeShopId.value == shopId) {
+                prefs.setActiveShopId(replacement.id)
+                prefs.setLastActiveShopForUid(currentUid, replacement.id)
+                _cart.value = CartState()
+            }
+            db.shopDao().deleteShopAndAllLocalData(shopId)
+            if (currentUid.isNotBlank()) {
+                sync.deleteShopFromCloud(currentUid, shopId)
+                val activeAfter = db.shopDao().getShop(activeShopId.value) ?: replacement
+                _currentUser.value?.let {
+                    pushHeartbeatOnce(it, isOnline = isInForeground, shopOverride = activeAfter)
+                }
+            }
+            notify("Deleted '${target.name}' ✓")
+        }
+    }
+
     // ---------- TUITION / ACADEMY ACTIONS (CLASSES, STUDENTS, QR ATTENDANCE, MONTHLY FEES) ----------
 
     fun saveTuitionClass(cls: TuitionClassEntity) {

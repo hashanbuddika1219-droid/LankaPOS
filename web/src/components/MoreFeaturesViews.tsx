@@ -1197,10 +1197,12 @@ export const BusinessProfilesView: React.FC<{
   onSelectShop: (shopId: string) => void;
   onCreateShop: (name: string, businessType: string) => Promise<void>;
   onUpdateBusinessType?: (shop: ShopDoc, businessType: string) => Promise<void>;
+  onDeleteShop?: (shop: ShopDoc) => Promise<void>;
   onNotify: (msg: string) => void;
-}> = ({ shops, activeShopId, onSelectShop, onCreateShop, onUpdateBusinessType, onNotify }) => {
+}> = ({ shops, activeShopId, onSelectShop, onCreateShop, onUpdateBusinessType, onDeleteShop, onNotify }) => {
   const [name, setName] = useState('');
   const [bType, setBType] = useState('Grocery & Retail');
+  const [confirmDelete, setConfirmDelete] = useState<ShopDoc | null>(null);
   const activeShop = shops.find((x) => x.id === activeShopId);
 
   return (
@@ -1288,22 +1290,62 @@ export const BusinessProfilesView: React.FC<{
         </button>
       </div>
       {shops.map((sh) => (
-        <button
+        <div
           key={sh.id}
           className="card row-between"
-          style={{ width: '100%', cursor: 'pointer', textAlign: 'left', borderColor: sh.id === activeShopId ? 'var(--blue)' : undefined }}
-          onClick={() => {
-            onSelectShop(sh.id);
-            onNotify(`Switched to ${sh.name}`);
-          }}
+          style={{ width: '100%', textAlign: 'left', borderColor: sh.id === activeShopId ? 'var(--blue)' : undefined, gap: 10 }}
         >
-          <div>
+          <div
+            style={{ flex: 1, cursor: 'pointer' }}
+            onClick={() => {
+              onSelectShop(sh.id);
+              onNotify(`Switched to ${sh.name}`);
+            }}
+          >
             <div style={{ fontWeight: 800 }}>{sh.name}</div>
             <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>{sh.businessType} • {sh.currency}</div>
           </div>
-          {sh.id === activeShopId && <span className="badge badge-emerald"><CheckCircle2 size={13} /> Active</span>}
-        </button>
+          <div className="row" style={{ gap: 6, flexShrink: 0 }}>
+            {sh.id === activeShopId && <span className="badge badge-emerald"><CheckCircle2 size={13} /> Active</span>}
+            {shops.length > 1 && onDeleteShop && (
+              <button
+                className="btn btn-outline btn-sm"
+                style={{ color: 'var(--rose)', borderColor: 'rgba(225,29,72,0.35)' }}
+                onClick={() => setConfirmDelete(sh)}
+                title="Delete Business Profile"
+              >
+                <Trash2 size={14} /> Delete
+              </button>
+            )}
+          </div>
+        </div>
       ))}
+
+      {confirmDelete && onDeleteShop && (
+        <div className="modal-backdrop" onClick={() => setConfirmDelete(null)}>
+          <div className="modal-card col" style={{ gap: 12, maxWidth: 400 }} onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ margin: 0, color: 'var(--rose)' }}>Delete Business Profile?</h3>
+            <div style={{ fontWeight: 800 }}>{confirmDelete.name}</div>
+            <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+              This removes this business profile ({confirmDelete.businessType}). Your other business profiles stay safe.
+            </div>
+            <div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
+              <button className="btn btn-outline btn-sm" onClick={() => setConfirmDelete(null)}>Cancel</button>
+              <button
+                className="btn btn-sm"
+                style={{ background: 'var(--rose)', color: '#fff' }}
+                onClick={async () => {
+                  const target = confirmDelete;
+                  setConfirmDelete(null);
+                  await onDeleteShop(target);
+                }}
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

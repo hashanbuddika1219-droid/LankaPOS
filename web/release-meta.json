@@ -1,9 +1,9 @@
 {
   "app": "ZELVO",
-  "version": "1.18.1",
-  "versionCode": 35,
-  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.1/ZELVO.apk",
+  "version": "1.18.2",
+  "versionCode": 36,
+  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.2/ZELVO.apk",
   "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
-  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.1",
-  "notes": "v1.18.1: 100% Same-Gmail Cross-Device & Cross-Platform Data Sync — full bidirectional cloud pull for Sales, Expenses & Suppliers alongside Products & Customers, automatic active-shop matching across Android & Web via registered_shops.shopId, and automatic foreground sync when returning to the app."
+  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.2",
+  "notes": "v1.18.2: Delete Business Profile option with confirmation dialog (local + cloud cleanup, automatic active-profile switching & minimum-1-profile safety) + 100% Same-Gmail Cross-Device Sync."
 }

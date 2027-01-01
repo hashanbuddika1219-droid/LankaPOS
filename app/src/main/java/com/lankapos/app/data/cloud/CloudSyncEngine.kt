@@ -136,6 +136,16 @@ class CloudSyncEngine(
         matchedRegistryLocalId ?: newestLocalId
     }
 
+    /** Deletes a business profile document from Firestore under `users/{uid}/shops/{shopId}`. */
+    suspend fun deleteShopFromCloud(uid: String, shopId: String) = withContext(Dispatchers.IO) {
+        if (uid.isBlank() || shopId.isBlank()) return@withContext
+        val fs = FirebaseBootstrap.firestoreOrNull(context) ?: return@withContext
+        val remoteShopDocId = Regex("^u_[A-Za-z0-9]{1,10}_(.+)$").find(shopId)?.groupValues?.getOrNull(1) ?: shopId
+        runCatching {
+            fs.collection("users").document(uid).collection("shops").document(remoteShopDocId).delete().await()
+        }
+    }
+
     suspend fun syncNow(shopId: String, allowCloudSync: Boolean = true): Result<Int> = withContext(Dispatchers.IO) {
         if (!allowCloudSync) {
             _state.value = CloudSyncState.Error("Cloud sync disabled by admin")

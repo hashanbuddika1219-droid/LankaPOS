@@ -156,6 +156,15 @@ export function buildDefaultShop(uid: string, label?: string | null, shopId = 'd
   };
 }
 
+export async function deleteShopDoc(uid: string, shopId: string): Promise<void> {
+  const path = `users/${uid}/shops/${shopId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'shops', shopId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
 export async function saveShopDoc(uid: string, shop: ShopDoc): Promise<void> {
   const path = `users/${uid}/shops/${shop.id}`;
   const safePaper: 58 | 80 = shop.paperWidthMm === 80 ? 80 : 58;

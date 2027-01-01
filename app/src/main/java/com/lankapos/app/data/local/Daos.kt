@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -29,6 +30,107 @@ interface ShopDao {
 
     @Query("DELETE FROM shops WHERE id = :shopId")
     suspend fun deleteShopById(shopId: String)
+
+    @Query("DELETE FROM branches WHERE shopId = :shopId")
+    suspend fun deleteBranchesByShop(shopId: String)
+
+    @Query("DELETE FROM staff WHERE shopId = :shopId")
+    suspend fun deleteStaffByShop(shopId: String)
+
+    @Query("DELETE FROM products WHERE shopId = :shopId")
+    suspend fun deleteProductsByShop(shopId: String)
+
+    @Query("DELETE FROM product_batches WHERE shopId = :shopId")
+    suspend fun deleteBatchesByShop(shopId: String)
+
+    @Query("DELETE FROM stock_movements WHERE shopId = :shopId")
+    suspend fun deleteMovementsByShop(shopId: String)
+
+    @Query("DELETE FROM stock_transfers WHERE shopId = :shopId")
+    suspend fun deleteTransfersByShop(shopId: String)
+
+    @Query("DELETE FROM customers WHERE shopId = :shopId")
+    suspend fun deleteCustomersByShop(shopId: String)
+
+    @Query("DELETE FROM suppliers WHERE shopId = :shopId")
+    suspend fun deleteSuppliersByShop(shopId: String)
+
+    @Query("DELETE FROM ledger_entries WHERE shopId = :shopId")
+    suspend fun deleteLedgerByShop(shopId: String)
+
+    @Query("DELETE FROM sales WHERE shopId = :shopId")
+    suspend fun deleteSalesByShop(shopId: String)
+
+    @Query("DELETE FROM sale_items WHERE shopId = :shopId")
+    suspend fun deleteSaleItemsByShop(shopId: String)
+
+    @Query("DELETE FROM payments WHERE shopId = :shopId")
+    suspend fun deletePaymentsByShop(shopId: String)
+
+    @Query("DELETE FROM held_bills WHERE shopId = :shopId")
+    suspend fun deleteHeldBillsByShop(shopId: String)
+
+    @Query("DELETE FROM purchases WHERE shopId = :shopId")
+    suspend fun deletePurchasesByShop(shopId: String)
+
+    @Query("DELETE FROM purchase_items WHERE shopId = :shopId")
+    suspend fun deletePurchaseItemsByShop(shopId: String)
+
+    @Query("DELETE FROM expenses WHERE shopId = :shopId")
+    suspend fun deleteExpensesByShop(shopId: String)
+
+    @Query("DELETE FROM cash_drawer_sessions WHERE shopId = :shopId")
+    suspend fun deleteDrawerSessionsByShop(shopId: String)
+
+    @Query("DELETE FROM cash_drawer_entries WHERE shopId = :shopId")
+    suspend fun deleteDrawerEntriesByShop(shopId: String)
+
+    @Query("DELETE FROM returns WHERE shopId = :shopId")
+    suspend fun deleteReturnsByShop(shopId: String)
+
+    @Query("DELETE FROM audit_logs WHERE shopId = :shopId")
+    suspend fun deleteAuditLogsByShop(shopId: String)
+
+    @Query("DELETE FROM tuition_classes WHERE shopId = :shopId")
+    suspend fun deleteTuitionClassesByShop(shopId: String)
+
+    @Query("DELETE FROM tuition_students WHERE shopId = :shopId")
+    suspend fun deleteTuitionStudentsByShop(shopId: String)
+
+    @Query("DELETE FROM tuition_attendance WHERE shopId = :shopId")
+    suspend fun deleteTuitionAttendanceByShop(shopId: String)
+
+    @Query("DELETE FROM tuition_fee_payments WHERE shopId = :shopId")
+    suspend fun deleteTuitionFeesByShop(shopId: String)
+
+    @Transaction
+    suspend fun deleteShopAndAllLocalData(shopId: String) {
+        deleteTuitionFeesByShop(shopId)
+        deleteTuitionAttendanceByShop(shopId)
+        deleteTuitionStudentsByShop(shopId)
+        deleteTuitionClassesByShop(shopId)
+        deleteAuditLogsByShop(shopId)
+        deleteReturnsByShop(shopId)
+        deleteDrawerEntriesByShop(shopId)
+        deleteDrawerSessionsByShop(shopId)
+        deleteExpensesByShop(shopId)
+        deletePurchaseItemsByShop(shopId)
+        deletePurchasesByShop(shopId)
+        deleteHeldBillsByShop(shopId)
+        deletePaymentsByShop(shopId)
+        deleteSaleItemsByShop(shopId)
+        deleteSalesByShop(shopId)
+        deleteLedgerByShop(shopId)
+        deleteSuppliersByShop(shopId)
+        deleteCustomersByShop(shopId)
+        deleteTransfersByShop(shopId)
+        deleteMovementsByShop(shopId)
+        deleteBatchesByShop(shopId)
+        deleteProductsByShop(shopId)
+        deleteStaffByShop(shopId)
+        deleteBranchesByShop(shopId)
+        deleteShopById(shopId)
+    }
 
     @Query("SELECT * FROM shops WHERE id = :shopId LIMIT 1")
     suspend fun getShop(shopId: String): ShopEntity?

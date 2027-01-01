@@ -63,6 +63,7 @@ import {
   deleteBatchDoc,
   deleteBranchDoc,
   deleteExpenseDoc,
+  deleteShopDoc,
   deleteStaffDoc,
   generateMissingBarcodesBatch,
   getShopSubcollection,
@@ -1876,6 +1877,22 @@ export function App() {
                   const u = await ensureSignedIn();
                   if (!u) return;
                   await saveShopDoc(u.uid, { ...targetShop, businessType: nextType, ownerUid: u.uid });
+                }}
+                onDeleteShop={async (targetShop) => {
+                  const u = await ensureSignedIn();
+                  if (!u) return;
+                  const remaining = allShops.filter((x) => x.id !== targetShop.id);
+                  if (remaining.length === 0) {
+                    notify('You must keep at least 1 active business profile');
+                    return;
+                  }
+                  if (activeShopId === targetShop.id) {
+                    const next = remaining[0];
+                    setActiveShopId(next.id);
+                    setStoredActiveShopIdForUid(u.uid, next.id);
+                  }
+                  await deleteShopDoc(u.uid, targetShop.id);
+                  notify(`Deleted '${targetShop.name}' ✓`);
                 }}
                 onNotify={notify}
               />

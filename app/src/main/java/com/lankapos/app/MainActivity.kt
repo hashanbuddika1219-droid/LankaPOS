@@ -896,6 +896,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
                                 onSelect = vm::switchShop,
                                 onCreate = vm::createNewShop,
                                 onUpdateBusinessType = vm::updateShopBusinessType,
+                                onDeleteShop = { vm.deleteShop(it.id) },
                                 onBack = { moreRoute = MoreRoute.HUB }
                             )
                         }

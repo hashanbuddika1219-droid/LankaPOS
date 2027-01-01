@@ -999,10 +999,12 @@ fun BusinessProfilesScreen(
     onSelect: (String) -> Unit,
     onCreate: (String, String, String) -> Unit,
     onUpdateBusinessType: (ShopEntity, String) -> Unit = { _, _ -> },
+    onDeleteShop: (ShopEntity) -> Unit = {},
     onBack: () -> Unit
 ) {
     var showAdd by remember { mutableStateOf(false) }
     var editTypeShop by remember { mutableStateOf<ShopEntity?>(null) }
+    var deleteConfirmShop by remember { mutableStateOf<ShopEntity?>(null) }
 
     val businessTypeOptions = remember {
         com.lankapos.app.core.BusinessProfileCatalog.ALL_PROFILES.map { p ->
@@ -1072,9 +1074,14 @@ fun BusinessProfilesScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                             IconButton(onClick = { editTypeShop = sh }, modifier = Modifier.size(34.dp)) {
                                 Icon(Icons.Default.Tune, "Change Business Type", tint = BrandBlue, modifier = Modifier.size(18.dp))
+                            }
+                            if (shops.size > 1) {
+                                IconButton(onClick = { deleteConfirmShop = sh }, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Default.DeleteOutline, "Delete Business Profile", tint = RoseDanger, modifier = Modifier.size(18.dp))
+                                }
                             }
                             if (sh.id == activeShopId) StatusBadge("Active", EmeraldPay, EmeraldBg)
                         }
@@ -1255,6 +1262,42 @@ fun BusinessProfilesScreen(
                 }
             },
             dismissButton = { TextButton(onClick = { editTypeShop = null }) { Text("Cancel") } }
+        )
+    }
+
+    // Delete Business Profile Confirmation Dialog
+    deleteConfirmShop?.let { sh ->
+        val prof = remember(sh.businessType) { com.lankapos.app.core.BusinessProfileCatalog.resolve(sh.businessType) }
+        AlertDialog(
+            onDismissRequest = { deleteConfirmShop = null },
+            icon = { Icon(Icons.Default.DeleteForever, null, tint = RoseDanger) },
+            title = { Text("Delete Business Profile?", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "${prof.iconEmoji} ${sh.name}",
+                        fontWeight = FontWeight.ExtraBold,
+                        color = RoseDanger
+                    )
+                    Text(
+                        "This will permanently delete this business profile (${prof.displayName}) and its items, bills, customers, and local/cloud records. Your other business profiles will stay completely safe.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = RoseDanger, contentColor = Color.White),
+                    onClick = {
+                        onDeleteShop(sh)
+                        deleteConfirmShop = null
+                    }
+                ) { Text("Delete", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteConfirmShop = null }) { Text("Cancel") }
+            }
         )
     }
 }
