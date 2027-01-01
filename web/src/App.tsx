@@ -46,7 +46,6 @@ import {
   auth,
   db,
   isSuperAdminEmail,
-  signInWithGooglePopup,
   signOutUser,
 } from './firebase';
 import {
@@ -131,6 +130,7 @@ import {
   SalesRepPortalView,
   TuitionWorkspaceView,
 } from './components/WorkspaceModulesView';
+import { WelcomeAuthView } from './components/WelcomeAuthView';
 
 const DEFAULT_GLOBAL_CFG: GlobalAppConfigDoc = {
   requireApprovalForNewShops: false,
@@ -163,6 +163,28 @@ export function App() {
   const [moreView, setMoreView] = useState<MoreView>('hub');
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [authSkippedOffline, setAuthSkippedOffline] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('billqiva_web_offline_skip') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [showLoginGate, setShowLoginGate] = useState(false);
+  const [pendingRepCode, setPendingRepCode] = useState<string>(() => {
+    try {
+      return localStorage.getItem('billqiva_pending_rep_code') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [pendingBusinessType, setPendingBusinessType] = useState<string>(() => {
+    try {
+      return localStorage.getItem('billqiva_pending_btype') || 'Grocery & Retail';
+    } catch {
+      return 'Grocery & Retail';
+    }
+  });
   const [popupBlocked, setPopupBlocked] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [updateAvailable, setUpdateAvailable] = useState<string | null>(null);
@@ -338,8 +360,10 @@ export function App() {
     const unsub = onAuthStateChanged(auth, (u) => {
       setUser(u);
       setAuthReady(true);
-      if (!u) {
-        const fallback = buildDefaultShop('preview', 'ZELVO');
+      if (u) {
+        setShowLoginGate(false);
+      } else {
+        const fallback = buildDefaultShop('preview', 'BILLQIVA');
         setAllShops([fallback]);
         setShop(fallback);
         setShopDraft(fallback);
@@ -369,7 +393,10 @@ export function App() {
     const shopId = activeShopId || 'default_shop';
     const unsubs: (() => void)[] = [];
 
-    const defaultShop = buildDefaultShop(uid, user.displayName || user.email?.split('@')[0], shopId);
+    const defaultShop: ShopDoc = {
+      ...buildDefaultShop(uid, user.displayName || user.email?.split('@')[0], shopId),
+      businessType: pendingBusinessType || 'Grocery & Retail',
+    };
     setShop(defaultShop);
     setShopDraft(defaultShop);
 
@@ -588,7 +615,7 @@ export function App() {
   useEffect(() => {
     if (!user) return;
     const pushBeat = (online: boolean) => {
-      syncShopRegistryHeartbeat(
+      void syncShopRegistryHeartbeat(
         user,
         shop,
         {
@@ -597,8 +624,19 @@ export function App() {
           todaySalesCents: todayStats.todaySalesCents,
           customerCount: customers.filter((c) => !c.isDeleted).length,
         },
-        online
-      );
+        online,
+        pendingRepCode
+      ).then((linkedNotice) => {
+        if (linkedNotice) {
+          setPendingRepCode('');
+          try {
+            localStorage.removeItem('billqiva_pending_rep_code');
+          } catch {
+            // ignore
+          }
+          notify(linkedNotice);
+        }
+      });
     };
     pushBeat(true);
     const timer = setInterval(() => pushBeat(true), 60_000);
@@ -610,7 +648,7 @@ export function App() {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onHide);
     };
-  }, [user, shop.name, todayStats.productCount, sales.length, todayStats.todaySalesCents, customers.length]);
+  }, [user, shop.name, shop.businessType, todayStats.productCount, sales.length, todayStats.todaySalesCents, customers.length, pendingRepCode]);
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -620,19 +658,21 @@ export function App() {
     return ['All', ...Array.from(set).sort()];
   }, [products]);
 
+  const handleSignOut = async () => {
+    setAuthSkippedOffline(false);
+    setShowLoginGate(false);
+    try {
+      localStorage.removeItem('billqiva_web_offline_skip');
+    } catch {
+      // ignore
+    }
+    await signOutUser();
+  };
+
   const ensureSignedIn = async (): Promise<User | null> => {
     if (user) return user;
     setPopupBlocked(false);
-    const res = await signInWithGooglePopup();
-    if (res.ok && auth.currentUser) {
-      notify(`Signed in as ${auth.currentUser.email}`);
-      return auth.currentUser;
-    }
-    if (res.errorCode === 'auth/popup-blocked' || res.errorCode === 'auth/operation-not-supported-in-this-environment') {
-      setPopupBlocked(true);
-    } else if (res.errorCode !== 'auth/popup-closed-by-user') {
-      notify(res.message || 'Sign-in cancelled');
-    }
+    setShowLoginGate(true);
     return null;
   };
 
@@ -752,6 +792,61 @@ export function App() {
     return null;
   }, [user, isSuperAdmin, globalConfig, myRegistry]);
 
+  if (!authReady) {
+    return (
+      <div style={{ minHeight: '100dvh', background: 'var(--bg)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+        <div className="col" style={{ alignItems: 'center', gap: 12 }}>
+          <img src="/zelvo-logo.png" alt="BILLQIVA" style={{ width: 64, height: 64, borderRadius: 16, border: '1px solid var(--border)' }} />
+          <div style={{ fontWeight: 800, fontSize: 18 }}>BILLQIVA</div>
+          <div style={{ fontSize: 13, color: 'var(--text-subtle)' }}>Loading your workspace…</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (showLoginGate || (!user && !authSkippedOffline)) {
+    return (
+      <>
+        <WelcomeAuthView
+          lang={lang}
+          onLangChange={setLang}
+          pendingRepCode={pendingRepCode}
+          onPendingRepCodeChange={(code) => {
+            const clean = code.replace(/\D/g, '').slice(0, 4);
+            setPendingRepCode(clean);
+            try {
+              if (clean) localStorage.setItem('billqiva_pending_rep_code', clean);
+              else localStorage.removeItem('billqiva_pending_rep_code');
+            } catch {
+              // ignore
+            }
+          }}
+          selectedBusinessType={pendingBusinessType}
+          onSelectedBusinessTypeChange={(bType) => {
+            setPendingBusinessType(bType);
+            try {
+              localStorage.setItem('billqiva_pending_btype', bType);
+            } catch {
+              // ignore
+            }
+          }}
+          canClose={authSkippedOffline}
+          onContinueOffline={() => {
+            setAuthSkippedOffline(true);
+            setShowLoginGate(false);
+            try {
+              localStorage.setItem('billqiva_web_offline_skip', '1');
+            } catch {
+              // ignore
+            }
+          }}
+          onNotify={notify}
+        />
+        {toast && <div className="toast">{toast}</div>}
+      </>
+    );
+  }
+
   if (blockedMode) {
     return (
       <div style={{ minHeight: '100dvh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
@@ -768,7 +863,7 @@ export function App() {
           <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--blue)' }}>
             WhatsApp: {globalConfig.ownerSupportPhone} • {globalConfig.ownerSupportEmail}
           </div>
-          <button className="btn btn-outline" onClick={() => signOutUser()}>
+          <button className="btn btn-outline" onClick={() => void handleSignOut()}>
             <LogOut size={16} /> Sign Out
           </button>
         </div>
@@ -895,12 +990,12 @@ export function App() {
             ))}
           </div>
           {user ? (
-            <button className="btn btn-outline btn-sm" onClick={() => signOutUser()}>
+            <button className="btn btn-outline btn-sm" onClick={() => void handleSignOut()}>
               <LogOut size={14} /> {s.signOut}
             </button>
           ) : (
-            <button className="btn btn-primary btn-sm" onClick={() => ensureSignedIn()}>
-              <LogIn size={14} /> {s.signInGoogle}
+            <button className="btn btn-primary btn-sm" onClick={() => setShowLoginGate(true)}>
+              <LogIn size={14} /> Create Account / Sign In
             </button>
           )}
         </div>
@@ -1212,13 +1307,13 @@ export function App() {
             {!user && authReady && (
               <div className="card row-between" style={{ flexWrap: 'wrap' }}>
                 <div>
-                  <div style={{ fontWeight: 800, fontSize: 15 }}>Sync with Your Android ZELVO Shop</div>
+                  <div style={{ fontWeight: 800, fontSize: 15 }}>Sync with Your Android BILLQIVA Account</div>
                   <div style={{ fontSize: 12.5, color: 'var(--text-subtle)' }}>
-                    Sign in with the same Google Account used on Android to load all items, bills &amp; customers live.
+                    Sign in or create an account with Google or Email to sync items, bills, customers &amp; 30-day activation live.
                   </div>
                 </div>
-                <button className="btn btn-primary" onClick={() => ensureSignedIn()}>
-                  <LogIn size={16} /> {s.signInGoogle}
+                <button className="btn btn-primary" onClick={() => setShowLoginGate(true)}>
+                  <LogIn size={16} /> Create Account / Sign In
                 </button>
               </div>
             )}
@@ -1400,12 +1495,12 @@ export function App() {
                       <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>{user?.email || 'Sign in with Google to sync with Android'}</div>
                     </div>
                     {user ? (
-                      <button className="btn btn-outline btn-sm" style={{ color: 'var(--rose)' }} onClick={() => signOutUser()}>
+                      <button className="btn btn-outline btn-sm" style={{ color: 'var(--rose)' }} onClick={() => void handleSignOut()}>
                         <LogOut size={14} /> {s.signOut}
                       </button>
                     ) : (
-                      <button className="btn btn-primary btn-sm" onClick={() => ensureSignedIn()}>
-                        <LogIn size={14} /> {s.signInGoogle}
+                      <button className="btn btn-primary btn-sm" onClick={() => setShowLoginGate(true)}>
+                        <LogIn size={14} /> Create Account / Sign In
                       </button>
                     )}
                   </div>

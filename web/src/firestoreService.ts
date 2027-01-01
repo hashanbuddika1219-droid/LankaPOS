@@ -758,13 +758,16 @@ export async function syncShopRegistryHeartbeat(
   user: User,
   shop: ShopDoc,
   counts: { productCount: number; salesCount: number; todaySalesCents: number; customerCount: number },
-  isOnline: boolean
-): Promise<void> {
+  isOnline: boolean,
+  pendingRepCode?: string
+): Promise<string | null> {
   const uid = user.uid;
   const email = (user.email || '').trim();
   const isAdmin = isSuperAdminEmail(email);
   const regRef = doc(db, 'registered_shops', uid);
   const now = Date.now();
+  const cleanPendingCode = (pendingRepCode || '').replace(/\D/g, '').slice(0, 4);
+  let linkedNotice: string | null = null;
   try {
     const snap = await getDoc(regRef);
     if (!snap.exists()) {
@@ -775,13 +778,23 @@ export async function syncShopRegistryHeartbeat(
           initialStatus = 'PENDING';
         }
       }
+      let boundRepCode = '';
+      let boundRepName = '';
+      if (cleanPendingCode.length === 4 && !isAdmin) {
+        const codeSnap = await getDoc(doc(db, 'rep_codes', cleanPendingCode));
+        if (codeSnap.exists() && codeSnap.data()?.active === true) {
+          boundRepCode = cleanPendingCode;
+          boundRepName = String(codeSnap.data()?.repName || `Rep #${cleanPendingCode}`).slice(0, 120);
+          linkedNotice = `Linked to Rep: ${boundRepName} (#${boundRepCode}) ✓`;
+        }
+      }
       const docData: RegisteredShopDoc = {
         uid,
         email,
         displayName: (user.displayName || '').slice(0, 120),
         shopId: shop.id,
-        shopName: (shop.name || 'My ZELVO Shop').slice(0, 160),
-        businessType: (shop.businessType || 'Grocery / Retail').slice(0, 100),
+        shopName: (shop.name || 'My BILLQIVA Shop').slice(0, 160),
+        businessType: (shop.businessType || 'Grocery & Retail').slice(0, 100),
         phone: (shop.phone || '').slice(0, 40),
         address: (shop.address || '').slice(0, 400),
         isOnline,
@@ -802,14 +815,17 @@ export async function syncShopRegistryHeartbeat(
         adminNotice: '',
         cloudSyncAllowed: true,
         forceSignOutAt: 0,
+        repCode: boundRepCode,
+        repName: boundRepName,
       };
       await setDoc(regRef, docData);
     } else {
-      await updateDoc(regRef, {
+      const existingRepCode = String(snap.data()?.repCode || '');
+      const updatePayload: Record<string, unknown> = {
         displayName: (user.displayName || '').slice(0, 120),
         shopId: shop.id,
-        shopName: (shop.name || 'My ZELVO Shop').slice(0, 160),
-        businessType: (shop.businessType || 'Grocery / Retail').slice(0, 100),
+        shopName: (shop.name || 'My BILLQIVA Shop').slice(0, 160),
+        businessType: (shop.businessType || 'Grocery & Retail').slice(0, 100),
         phone: (shop.phone || '').slice(0, 40),
         address: (shop.address || '').slice(0, 400),
         isOnline,
@@ -822,11 +838,22 @@ export async function syncShopRegistryHeartbeat(
         appVersion: `${APP_VERSION}-web`,
         deviceModel: detectDeviceLabel().slice(0, 120),
         updatedAt: now,
-      });
+      };
+      if (!existingRepCode && cleanPendingCode.length === 4 && !isAdmin) {
+        const codeSnap = await getDoc(doc(db, 'rep_codes', cleanPendingCode));
+        if (codeSnap.exists() && codeSnap.data()?.active === true) {
+          const rName = String(codeSnap.data()?.repName || `Rep #${cleanPendingCode}`).slice(0, 120);
+          updatePayload.repCode = cleanPendingCode;
+          updatePayload.repName = rName;
+          linkedNotice = `Linked to Rep: ${rName} (#${cleanPendingCode}) ✓`;
+        }
+      }
+      await updateDoc(regRef, updatePayload);
     }
   } catch (err) {
     console.warn('Heartbeat sync skipped:', err);
   }
+  return linkedNotice;
 }
 
 export async function adminUpdateRegisteredShop(

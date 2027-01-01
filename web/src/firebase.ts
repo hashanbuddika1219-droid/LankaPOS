@@ -1,5 +1,13 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  getAuth,
+  GoogleAuthProvider,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+} from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -77,6 +85,46 @@ export async function signInWithGooglePopup(): Promise<{ ok: boolean; errorCode?
     const code = (err as { code?: string })?.code || 'unknown';
     const message = (err as { message?: string })?.message || 'Sign-in failed';
     return { ok: false, errorCode: code, message };
+  }
+}
+
+export async function signInWithEmail(
+  email: string,
+  password: string
+): Promise<{ ok: boolean; message?: string }> {
+  try {
+    await signInWithEmailAndPassword(auth, email.trim(), password);
+    return { ok: true };
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+      return { ok: false, message: 'Invalid email or password. Tap Create Account or Continue with Google.' };
+    }
+    return { ok: false, message: (err as { message?: string })?.message || 'Sign-in failed' };
+  }
+}
+
+export async function createAccountWithEmail(
+  email: string,
+  password: string,
+  displayName: string
+): Promise<{ ok: boolean; message?: string }> {
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    const cleanName = displayName.trim().slice(0, 80);
+    if (cleanName) {
+      await updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
+    }
+    return { ok: true };
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/email-already-in-use') {
+      return { ok: false, message: 'This email is already registered. Tap Sign In instead.' };
+    }
+    if (code === 'auth/weak-password') {
+      return { ok: false, message: 'Password must be at least 6 characters.' };
+    }
+    return { ok: false, message: (err as { message?: string })?.message || 'Account creation failed' };
   }
 }
 
