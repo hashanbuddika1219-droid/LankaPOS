@@ -53,7 +53,8 @@ const BLE_PRINTER_SERVICES: string[] = [
   '0000ae30-0000-1000-8000-00805f9b34fb',
 ];
 
-const MAX_TSPL_CHUNK_DOTS = 1040;
+// 3200 dots (400mm / ~35 items) prints receipts in ONE unbroken TSPL frame without mid-text cuts!
+const MAX_TSPL_CHUNK_DOTS = 3200;
 
 export function getCustomLogoDataUrl(): string {
   try {
@@ -420,11 +421,32 @@ function canvasToEscPos(canvas: HTMLCanvasElement): Uint8Array {
       body[y * rowBytes + bx] = byteVal;
     }
   }
-  const footer = new Uint8Array([0x1b, 0x64, 0x03, 0x1d, 0x56, 0x42, 0x00]);
+  const footer = new Uint8Array([0x1b, 0x64, 0x05, 0x1d, 0x56, 0x42, 0x00]);
   return concatUint8([header, body, footer]);
 }
 
-function canvasToTsplContinuous(canvas: HTMLCanvasElement, paperWidthMm: number, tailMarginMm = 10): Uint8Array {
+function findSafeBlankSplitY(imgData: Uint8ClampedArray, w: number, totalH: number, startY: number, maxChunkH: number): number {
+  const rawEnd = Math.min(startY + maxChunkH, totalH);
+  if (rawEnd >= totalH) return rawEnd - startY;
+  const searchFloor = Math.max(startY + Math.floor(maxChunkH / 2), rawEnd - 220);
+  for (let py = rawEnd; py >= searchFloor; py--) {
+    if (py >= totalH) continue;
+    let isBlank = true;
+    const rowOff = py * w * 4;
+    for (let px = 0; px < w; px++) {
+      const idx = rowOff + px * 4;
+      const lum = (imgData[idx] * 299 + imgData[idx + 1] * 587 + imgData[idx + 2] * 114) / 1000;
+      if (lum < 210) {
+        isBlank = false;
+        break;
+      }
+    }
+    if (isBlank) return Math.max(1, py - startY);
+  }
+  return rawEnd - startY;
+}
+
+function canvasToTsplContinuous(canvas: HTMLCanvasElement, paperWidthMm: number, tailMarginMm = 18): Uint8Array {
   const ctx = canvas.getContext('2d');
   if (!ctx) return asciiBytes('CLS\r\n');
   const w = canvas.width;
@@ -436,8 +458,8 @@ function canvasToTsplContinuous(canvas: HTMLCanvasElement, paperWidthMm: number,
   const imgData = ctx.getImageData(0, 0, w, totalH).data;
   const parts: Uint8Array[] = [];
 
-  for (let yStart = 0; yStart < totalH; yStart += MAX_TSPL_CHUNK_DOTS) {
-    const chunkH = Math.min(MAX_TSPL_CHUNK_DOTS, totalH - yStart);
+  for (let yStart = 0; yStart < totalH; ) {
+    const chunkH = findSafeBlankSplitY(imgData, w, totalH, yStart, MAX_TSPL_CHUNK_DOTS);
     const isLast = yStart + chunkH >= totalH;
     const heightMm = Math.max(4, Math.ceil(chunkH / 8)) + (isLast ? tailMarginMm : 0);
     const hdr =
@@ -468,6 +490,7 @@ function canvasToTsplContinuous(canvas: HTMLCanvasElement, paperWidthMm: number,
     }
     parts.push(body);
     parts.push(asciiBytes('\r\nPRINT 1,1\r\n'));
+    yStart += chunkH;
   }
   return concatUint8(parts);
 }
@@ -608,87 +631,103 @@ async function renderReceiptCanvas(shop: ShopDoc, sale: SaleDoc, items: CartItem
     }
   }
 
-  // Auto-balanced vertical rhythm matching Android ThermalPrinter.computeBalancedReceiptLayout
-  const topMarginPx = logoCanvas ? (wide ? 48 : 40) : headerDetailCount === 0 ? (wide ? 64 : 52) : wide ? 56 : 46;
-  const bottomPadPx = wide ? 28 : 22;
-  const itemGapPx = shop.receiptFontSize === 'COMPACT' ? 4 : shop.receiptFontSize === 'LARGE' ? 9 : 6;
-  const ruleH = shop.receiptFontSize === 'COMPACT' ? 14 : shop.receiptFontSize === 'LARGE' ? 20 : 16;
+  // Compact top margin so logo sits neatly right near the top edge (not pushed way down)
+  const topMarginPx = logoCanvas ? (wide ? 18 : 14) : wide ? 24 : 18;
+  const bottomPadPx = wide ? 24 : 18;
+  const itemGapPx = shop.receiptFontSize === 'COMPACT' ? 3 : shop.receiptFontSize === 'LARGE' ? 7 : 5;
+  const ruleH = shop.receiptFontSize === 'COMPACT' ? 11 : shop.receiptFontSize === 'LARGE' ? 15 : 13;
+
+  // Crisp column positions for LN | ITEM | QTY | PRICE | AMOUNT table
+  const colLnX = pad;
+  const colItemX = pad + Math.round(innerW * 0.095);
+  const colQtyRightX = pad + Math.round(innerW * 0.55);
+  const colPriceRightX = pad + Math.round(innerW * 0.77);
+  const colAmountRightX = w - pad;
 
   type LineCmd =
     | { kind: 'text'; txt: string; size: number; bold?: boolean; align?: 'left' | 'center'; gap?: number }
     | { kind: 'row'; left: string; right: string; size: number; bold?: boolean; gap?: number }
-    | { kind: 'rule' };
+    | { kind: 'meta'; left: string; right: string; size: number; boldRight?: boolean }
+    | { kind: 'tableHeader'; size: number }
+    | { kind: 'tableItem'; index: number; item: CartItem; isLast: boolean }
+    | { kind: 'rule'; solid?: boolean };
   const cmds: LineCmd[] = [];
 
   const align: 'left' | 'center' = shop.headerAlign === 'LEFT' ? 'left' : 'center';
-  cmds.push({ kind: 'text', txt: shopTitle, size: basePx + titleBonus, bold: true, align, gap: headerDetailCount === 0 ? 8 : 4 });
-  if (shop.headerNote) cmds.push({ kind: 'text', txt: shop.headerNote, size: basePx - 2, align, gap: 4 });
-  if (shop.showAddress && shop.address) cmds.push({ kind: 'text', txt: shop.address, size: basePx - 2, align, gap: 4 });
-  if (shop.showPhone && shop.phone) cmds.push({ kind: 'text', txt: `Tel: ${shop.phone}`, size: basePx - 2, align, gap: 4 });
-  if (reg) cmds.push({ kind: 'text', txt: reg, size: basePx - 3, align, gap: 4 });
+  cmds.push({ kind: 'text', txt: shopTitle, size: basePx + titleBonus, bold: true, align, gap: headerDetailCount === 0 ? 7 : 4 });
+  if (shop.headerNote) cmds.push({ kind: 'text', txt: shop.headerNote, size: basePx - 2, align, gap: 3 });
+  if (shop.showAddress && shop.address) cmds.push({ kind: 'text', txt: shop.address, size: basePx - 2, align, gap: 3 });
+  if (shop.showPhone && shop.phone) cmds.push({ kind: 'text', txt: `Tel: ${shop.phone}`, size: basePx - 2, align, gap: 3 });
+  if (reg) cmds.push({ kind: 'text', txt: reg, size: basePx - 3, align, gap: 3 });
 
-  cmds.push({ kind: 'rule' });
-  cmds.push({ kind: 'text', txt: `Invoice: ${sale.invoiceNumber}`, size: basePx - 1, bold: true, align: 'left', gap: 3 });
-  if (shop.showDateTime) cmds.push({ kind: 'text', txt: `Date: ${formatDateTime(sale.createdAt)}`, size: basePx - 2, align: 'left', gap: 3 });
-  if (shop.showCashier && sale.cashierName) cmds.push({ kind: 'text', txt: `Cashier: ${sale.cashierName}`, size: basePx - 2, align: 'left', gap: 3 });
-  if (shop.showCustomer && sale.customerName) cmds.push({ kind: 'text', txt: `Customer: ${sale.customerName}`, size: basePx - 2, align: 'left', gap: 3 });
-  cmds.push({ kind: 'rule' });
+  cmds.push({ kind: 'rule', solid: true });
+  const metaSize = Math.max(13.5, basePx - (wide ? 2.5 : 3));
+  const dtFormatted = formatDateTime(sale.createdAt);
+  const dtParts = dtFormatted.split(',').map((s) => s.trim());
+  const dateOnly = dtParts[0] || dtFormatted;
+  const timeOnly = dtParts[1] || '';
+  cmds.push({
+    kind: 'meta',
+    left: shop.showDateTime ? `DATE: ${dateOnly}` : '',
+    right: `INV : ${sale.invoiceNumber}`,
+    size: metaSize,
+    boldRight: true,
+  });
+  cmds.push({
+    kind: 'meta',
+    left: shop.showDateTime && timeOnly ? `TIME: ${timeOnly}` : '',
+    right: shop.showCashier && sale.cashierName ? `USER: ${sale.cashierName}` : '',
+    size: metaSize,
+  });
+  cmds.push({
+    kind: 'meta',
+    left: shop.showCustomer && sale.customerName ? `CUS : ${sale.customerName}` : '',
+    right: `PAY : ${sale.paymentMethod}`,
+    size: metaSize,
+  });
+
+  cmds.push({ kind: 'rule', solid: true });
+  cmds.push({ kind: 'tableHeader', size: Math.max(14, basePx - 2) });
+  cmds.push({ kind: 'rule', solid: true });
 
   const effectiveItems = resolveReceiptItems(sale, items);
   if (effectiveItems.length > 0) {
     effectiveItems.forEach((it, idx) => {
-      const lineTotal = Math.round(it.qty * it.unitPriceCents - it.discountCents);
-      if (it.unitPriceCents > 0 || lineTotal > 0) {
-        cmds.push({ kind: 'row', left: it.name, right: formatPlain(lineTotal), size: basePx, bold: true, gap: 2 });
-        const discPart = shop.showDiscounts && it.discountCents > 0 ? `  (-${formatPlain(it.discountCents)})` : '';
-        cmds.push({
-          kind: 'text',
-          txt: `  ${formatQty(it.qty)} ${it.unit} x ${formatPlain(it.unitPriceCents)}${discPart}`,
-          size: basePx - 2.5,
-          align: 'left',
-          gap: idx === effectiveItems.length - 1 ? 4 : itemGapPx,
-        });
-      } else {
-        cmds.push({
-          kind: 'row',
-          left: it.name,
-          right: `${formatQty(it.qty)} ${it.unit}`,
-          size: basePx,
-          bold: true,
-          gap: idx === effectiveItems.length - 1 ? 4 : itemGapPx,
-        });
+      cmds.push({ kind: 'tableItem', index: idx + 1, item: it, isLast: idx === effectiveItems.length - 1 });
+      if (shop.showDiscounts && it.discountCents > 0) {
+        cmds.push({ kind: 'text', txt: `    Disc: -${formatPlain(it.discountCents)}`, size: Math.max(12.5, basePx - 3), align: 'left', gap: 2 });
       }
     });
   } else if (sale.notes) {
     cmds.push({ kind: 'text', txt: sale.notes, size: basePx - 1, align: 'left', gap: 4 });
   }
 
-  cmds.push({ kind: 'rule' });
-  cmds.push({ kind: 'row', left: 'Subtotal', right: formatMoney(sale.subtotalCents, cur), size: basePx, gap: 4 });
+  cmds.push({ kind: 'rule', solid: true });
+  cmds.push({ kind: 'row', left: 'Subtotal', right: formatMoney(sale.subtotalCents, cur), size: basePx, gap: 3 });
   const totDisc = sale.itemDiscountCents + sale.billDiscountCents;
-  if (shop.showDiscounts && totDisc > 0) cmds.push({ kind: 'row', left: 'Discount', right: `-${formatMoney(totDisc, cur)}`, size: basePx, gap: 4 });
-  if (sale.taxCents > 0) cmds.push({ kind: 'row', left: `Tax (${shop.taxRate}%)`, right: formatMoney(sale.taxCents, cur), size: basePx, gap: 4 });
-  cmds.push({ kind: 'row', left: 'TOTAL', right: formatMoney(sale.grandTotalCents, cur), size: basePx + 3.5, bold: true, gap: 5 });
+  if (shop.showDiscounts && totDisc > 0) cmds.push({ kind: 'row', left: 'Discount', right: `-${formatMoney(totDisc, cur)}`, size: basePx, gap: 3 });
+  if (sale.taxCents > 0) cmds.push({ kind: 'row', left: `Tax (${shop.taxRate}%)`, right: formatMoney(sale.taxCents, cur), size: basePx, gap: 3 });
+  cmds.push({ kind: 'row', left: 'TOTAL', right: formatMoney(sale.grandTotalCents, cur), size: basePx + 3.5, bold: true, gap: 4 });
 
   if (shop.showPaymentBreakdown) {
-    cmds.push({ kind: 'rule' });
+    cmds.push({ kind: 'rule', solid: false });
     cmds.push({ kind: 'row', left: `Paid (${sale.paymentMethod})`, right: formatMoney(sale.paidAmountCents, cur), size: basePx - 1, gap: 3 });
     if (sale.changeAmountCents > 0) cmds.push({ kind: 'row', left: 'Change', right: formatMoney(sale.changeAmountCents, cur), size: basePx + 1, bold: true, gap: 3 });
     if (sale.creditAmountCents > 0) cmds.push({ kind: 'row', left: 'Balance Due', right: formatMoney(sale.creditAmountCents, cur), size: basePx + 1, bold: true, gap: 3 });
   }
-  cmds.push({ kind: 'rule' });
+  cmds.push({ kind: 'rule', solid: false });
   if (effectiveItems.length > 0) {
     const totalQty = effectiveItems.reduce((s, it) => s + it.qty, 0);
-    cmds.push({ kind: 'text', txt: `Items: ${effectiveItems.length}  •  Qty: ${formatQty(totalQty)}`, size: basePx - 2, align: 'center', gap: 5 });
+    cmds.push({ kind: 'text', txt: `Items: ${effectiveItems.length}  •  Qty: ${formatQty(totalQty)}`, size: basePx - 2, align: 'center', gap: 4 });
   }
   if (shop.showDiscounts && totDisc > 0) {
-    cmds.push({ kind: 'text', txt: `*** You Saved ${formatMoney(totDisc, cur)} ***`, size: basePx - 1, bold: true, align: 'center', gap: 5 });
+    cmds.push({ kind: 'text', txt: `*** You Saved ${formatMoney(totDisc, cur)} ***`, size: basePx - 1, bold: true, align: 'center', gap: 4 });
   }
   const footerText =
     !shop.receiptFooter || shop.receiptFooter.trim() === 'Thank you! Come again.'
       ? 'ස්තූතියි! නැවත එන්න. • Thank you! Come again.'
       : shop.receiptFooter;
-  cmds.push({ kind: 'text', txt: footerText, size: basePx - 1, align: 'center', gap: 5 });
+  cmds.push({ kind: 'text', txt: footerText, size: basePx - 1, align: 'center', gap: 4 });
   if (shop.showAppBranding) cmds.push({ kind: 'text', txt: 'Powered by BILLQIVA', size: basePx - 4, align: 'center', gap: 2 });
 
   // Measure height with wrapping
@@ -712,10 +751,26 @@ async function renderReceiptCanvas(shop: ShopDoc, sale: SaleDoc, items: CartItem
     return out.length ? out : [''];
   };
 
-  let contentH = logoCanvas ? logoCanvas.height + (wide ? 14 : 10) : 0;
+  let contentH = logoCanvas ? logoCanvas.height + (wide ? 10 : 8) : 0;
   for (const c of cmds) {
     if (c.kind === 'rule') contentH += ruleH;
-    else if (c.kind === 'row') {
+    else if (c.kind === 'meta') {
+      if (!c.left && !c.right) continue;
+      const colW = Math.max(80, innerW * 0.48);
+      const fl = `500 ${c.size}px 'Noto Sans Sinhala', 'Inter', sans-serif`;
+      const fr = `${c.boldRight ? '700' : '500'} ${c.size}px 'Noto Sans Sinhala', 'Inter', sans-serif`;
+      const lLines = c.left ? wrapText(c.left, colW, fl) : [];
+      const rLines = c.right ? wrapText(c.right, colW, fr) : [];
+      contentH += Math.max(1, lLines.length, rLines.length) * (c.size * 1.3) + 3;
+    } else if (c.kind === 'tableHeader') {
+      contentH += c.size * 1.42;
+    } else if (c.kind === 'tableItem') {
+      const nameSize = Math.max(15, basePx - 0.5);
+      const numSize = Math.max(14, basePx - 1.5);
+      const fn = `700 ${nameSize}px 'Noto Sans Sinhala', 'Inter', sans-serif`;
+      const nameLines = wrapText(c.item.name || 'Item', Math.max(120, colAmountRightX - colItemX), fn);
+      contentH += nameLines.length * (nameSize * 1.28) + numSize * 1.36 + (c.isLast ? 4 : itemGapPx);
+    } else if (c.kind === 'row') {
       const f = `${c.bold ? '700' : '500'} ${c.size}px 'Noto Sans Sinhala', 'Inter', sans-serif`;
       mctx.font = f;
       const rw = mctx.measureText(c.right).width + 12;
@@ -741,19 +796,78 @@ async function renderReceiptCanvas(shop: ShopDoc, sale: SaleDoc, items: CartItem
   if (logoCanvas) {
     const lx = align === 'left' ? pad : Math.floor((w - logoCanvas.width) / 2);
     ctx.drawImage(logoCanvas, lx, y);
-    y += logoCanvas.height + (wide ? 14 : 10);
+    y += logoCanvas.height + (wide ? 10 : 8);
   }
   for (const c of cmds) {
     if (c.kind === 'rule') {
       ctx.save();
-      ctx.setLineDash([6, 5]);
-      ctx.lineWidth = 2;
+      if (!c.solid) ctx.setLineDash([6, 5]);
+      ctx.lineWidth = c.solid ? 2.5 : 1.8;
       ctx.beginPath();
       ctx.moveTo(pad, y + ruleH / 2);
       ctx.lineTo(w - pad, y + ruleH / 2);
       ctx.stroke();
       ctx.restore();
       y += ruleH;
+    } else if (c.kind === 'meta') {
+      if (!c.left && !c.right) continue;
+      const colW = Math.max(80, innerW * 0.48);
+      const midX = pad + Math.round(innerW * 0.5) + 4;
+      const fl = `500 ${c.size}px 'Noto Sans Sinhala', 'Inter', sans-serif`;
+      const fr = `${c.boldRight ? '700' : '500'} ${c.size}px 'Noto Sans Sinhala', 'Inter', sans-serif`;
+      const lLines = c.left ? wrapText(c.left, colW, fl) : [];
+      const rLines = c.right ? wrapText(c.right, colW, fr) : [];
+      ctx.textAlign = 'left';
+      ctx.font = fl;
+      lLines.forEach((ln, li) => ctx.fillText(ln, pad, y + li * (c.size * 1.3)));
+      ctx.font = fr;
+      rLines.forEach((ln, ri) => ctx.fillText(ln, midX, y + ri * (c.size * 1.3)));
+      y += Math.max(1, lLines.length, rLines.length) * (c.size * 1.3) + 3;
+    } else if (c.kind === 'tableHeader') {
+      ctx.font = `700 ${c.size}px 'Noto Sans Sinhala', 'Inter', sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.fillText('LN', colLnX, y);
+      ctx.fillText('ITEM', colItemX, y);
+      ctx.textAlign = 'right';
+      ctx.fillText('QTY', colQtyRightX, y);
+      ctx.fillText('PRICE', colPriceRightX, y);
+      ctx.fillText('AMOUNT', colAmountRightX, y);
+      y += c.size * 1.42;
+    } else if (c.kind === 'tableItem') {
+      const nameSize = Math.max(15, basePx - 0.5);
+      const numSize = Math.max(14, basePx - 1.5);
+      const fn = `700 ${nameSize}px 'Noto Sans Sinhala', 'Inter', sans-serif`;
+      const fNum = `500 ${numSize}px 'Noto Sans Sinhala', 'Inter', sans-serif`;
+      const fAmt = `700 ${numSize}px 'Noto Sans Sinhala', 'Inter', sans-serif`;
+      const nameLines = wrapText(c.item.name || 'Item', Math.max(120, colAmountRightX - colItemX), fn);
+      ctx.font = fn;
+      ctx.textAlign = 'left';
+      ctx.fillText(`${c.index})`, colLnX, y);
+      nameLines.forEach((ln, li) => ctx.fillText(ln, colItemX, y + li * (nameSize * 1.28)));
+      const y2 = y + nameLines.length * (nameSize * 1.28) + 1;
+      const subTag =
+        c.item.barcode && c.item.barcode.length <= 14
+          ? c.item.barcode
+          : c.item.unit && c.item.unit.toLowerCase() !== 'pcs'
+          ? c.item.unit
+          : '';
+      ctx.font = fNum;
+      if (subTag) {
+        ctx.textAlign = 'left';
+        ctx.fillText(subTag, colItemX, y2);
+      }
+      ctx.textAlign = 'right';
+      ctx.fillText(formatQty(c.item.qty), colQtyRightX, y2);
+      const lineTotal = Math.round(c.item.qty * c.item.unitPriceCents - c.item.discountCents);
+      const hasPrice = c.item.unitPriceCents > 0 || lineTotal > 0;
+      if (hasPrice) {
+        ctx.fillText(formatPlain(c.item.unitPriceCents), colPriceRightX, y2);
+        ctx.font = fAmt;
+        ctx.fillText(formatPlain(lineTotal), colAmountRightX, y2);
+      } else {
+        ctx.fillText(c.item.unit || 'pcs', colAmountRightX, y2);
+      }
+      y = y2 + numSize * 1.36 + (c.isLast ? 4 : itemGapPx);
     } else if (c.kind === 'row') {
       const f = `${c.bold ? '700' : '500'} ${c.size}px 'Noto Sans Sinhala', 'Inter', sans-serif`;
       ctx.font = f;

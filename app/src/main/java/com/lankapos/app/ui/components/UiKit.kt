@@ -1042,45 +1042,45 @@ fun ReceiptPreviewCard(
                     Text("Customer: ${sale.customerName}", fontSize = (baseSp - 0.5f).sp, fontWeight = FontWeight.Medium, color = Color(0xFF334155))
                 }
 
-                HorizontalDivider(color = Color(0xFFCBD5E1), modifier = Modifier.padding(vertical = 4.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("ITEM", fontSize = (baseSp - 1.5f).sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
-                    Text("AMOUNT ($cur)", fontSize = (baseSp - 1.5f).sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
+                HorizontalDivider(color = Color(0xFF0F172A), thickness = 1.2.dp, modifier = Modifier.padding(vertical = 4.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("LN", fontSize = (baseSp - 1.8f).sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF334155), modifier = Modifier.width(24.dp))
+                    Text("ITEM", fontSize = (baseSp - 1.8f).sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF334155), modifier = Modifier.weight(1.25f))
+                    Text("QTY", fontSize = (baseSp - 1.8f).sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF334155), textAlign = TextAlign.End, modifier = Modifier.width(34.dp))
+                    Text("PRICE", fontSize = (baseSp - 1.8f).sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF334155), textAlign = TextAlign.End, modifier = Modifier.width(56.dp))
+                    Text("AMOUNT", fontSize = (baseSp - 1.8f).sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF334155), textAlign = TextAlign.End, modifier = Modifier.width(64.dp))
                 }
-                HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(bottom = 2.dp))
+                HorizontalDivider(color = Color(0xFF0F172A), thickness = 1.dp, modifier = Modifier.padding(bottom = 3.dp))
 
-                effectiveItems.forEach { line ->
+                effectiveItems.forEachIndexed { idx, line ->
                     val hasPrice = line.totalCents > 0L || line.unitPriceCents > 0L
-                    Column(Modifier.fillMaxWidth().padding(vertical = 2.5.dp)) {
-                        if (hasPrice) {
-                            Text(line.name, fontSize = (baseSp + 0.5f).sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F172A), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(
-                                    "${Money.formatQty(line.qty)} ${if (line.unit != "pcs") line.unit + " " else ""}× ${Money.formatPlain(line.unitPriceCents)}" +
-                                        if (shop.showDiscounts && line.discountCents > 0) " (-${Money.formatPlain(line.discountCents)})" else "",
-                                    fontSize = (baseSp - 1f).sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = Color(0xFF475569)
-                                )
-                                Text(
-                                    Money.formatPlain(line.totalCents),
-                                    fontSize = fontSizeSp,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF0F172A)
-                                )
-                            }
-                        } else {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(line.name, fontSize = (baseSp + 0.5f).sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F172A), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                Text(
-                                    "${Money.formatQty(line.qty)} ${line.unit}",
-                                    fontSize = (baseSp - 0.5f).sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF0F172A)
-                                )
-                            }
+                    val subTag = when {
+                        line.barcode.isNotBlank() && line.barcode.length <= 14 -> line.barcode
+                        line.unit.isNotBlank() && !line.unit.equals("pcs", ignoreCase = true) -> line.unit
+                        else -> ""
+                    }
+                    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                            Text("${idx + 1})", fontSize = (baseSp - 0.5f).sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F172A), modifier = Modifier.width(24.dp))
+                            Text(line.name, fontSize = (baseSp + 0.2f).sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F172A), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(Modifier.width(24.dp))
+                            Text(subTag, fontSize = (baseSp - 1.5f).sp, fontFamily = FontFamily.Monospace, color = Color(0xFF64748B), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1.25f))
+                            Text(Money.formatQty(line.qty), fontSize = (baseSp - 1f).sp, fontFamily = FontFamily.Monospace, color = Color(0xFF0F172A), textAlign = TextAlign.End, modifier = Modifier.width(34.dp))
+                            Text(if (hasPrice) Money.formatPlain(line.unitPriceCents) else "", fontSize = (baseSp - 1f).sp, fontFamily = FontFamily.Monospace, color = Color(0xFF334155), textAlign = TextAlign.End, modifier = Modifier.width(56.dp))
+                            Text(
+                                if (hasPrice) Money.formatPlain(line.totalCents) else line.unit.ifBlank { "pcs" },
+                                fontSize = (baseSp - 0.5f).sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF0F172A),
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.width(64.dp)
+                            )
+                        }
+                        if (shop.showDiscounts && line.discountCents > 0L) {
+                            Text("    Disc: -${Money.formatPlain(line.discountCents)}", fontSize = (baseSp - 1.8f).sp, color = Color(0xFF047857))
                         }
                     }
                 }

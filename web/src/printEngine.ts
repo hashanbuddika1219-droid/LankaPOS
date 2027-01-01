@@ -112,28 +112,33 @@ export function printReceiptAutoSize(
   const rowsHtml =
     effectiveItems.length > 0
       ? effectiveItems
-          .map((it) => {
+          .map((it, idx) => {
             const lineTotal = Math.round(it.qty * it.unitPriceCents - it.discountCents);
-            if (it.unitPriceCents > 0 || lineTotal > 0) {
-              return `
-          <div style="margin-bottom:5px;">
-            <div style="display:flex;justify-content:space-between;gap:6px;font-weight:700;">
-              <span style="word-break:break-word;">${escapeHtml(it.name)}</span>
-              <span style="white-space:nowrap;">${escapeHtml(formatPlain(lineTotal))}</span>
-            </div>
-            <div style="font-size:0.88em;color:#333;">
-              ${escapeHtml(formatQty(it.qty))} ${escapeHtml(it.unit)} × ${escapeHtml(formatPlain(it.unitPriceCents))}${
-                shop.showDiscounts && it.discountCents > 0 ? ` (-${escapeHtml(formatPlain(it.discountCents))})` : ''
-              }
-            </div>
-          </div>`;
-            }
+            const hasPrice = it.unitPriceCents > 0 || lineTotal > 0;
+            const subTag =
+              it.barcode && it.barcode.length <= 14
+                ? it.barcode
+                : it.unit && it.unit.toLowerCase() !== 'pcs'
+                ? it.unit
+                : '';
             return `
-          <div style="margin-bottom:5px;">
-            <div style="display:flex;justify-content:space-between;gap:6px;font-weight:700;">
-              <span style="word-break:break-word;">${escapeHtml(it.name)}</span>
-              <span style="white-space:nowrap;">${escapeHtml(formatQty(it.qty))} ${escapeHtml(it.unit)}</span>
+          <div style="margin-bottom:4px;break-inside:avoid;page-break-inside:avoid;">
+            <div style="display:flex;gap:4px;font-weight:700;">
+              <span style="min-width:22px;flex-shrink:0;">${idx + 1})</span>
+              <span style="word-break:break-word;flex:1;">${escapeHtml(it.name)}</span>
             </div>
+            <div style="display:grid;grid-template-columns:22px 1fr 44px 58px 66px;align-items:baseline;font-size:0.9em;font-variant-numeric:tabular-nums;">
+              <span></span>
+              <span style="color:#333;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(subTag)}</span>
+              <span style="text-align:right;">${escapeHtml(formatQty(it.qty))}</span>
+              <span style="text-align:right;">${hasPrice ? escapeHtml(formatPlain(it.unitPriceCents)) : ''}</span>
+              <span style="text-align:right;font-weight:700;">${hasPrice ? escapeHtml(formatPlain(lineTotal)) : escapeHtml(it.unit || 'pcs')}</span>
+            </div>
+            ${
+              shop.showDiscounts && it.discountCents > 0
+                ? `<div style="padding-left:22px;font-size:0.82em;color:#333;">Disc: -${escapeHtml(formatPlain(it.discountCents))}</div>`
+                : ''
+            }
           </div>`;
           })
           .join('')
@@ -147,37 +152,54 @@ export function printReceiptAutoSize(
     // ignore
   }
 
+  const dtFormatted = formatDateTime(sale.createdAt);
+  const dtParts = dtFormatted.split(',').map((s) => s.trim());
+  const dateOnly = dtParts[0] || dtFormatted;
+  const timeOnly = dtParts[1] || '';
+
   const html = `
-    <div style="width:${effectiveMm}mm;margin:0 auto;padding:${shop.showLogo ? '6mm' : '7.5mm'} 3.5mm 6mm 3.5mm;box-sizing:border-box;font-family:'Inter','Noto Sans Sinhala',sans-serif;font-size:${fontSize};line-height:1.36;color:#000;">
+    <div style="width:${effectiveMm}mm;margin:0 auto;padding:3mm 3mm 8mm 3mm;box-sizing:border-box;font-family:'Inter','Noto Sans Sinhala',sans-serif;font-size:${fontSize};line-height:1.34;color:#000;break-inside:avoid;page-break-inside:avoid;">
       <div style="text-align:${align};">
-        ${shop.showLogo ? `<img src="${customLogo}" alt="Logo" style="max-height:${shop.logoSize === 'SMALL' ? 34 : shop.logoSize === 'LARGE' ? 62 : 46}px;max-width:68%;width:auto;height:auto;object-fit:contain;margin-bottom:6px;display:${align === 'left' ? 'inline-block' : 'block'};margin-left:${align === 'left' ? '0' : 'auto'};margin-right:${align === 'left' ? '0' : 'auto'};" />` : ''}
-        <div style="font-size:${(shop.name || '').length > 24 ? '1.18em' : '1.28em'};font-weight:800;">${escapeHtml(shop.name || 'BILLQIVA')}</div>
+        ${shop.showLogo ? `<img src="${customLogo}" alt="Logo" style="max-height:${shop.logoSize === 'SMALL' ? 34 : shop.logoSize === 'LARGE' ? 62 : 46}px;max-width:68%;width:auto;height:auto;object-fit:contain;margin-bottom:5px;display:${align === 'left' ? 'inline-block' : 'block'};margin-left:${align === 'left' ? '0' : 'auto'};margin-right:${align === 'left' ? '0' : 'auto'};" />` : ''}
+        <div style="font-size:${(shop.name || '').length > 24 ? '1.16em' : '1.26em'};font-weight:800;">${escapeHtml(shop.name || 'BILLQIVA')}</div>
         ${shop.headerNote ? `<div>${escapeHtml(shop.headerNote)}</div>` : ''}
         ${shop.showAddress && shop.address ? `<div>${escapeHtml(shop.address)}</div>` : ''}
         ${shop.showPhone && shop.phone ? `<div>Tel: ${escapeHtml(shop.phone)}</div>` : ''}
         ${(shop.showBrn && shop.brn) || (shop.showTin && shop.tin) ? `<div style="font-size:0.86em;">${[shop.showBrn && shop.brn ? `BRN: ${shop.brn}` : '', shop.showTin && shop.tin ? `TIN: ${shop.tin}` : ''].filter(Boolean).map(escapeHtml).join('  •  ')}</div>` : ''}
       </div>
-      <div style="border-top:1px dashed #000;margin:7px 0;"></div>
-      <div><strong>Invoice:</strong> ${escapeHtml(sale.invoiceNumber)}</div>
-      ${shop.showDateTime ? `<div>Date: ${escapeHtml(formatDateTime(sale.createdAt))}</div>` : ''}
-      ${shop.showCashier && sale.cashierName ? `<div>Cashier: ${escapeHtml(sale.cashierName)}</div>` : ''}
-      ${shop.showCustomer && sale.customerName ? `<div>Customer: ${escapeHtml(sale.customerName)}</div>` : ''}
-      <div style="border-top:1px dashed #000;margin:6px 0;"></div>
+      <div style="border-top:1.5px solid #000;margin:6px 0 4px 0;"></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:2px 6px;font-size:0.88em;">
+        <div>${shop.showDateTime ? `DATE: ${escapeHtml(dateOnly)}` : ''}</div>
+        <div style="font-weight:700;">INV : ${escapeHtml(sale.invoiceNumber)}</div>
+        <div>${shop.showDateTime && timeOnly ? `TIME: ${escapeHtml(timeOnly)}` : ''}</div>
+        <div>${shop.showCashier && sale.cashierName ? `USER: ${escapeHtml(sale.cashierName)}` : ''}</div>
+        <div>${shop.showCustomer && sale.customerName ? `CUS : ${escapeHtml(sale.customerName)}` : ''}</div>
+        <div>PAY : ${escapeHtml(sale.paymentMethod)}</div>
+      </div>
+      <div style="border-top:1.5px solid #000;margin:5px 0 3px 0;"></div>
+      <div style="display:grid;grid-template-columns:22px 1fr 44px 58px 66px;font-size:0.84em;font-weight:800;padding:1px 0;">
+        <span>LN</span>
+        <span>ITEM</span>
+        <span style="text-align:right;">QTY</span>
+        <span style="text-align:right;">PRICE</span>
+        <span style="text-align:right;">AMOUNT</span>
+      </div>
+      <div style="border-top:1.5px solid #000;margin:3px 0 5px 0;"></div>
       ${rowsHtml}
-      <div style="border-top:1px dashed #000;margin:6px 0;"></div>
+      <div style="border-top:1.5px solid #000;margin:5px 0;"></div>
       <div style="display:flex;justify-content:space-between;"><span>Subtotal</span><span>${escapeHtml(formatMoney(sale.subtotalCents, cur))}</span></div>
       ${shop.showDiscounts && totalDisc > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Discount</span><span>-${escapeHtml(formatMoney(totalDisc, cur))}</span></div>` : ''}
       ${sale.taxCents > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Tax (${shop.taxRate}%)</span><span>${escapeHtml(formatMoney(sale.taxCents, cur))}</span></div>` : ''}
       <div style="display:flex;justify-content:space-between;font-size:1.22em;font-weight:800;margin-top:4px;"><span>TOTAL</span><span>${escapeHtml(formatMoney(sale.grandTotalCents, cur))}</span></div>
       ${
         shop.showPaymentBreakdown
-          ? `<div style="border-top:1px dashed #000;margin:6px 0;"></div>
+          ? `<div style="border-top:1px dashed #000;margin:5px 0;"></div>
              <div style="display:flex;justify-content:space-between;"><span>Paid (${escapeHtml(sale.paymentMethod)})</span><span>${escapeHtml(formatMoney(sale.paidAmountCents, cur))}</span></div>
              ${sale.changeAmountCents > 0 ? `<div style="display:flex;justify-content:space-between;font-weight:700;"><span>Change</span><span>${escapeHtml(formatMoney(sale.changeAmountCents, cur))}</span></div>` : ''}
              ${sale.creditAmountCents > 0 ? `<div style="display:flex;justify-content:space-between;font-weight:700;"><span>Balance Due</span><span>${escapeHtml(formatMoney(sale.creditAmountCents, cur))}</span></div>` : ''}`
           : ''
       }
-      <div style="border-top:1px dashed #000;margin:6px 0;"></div>
+      <div style="border-top:1px dashed #000;margin:5px 0;"></div>
       ${effectiveItems.length > 0 ? `<div style="text-align:center;font-size:0.88em;">Items: ${effectiveItems.length} • Qty: ${escapeHtml(formatQty(totalQty))}</div>` : ''}
       ${shop.showDiscounts && totalDisc > 0 ? `<div style="text-align:center;font-weight:800;margin-top:4px;">★ You Saved ${escapeHtml(formatMoney(totalDisc, cur))}! ★</div>` : ''}
       <div style="text-align:center;margin-top:5px;white-space:pre-line;">${escapeHtml(footerText)}</div>
@@ -185,7 +207,10 @@ export function printReceiptAutoSize(
     </div>
   `;
 
-  injectPrintArea(html, `@page { size: ${effectiveMm}mm auto; margin: 0; }`);
+  injectPrintArea(
+    html,
+    `@page { size: ${effectiveMm}mm auto; margin: 0; } html, body { margin: 0 !important; padding: 0 !important; height: auto !important; overflow: visible !important; } #print-root { height: auto !important; }`
+  );
 }
 
 export interface BarcodePrintJob {

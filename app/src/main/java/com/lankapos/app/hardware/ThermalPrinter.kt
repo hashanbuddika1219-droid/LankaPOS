@@ -81,7 +81,8 @@ object ThermalPrinter {
         UUID.fromString("E7810A71-73AE-499D-8C15-FAA9AEF0C3F2")
     )
     private const val ACTION_USB_PERM = "com.lankapos.app.USB_PERMISSION"
-    private const val MAX_TSPL_CHUNK_DOTS = 1040 // 130mm per TSPL frame (safe for 4MB RAM printers like XP-365B)
+    // 3200 dots (400mm / ~35 items) uses only ~230 KB (<6% of 4MB XP-365B RAM) so bills print as ONE unbroken piece!
+    private const val MAX_TSPL_CHUNK_DOTS = 3200
 
     private val _state = MutableStateFlow<PrinterConnState>(PrinterConnState.Disconnected)
     val connectionState: StateFlow<PrinterConnState> = _state.asStateFlow()
@@ -824,7 +825,31 @@ object ThermalPrinter {
      * paper WITHOUT endless blank paper feeding! Automatically slices tall bills into 130mm frames to stay
      * safely within 4MB printer RAM.
      */
-    fun bitmapToTsplContinuousReceipt(bmp: Bitmap, paperWidthMm: Int, tailMarginMm: Int = 10): ByteArray {
+    private fun findSafeBlankSplitY(bmp: Bitmap, startY: Int, maxChunkH: Int): Int {
+        val totalH = bmp.height
+        val rawEnd = minOf(startY + maxChunkH, totalH)
+        if (rawEnd >= totalH) return rawEnd - startY
+        val w = bmp.width
+        val rowPixels = IntArray(w)
+        val searchFloor = maxOf(startY + (maxChunkH / 2), rawEnd - 220)
+        for (py in rawEnd downTo searchFloor) {
+            if (py >= totalH) continue
+            bmp.getPixels(rowPixels, 0, w, 0, py, w, 1)
+            var isBlank = true
+            for (px in 0 until w) {
+                val c = rowPixels[px]
+                val lum = (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000
+                if (lum < 210) {
+                    isBlank = false
+                    break
+                }
+            }
+            if (isBlank) return (py - startY).coerceAtLeast(1)
+        }
+        return rawEnd - startY
+    }
+
+    fun bitmapToTsplContinuousReceipt(bmp: Bitmap, paperWidthMm: Int, tailMarginMm: Int = 18): ByteArray {
         val w = bmp.width
         val totalH = bmp.height
         if (w <= 0 || totalH <= 0) return ByteArray(0)
@@ -837,7 +862,7 @@ object ThermalPrinter {
         val out = ByteArrayOutputStream()
         var y = 0
         while (y < totalH) {
-            val chunkH = minOf(MAX_TSPL_CHUNK_DOTS, totalH - y)
+            val chunkH = findSafeBlankSplitY(bmp, y, MAX_TSPL_CHUNK_DOTS)
             val isLast = (y + chunkH >= totalH)
             val heightMm = ((chunkH + 7) / 8).coerceAtLeast(4) + (if (isLast) tailMarginMm.coerceAtLeast(0) else 0)
             val header = buildString {
@@ -881,7 +906,7 @@ object ThermalPrinter {
         c.drawColor(Color.WHITE)
         val p = Paint().apply {
             color = Color.BLACK
-            strokeWidth = 1.5f
+            strokeWidth = 2f
             pathEffect = DashPathEffect(floatArrayOf(8f, 8f), 0f)
         }
         c.drawLine(8f, 10f, (widthPx - 8).toFloat(), 10f, p)
@@ -951,8 +976,16 @@ object ThermalPrinter {
         val pad = spec.sidePadPx
         val innerW = spec.innerWidthPx
         val baseSize = spec.baseFontPx
+        val wide = effMm >= 80
         val align = if (shop.headerAlign == "LEFT") Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_CENTER
         val cur = shop.currency
+
+        // Crisp column x-positions for LN | ITEM | QTY | PRICE | AMOUNT table
+        val colLnX = pad.toFloat()
+        val colItemX = (pad + (innerW * 0.095f)).toFloat()
+        val colQtyRightX = (pad + (innerW * 0.55f)).toFloat()
+        val colPriceRightX = (pad + (innerW * 0.77f)).toFloat()
+        val colAmountRightX = (w - pad).toFloat()
 
         val blocks = mutableListOf<Bitmap>()
         fun addSpacer(heightPx: Int) {
@@ -973,7 +1006,7 @@ object ThermalPrinter {
                 color = Color.BLACK; textSize = size
                 typeface = Typeface.create(Typeface.SANS_SERIF, if (bold) Typeface.BOLD else Typeface.NORMAL)
             }
-            val layout = StaticLayout.Builder.obtain(txt, 0, txt.length, tp, innerW).setAlignment(alignment).setLineSpacing(3.5f, 1f).build()
+            val layout = StaticLayout.Builder.obtain(txt, 0, txt.length, tp, innerW).setAlignment(alignment).setLineSpacing(3.0f, 1f).build()
             val b = Bitmap.createBitmap(w, layout.height + 2 + extraBottomPx.coerceAtLeast(0), Bitmap.Config.ARGB_8888)
             val c = Canvas(b); c.drawColor(Color.WHITE); c.translate(pad.toFloat(), 2f); layout.draw(c)
             blocks.add(b)
@@ -984,7 +1017,6 @@ object ThermalPrinter {
                 typeface = Typeface.create(Typeface.SANS_SERIF, if (bold) Typeface.BOLD else Typeface.NORMAL)
             }
             val rp = TextPaint(lp).apply { textAlign = Paint.Align.RIGHT }
-            // Dynamically reserve exact width of the right price so long Sinhala/English item names wrap cleanly without ever overlapping!
             val rightW = rp.measureText(right).toInt()
             val leftMaxW = (innerW - rightW - 12).coerceAtLeast((innerW * 0.42f).toInt())
             val safeLeft = left.ifBlank { " " }
@@ -999,13 +1031,113 @@ object ThermalPrinter {
             c.drawText(right, (w - pad).toFloat(), size + 2f, rp)
             blocks.add(b)
         }
+        fun addMetaPair(leftText: String, rightText: String, size: Float, boldRight: Boolean = false) {
+            if (leftText.isBlank() && rightText.isBlank()) return
+            val lp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK; textSize = size
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+            }
+            val rp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK; textSize = size
+                typeface = Typeface.create(Typeface.SANS_SERIF, if (boldRight) Typeface.BOLD else Typeface.NORMAL)
+            }
+            val midX = pad + (innerW * 0.50f)
+            val colW = (innerW * 0.48f).toInt().coerceAtLeast(80)
+            val lLayout = StaticLayout.Builder.obtain(leftText.ifBlank { " " }, 0, leftText.ifBlank { " " }.length, lp, colW).build()
+            val rLayout = StaticLayout.Builder.obtain(rightText.ifBlank { " " }, 0, rightText.ifBlank { " " }.length, rp, colW).build()
+            val rowH = maxOf(lLayout.height, rLayout.height) + 4
+            val b = Bitmap.createBitmap(w, rowH, Bitmap.Config.ARGB_8888)
+            val c = Canvas(b); c.drawColor(Color.WHITE)
+            c.save(); c.translate(pad.toFloat(), 1f); lLayout.draw(c); c.restore()
+            if (rightText.isNotBlank()) {
+                c.save(); c.translate(midX + 4f, 1f); rLayout.draw(c); c.restore()
+            }
+            blocks.add(b)
+        }
+        fun addTableHeader() {
+            val hSize = (baseSize - 2f).coerceAtLeast(14f)
+            val tpL = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK; textSize = hSize
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            val tpR = TextPaint(tpL).apply { textAlign = Paint.Align.RIGHT }
+            val rowH = (hSize * 1.45f).toInt()
+            val b = Bitmap.createBitmap(w, rowH, Bitmap.Config.ARGB_8888)
+            val c = Canvas(b); c.drawColor(Color.WHITE)
+            val baseline = hSize + 2f
+            c.drawText("LN", colLnX, baseline, tpL)
+            c.drawText("ITEM", colItemX, baseline, tpL)
+            c.drawText("QTY", colQtyRightX, baseline, tpR)
+            c.drawText("PRICE", colPriceRightX, baseline, tpR)
+            c.drawText("AMOUNT", colAmountRightX, baseline, tpR)
+            blocks.add(b)
+        }
+        fun addTableItem(index1Based: Int, it: SaleItemEntity, isLast: Boolean) {
+            val nameSize = (baseSize - 0.5f).coerceAtLeast(15f)
+            val numSize = (baseSize - 1.5f).coerceAtLeast(14f)
+            val tpName = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK; textSize = nameSize
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            val tpNum = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK; textSize = numSize
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+            }
+            val tpNumR = TextPaint(tpNum).apply { textAlign = Paint.Align.RIGHT }
+            val tpAmtR = TextPaint(tpNum).apply {
+                textAlign = Paint.Align.RIGHT
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+
+            // Line 1: "1)  ITEM NAME" (full width under ITEM column so long names wrap cleanly!)
+            val itemMaxW = (colAmountRightX - colItemX).toInt().coerceAtLeast(120)
+            val safeName = it.name.ifBlank { "Item" }
+            val nameLayout = StaticLayout.Builder.obtain(safeName, 0, safeName.length, tpName, itemMaxW)
+                .setLineSpacing(2.0f, 1f)
+                .build()
+            val line1H = nameLayout.height + 2
+            val line2H = (numSize * 1.38f).toInt()
+            val gapAfter = if (isLast) 4 else (spec.itemGapPx - 1).coerceAtLeast(3)
+            val totalRowH = line1H + line2H + gapAfter
+
+            val b = Bitmap.createBitmap(w, totalRowH, Bitmap.Config.ARGB_8888)
+            val c = Canvas(b); c.drawColor(Color.WHITE)
+            // Draw line number "1)" at left
+            c.drawText("$index1Based)", colLnX, nameSize + 1f, tpName)
+            // Draw wrapped item name
+            c.save(); c.translate(colItemX, 1f); nameLayout.draw(c); c.restore()
+
+            // Line 2: optional code/unit under ITEM + QTY + PRICE + AMOUNT aligned to table headers
+            val base2 = line1H + numSize + 1f
+            val subTag = when {
+                it.barcode.isNotBlank() && it.barcode.length <= 14 -> it.barcode
+                it.unit.isNotBlank() && !it.unit.equals("pcs", ignoreCase = true) -> it.unit
+                else -> ""
+            }
+            if (subTag.isNotBlank()) {
+                c.drawText(subTag, colItemX, base2, tpNum)
+            }
+            val qtyStr = Money.formatQty(it.qty)
+            c.drawText(qtyStr, colQtyRightX, base2, tpNumR)
+            val hasPrice = it.totalCents > 0L || it.unitPriceCents > 0L
+            if (hasPrice) {
+                c.drawText(Money.formatPlain(it.unitPriceCents), colPriceRightX, base2, tpNumR)
+                c.drawText(Money.formatPlain(it.totalCents), colAmountRightX, base2, tpAmtR)
+            } else {
+                c.drawText(it.unit.ifBlank { "pcs" }, colAmountRightX, base2, tpNumR)
+            }
+            blocks.add(b)
+            if (shop.showDiscounts && it.discountCents > 0L) {
+                addTextBlock("    Disc: -${Money.formatPlain(it.discountCents)}", numSize - 1.5f, extraBottomPx = 2)
+            }
+        }
         fun addRule(solid: Boolean = false) {
-            val rh = spec.ruleHeightPx
+            val rh = (spec.ruleHeightPx - 3).coerceAtLeast(10)
             val b = Bitmap.createBitmap(w, rh, Bitmap.Config.ARGB_8888)
             val c = Canvas(b); c.drawColor(Color.WHITE)
             val p = Paint().apply {
                 color = Color.BLACK
-                strokeWidth = if (solid) 2.5f else 2f
+                strokeWidth = if (solid) 2.5f else 1.8f
                 if (!solid) pathEffect = DashPathEffect(floatArrayOf(6f, 5f), 0f)
             }
             val midY = rh / 2f
@@ -1013,11 +1145,11 @@ object ThermalPrinter {
             blocks.add(b)
         }
 
-        // Auto-trimmed, aspect-ratio-safe shop logo centered or left-aligned to match header
+        // 1. Clean Top Header: Logo + Shop Name + Tagline + Address + Tel (matching reference invoice!)
         if (rawLogo != null) {
             val fitted = prepareBalancedLogoBitmap(rawLogo, spec.logoMaxWidthPx, spec.logoMaxHeightPx)
             if (fitted !== rawLogo) rawLogo.recycle()
-            val b = Bitmap.createBitmap(w, fitted.height + spec.logoBottomGapPx, Bitmap.Config.ARGB_8888)
+            val b = Bitmap.createBitmap(w, fitted.height + (spec.logoBottomGapPx - 2).coerceAtLeast(6), Bitmap.Config.ARGB_8888)
             val c = Canvas(b); c.drawColor(Color.WHITE)
             val left = if (shop.headerAlign == "LEFT") pad else (w - fitted.width) / 2
             c.drawBitmap(fitted, left.toFloat(), 0f, null)
@@ -1025,23 +1157,41 @@ object ThermalPrinter {
             blocks.add(b)
         }
 
-        // Shop Header Block (auto-balanced spacing when minimal vs full details)
         addTextBlock(shopTitle, spec.titleFontPx, bold = true, alignment = align, extraBottomPx = if (headerDetailCount == 0) spec.sectionGapPx else spec.headerLineGapPx)
         if (shop.headerNote.isNotBlank()) addTextBlock(shop.headerNote, baseSize - 2f, alignment = align, extraBottomPx = spec.headerLineGapPx)
         if (shop.showAddress && shop.address.isNotBlank()) addTextBlock(shop.address, baseSize - 2f, alignment = align, extraBottomPx = spec.headerLineGapPx)
         if (shop.showPhone && shop.phone.isNotBlank()) addTextBlock("Tel: ${shop.phone}", baseSize - 2f, alignment = align, extraBottomPx = spec.headerLineGapPx)
         if (reg.isNotBlank()) addTextBlock(reg, baseSize - 3f, alignment = align, extraBottomPx = spec.headerLineGapPx)
 
-        addSpacer(spec.sectionGapPx / 2)
-        addRule()
-        addSpacer(2)
-        addTextBlock("Invoice: ${sale.invoiceNumber}", baseSize - 1f, bold = true, extraBottomPx = 3)
-        if (shop.showDateTime) addTextBlock("Date: ${Money.formatDateTime(sale.createdAt, shop.timeZone)}", baseSize - 2f, extraBottomPx = 3)
-        if (shop.showCashier && sale.cashierName.isNotBlank()) addTextBlock("Cashier: ${sale.cashierName}", baseSize - 2f, extraBottomPx = 3)
-        if (shop.showCustomer && sale.customerName.isNotBlank()) addTextBlock("Customer: ${sale.customerName}", baseSize - 2f, extraBottomPx = 3)
-        if (sale.exchangeRefInvoiceNumber.isNotBlank()) addTextBlock("Exchange Ref: ${sale.exchangeRefInvoiceNumber}", baseSize - 2f, extraBottomPx = 3)
-        addRule()
-        addSpacer(2)
+        // 2. Clean 2-Column Metadata Grid (DATE/TIME/CUS on left, INV/USER/PAY on right — compact & clear!)
+        addSpacer(4)
+        addRule(solid = true)
+        val metaSize = (baseSize - if (wide) 2.5f else 3.0f).coerceAtLeast(13.5f)
+        val dateTimeParts = Money.formatDateTime(sale.createdAt, shop.timeZone).split(" ", limit = 2)
+        val dateOnly = dateTimeParts.getOrElse(0) { "" }
+        val timeOnly = dateTimeParts.getOrElse(1) { "" }
+        addMetaPair(
+            leftText = if (shop.showDateTime) "DATE: $dateOnly" else "",
+            rightText = "INV : ${sale.invoiceNumber}",
+            size = metaSize,
+            boldRight = true
+        )
+        addMetaPair(
+            leftText = if (shop.showDateTime && timeOnly.isNotBlank()) "TIME: $timeOnly" else "",
+            rightText = if (shop.showCashier && sale.cashierName.isNotBlank()) "USER: ${sale.cashierName}" else "",
+            size = metaSize
+        )
+        val cusStr = if (shop.showCustomer && sale.customerName.isNotBlank()) "CUS : ${sale.customerName}" else ""
+        val payStr = "PAY : ${sale.paymentMethod}"
+        addMetaPair(leftText = cusStr, rightText = payStr, size = metaSize)
+        if (sale.exchangeRefInvoiceNumber.isNotBlank()) {
+            addTextBlock("REF : ${sale.exchangeRefInvoiceNumber}", metaSize, extraBottomPx = 2)
+        }
+
+        // 3. Solid-Bordered LN | ITEM | QTY | PRICE | AMOUNT Table
+        addRule(solid = true)
+        addTableHeader()
+        addRule(solid = true)
 
         val effectiveItems = if (items.isNotEmpty()) {
             items
@@ -1054,27 +1204,20 @@ object ThermalPrinter {
             )
         }
         effectiveItems.forEachIndexed { idx, it ->
-            val hasPrice = it.totalCents > 0L || it.unitPriceCents > 0L
-            if (hasPrice) {
-                addRow(it.name, Money.formatPlain(it.totalCents), baseSize, bold = true, extraBottomPx = 2)
-                val detail = "  ${Money.formatQty(it.qty)} ${it.unit} x ${Money.formatPlain(it.unitPriceCents)}" +
-                    if (shop.showDiscounts && it.discountCents > 0L) "  (-${Money.formatPlain(it.discountCents)})" else ""
-                addTextBlock(detail, baseSize - 2.5f, extraBottomPx = if (idx == effectiveItems.lastIndex) 4 else spec.itemGapPx)
-            } else {
-                addRow(it.name, "${Money.formatQty(it.qty)} ${it.unit}", baseSize, bold = true, extraBottomPx = if (idx == effectiveItems.lastIndex) 4 else spec.itemGapPx)
-            }
+            addTableItem(index1Based = idx + 1, it = it, isLast = (idx == effectiveItems.lastIndex))
         }
-        addRule()
-        addSpacer(2)
-        addRow("Subtotal", Money.format(sale.subtotalCents, cur), baseSize, extraBottomPx = 4)
+
+        // 4. Totals, Payment Breakdown & Footer (clear of tear bar!)
+        addRule(solid = true)
+        addRow("Subtotal", Money.format(sale.subtotalCents, cur), baseSize, extraBottomPx = 3)
         val totalDisc = sale.itemDiscountCents + sale.billDiscountCents
-        if (shop.showDiscounts && totalDisc > 0L) addRow("Discount", "-${Money.format(totalDisc, cur)}", baseSize, extraBottomPx = 4)
-        if (sale.taxCents > 0L) addRow("Tax (${shop.taxRate}%)", Money.format(sale.taxCents, cur), baseSize, extraBottomPx = 4)
-        addSpacer(4)
+        if (shop.showDiscounts && totalDisc > 0L) addRow("Discount", "-${Money.format(totalDisc, cur)}", baseSize, extraBottomPx = 3)
+        if (sale.taxCents > 0L) addRow("Tax (${shop.taxRate}%)", Money.format(sale.taxCents, cur), baseSize, extraBottomPx = 3)
+        addSpacer(3)
         addRow("TOTAL", Money.format(sale.grandTotalCents, cur), baseSize + 3.5f, bold = true, extraBottomPx = 4)
 
         if (shop.showPaymentBreakdown) {
-            addRule()
+            addRule(solid = false)
             if (sale.cashPaidCents > 0L) addRow("Cash (${sale.paymentMethod})", Money.format(sale.cashPaidCents, cur), baseSize - 1f, extraBottomPx = 3)
             if (sale.cardPaidCents > 0L) addRow("Card", Money.format(sale.cardPaidCents, cur), baseSize - 1f, extraBottomPx = 3)
             if (sale.bankPaidCents > 0L) addRow("LankaQR / Bank", Money.format(sale.bankPaidCents, cur), baseSize - 1f, extraBottomPx = 3)
@@ -1082,37 +1225,38 @@ object ThermalPrinter {
             if (sale.creditAmountCents > 0L) addRow("Balance Due", Money.format(sale.creditAmountCents, cur), baseSize + 1f, bold = true, extraBottomPx = 3)
         }
 
-        addRule()
-        addSpacer(spec.sectionGapPx / 2)
+        addRule(solid = false)
         val totalQty = effectiveItems.sumOf { it.qty }
         if (effectiveItems.isNotEmpty()) {
-            addTextBlock("Items: ${effectiveItems.size}  •  Qty: ${Money.formatQty(totalQty)}", baseSize - 2f, alignment = Layout.Alignment.ALIGN_CENTER, extraBottomPx = 5)
+            addTextBlock("Items: ${effectiveItems.size}  •  Qty: ${Money.formatQty(totalQty)}", baseSize - 2f, alignment = Layout.Alignment.ALIGN_CENTER, extraBottomPx = 4)
         }
         if (shop.showDiscounts && totalDisc > 0L) {
-            addTextBlock("*** You Saved ${Money.format(totalDisc, cur)} ***", baseSize - 1f, bold = true, alignment = Layout.Alignment.ALIGN_CENTER, extraBottomPx = 5)
+            addTextBlock("*** You Saved ${Money.format(totalDisc, cur)} ***", baseSize - 1f, bold = true, alignment = Layout.Alignment.ALIGN_CENTER, extraBottomPx = 4)
         }
         val footerText = when {
             shop.receiptFooter.isBlank() || shop.receiptFooter.trim() == "Thank you! Come again." ->
                 "ස්තූතියි! නැවත එන්න.\nThank you! Come again."
             else -> shop.receiptFooter
         }
-        addTextBlock(footerText, baseSize - 1f, alignment = Layout.Alignment.ALIGN_CENTER, extraBottomPx = 5)
+        addTextBlock(footerText, baseSize - 1f, alignment = Layout.Alignment.ALIGN_CENTER, extraBottomPx = 4)
         if (shop.showAppBranding) addTextBlock("Powered by BILLQIVA", baseSize - 4f, alignment = Layout.Alignment.ALIGN_CENTER, extraBottomPx = 2)
 
+        // Compact balanced top margin so logo sits neatly right near the top edge (not pushed way down)
+        val topPadPx = if (rawLogo != null) (if (wide) 18 else 14) else (if (wide) 24 else 18)
         val contentH = blocks.sumOf { it.height }
-        val totalH = spec.topMarginPx + contentH + spec.bottomPadPx
+        val totalH = topPadPx + contentH + spec.bottomPadPx
         val merged = Bitmap.createBitmap(w, totalH, Bitmap.Config.ARGB_8888)
         val mc = Canvas(merged); mc.drawColor(Color.WHITE)
-        var y = spec.topMarginPx.toFloat()
+        var y = topPadPx.toFloat()
         blocks.forEach { blk ->
             mc.drawBitmap(blk, 0f, y, null)
             y += blk.height
             blk.recycle()
         }
         val out = if (effMode == PrinterWorkMode.LABEL_TSPL) {
-            bitmapToTsplContinuousReceipt(merged, effMm, tailMarginMm = 10)
+            bitmapToTsplContinuousReceipt(merged, effMm, tailMarginMm = 18)
         } else {
-            bitmapToEscPos(merged, feedLines = 3, cutPaper = true)
+            bitmapToEscPos(merged, feedLines = 5, cutPaper = true)
         }
         merged.recycle()
         return out

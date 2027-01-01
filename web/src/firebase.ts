@@ -11,7 +11,7 @@ import {
 import { getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
-export const APP_VERSION = '1.18.3';
+export const APP_VERSION = '1.18.4';
 export const SUPER_ADMIN_EMAIL = 'hashanbuddika1219@gmail.com';
 
 const app = initializeApp(firebaseConfig);
