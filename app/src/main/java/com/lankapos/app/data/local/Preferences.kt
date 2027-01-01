@@ -41,6 +41,9 @@ class AppPreferences(private val context: Context) {
         val LAST_PULL_SHOP_ID = stringPreferencesKey("last_pull_shop_id")
         val LAST_PRODUCT_PULL_MS = longPreferencesKey("last_product_pull_ms")
         val LAST_CUSTOMER_PULL_MS = longPreferencesKey("last_customer_pull_ms")
+        val LAST_SALE_PULL_MS = longPreferencesKey("last_sale_pull_ms")
+        val LAST_EXPENSE_PULL_MS = longPreferencesKey("last_expense_pull_ms")
+        val LAST_SUPPLIER_PULL_MS = longPreferencesKey("last_supplier_pull_ms")
         // Cached admin access control state (prevents offline bypass after suspension)
         val CACHED_ACCESS_UID = stringPreferencesKey("cached_access_uid")
         val CACHED_ACCESS_STATUS = stringPreferencesKey("cached_access_status")
@@ -245,12 +248,35 @@ class AppPreferences(private val context: Context) {
         return (prefs[Keys.LAST_PRODUCT_PULL_MS] ?: 0L) to (prefs[Keys.LAST_CUSTOMER_PULL_MS] ?: 0L)
     }
 
-    suspend fun saveDeltaPullCursors(uid: String, shopId: String, productPullMs: Long, customerPullMs: Long) {
+    suspend fun getExtendedPullCursors(uid: String, shopId: String): Triple<Long, Long, Long> {
+        val prefs = context.lankaDataStore.data.first()
+        if (prefs[Keys.LAST_PULL_UID] != uid || prefs[Keys.LAST_PULL_SHOP_ID] != shopId) {
+            return Triple(0L, 0L, 0L)
+        }
+        return Triple(
+            prefs[Keys.LAST_SALE_PULL_MS] ?: 0L,
+            prefs[Keys.LAST_EXPENSE_PULL_MS] ?: 0L,
+            prefs[Keys.LAST_SUPPLIER_PULL_MS] ?: 0L
+        )
+    }
+
+    suspend fun saveDeltaPullCursors(
+        uid: String,
+        shopId: String,
+        productPullMs: Long,
+        customerPullMs: Long,
+        salePullMs: Long = 0L,
+        expensePullMs: Long = 0L,
+        supplierPullMs: Long = 0L
+    ) {
         context.lankaDataStore.edit {
             it[Keys.LAST_PULL_UID] = uid
             it[Keys.LAST_PULL_SHOP_ID] = shopId
             it[Keys.LAST_PRODUCT_PULL_MS] = productPullMs
             it[Keys.LAST_CUSTOMER_PULL_MS] = customerPullMs
+            it[Keys.LAST_SALE_PULL_MS] = salePullMs
+            it[Keys.LAST_EXPENSE_PULL_MS] = expensePullMs
+            it[Keys.LAST_SUPPLIER_PULL_MS] = supplierPullMs
         }
     }
 
@@ -260,6 +286,9 @@ class AppPreferences(private val context: Context) {
             it[Keys.LAST_PULL_SHOP_ID] = ""
             it[Keys.LAST_PRODUCT_PULL_MS] = 0L
             it[Keys.LAST_CUSTOMER_PULL_MS] = 0L
+            it[Keys.LAST_SALE_PULL_MS] = 0L
+            it[Keys.LAST_EXPENSE_PULL_MS] = 0L
+            it[Keys.LAST_SUPPLIER_PULL_MS] = 0L
         }
     }
 

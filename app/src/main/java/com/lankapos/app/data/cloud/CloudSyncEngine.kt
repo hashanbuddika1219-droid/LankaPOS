@@ -49,7 +49,16 @@ class CloudSyncEngine(
         }.getOrNull() ?: return@withContext null
         if (remoteSnaps.isEmpty) return@withContext null
 
-        var preferredShopId: String? = null
+        val regSnap = runCatching {
+            fs.collection("registered_shops").document(uid).get().await()
+        }.getOrNull()
+        val rawRegistryShopId = regSnap?.getString("shopId").orEmpty().trim()
+        val registryRemoteId = Regex("^u_[A-Za-z0-9]{1,10}_(.+)$").find(rawRegistryShopId)?.groupValues?.getOrNull(1)
+            ?: rawRegistryShopId
+
+        var matchedRegistryLocalId: String? = null
+        var newestLocalId: String? = null
+        var newestUpdatedAt = Long.MIN_VALUE
         val now = System.currentTimeMillis()
         for (doc in remoteSnaps.documents) {
             val remoteId = doc.getString("id")?.takeIf { it.isNotBlank() } ?: doc.id
@@ -59,6 +68,7 @@ class CloudSyncEngine(
                 uid = uid,
                 existingOwnerOfRemoteId = existingAtRemoteId?.ownerUid
             )
+            val remoteUpdated = doc.getLong("updatedAt") ?: now
             val existingLocal = db.shopDao().getShop(localId)
             if (existingLocal == null) {
                 val restored = ShopEntity(
@@ -95,17 +105,35 @@ class CloudSyncEngine(
                     showAppBranding = doc.getBoolean("showAppBranding") ?: true,
                     ownerUid = uid,
                     activeBranchId = "main_$localId",
-                    updatedAt = doc.getLong("updatedAt") ?: now,
+                    updatedAt = remoteUpdated,
                     syncStatus = SyncStatus.SYNCED
                 )
                 db.shopDao().upsert(restored)
                 db.branchDao().upsert(
                     BranchEntity(id = "main_$localId", shopId = localId, name = "Main Branch", isDefault = true, updatedAt = now)
                 )
+            } else if (existingLocal.ownerUid == uid && existingLocal.syncStatus != SyncStatus.PENDING && remoteUpdated > existingLocal.updatedAt) {
+                db.shopDao().upsert(
+                    existingLocal.copy(
+                        name = doc.getString("name")?.takeIf { it.isNotBlank() } ?: existingLocal.name,
+                        businessType = doc.getString("businessType")?.takeIf { it.isNotBlank() } ?: existingLocal.businessType,
+                        address = doc.getString("address") ?: existingLocal.address,
+                        phone = doc.getString("phone") ?: existingLocal.phone,
+                        lastBillNumber = maxOf(existingLocal.lastBillNumber, doc.getLong("lastBillNumber") ?: 0L),
+                        updatedAt = remoteUpdated,
+                        syncStatus = SyncStatus.SYNCED
+                    )
+                )
             }
-            if (preferredShopId == null) preferredShopId = localId
+            if (registryRemoteId.isNotBlank() && (remoteId == registryRemoteId || doc.id == registryRemoteId)) {
+                matchedRegistryLocalId = localId
+            }
+            if (remoteUpdated >= newestUpdatedAt) {
+                newestUpdatedAt = remoteUpdated
+                newestLocalId = localId
+            }
         }
-        preferredShopId
+        matchedRegistryLocalId ?: newestLocalId
     }
 
     suspend fun syncNow(shopId: String, allowCloudSync: Boolean = true): Result<Int> = withContext(Dispatchers.IO) {
@@ -179,7 +207,7 @@ class CloudSyncEngine(
                 )
                 db.shopDao().upsert(pulledShop)
                 count++
-            } else if (shop != null && shop.syncStatus == SyncStatus.PENDING) {
+            } else if (shop != null && (shop.syncStatus == SyncStatus.PENDING || remoteShopSnap == null || !remoteShopSnap.exists())) {
                 val safeAlign = if (shop.headerAlign == "LEFT") "LEFT" else "CENTER"
                 val safeLogoSize = if (shop.logoSize in listOf("SMALL", "MEDIUM", "LARGE")) shop.logoSize else "MEDIUM"
                 val safeFontSize = if (shop.receiptFontSize in listOf("COMPACT", "NORMAL", "LARGE")) shop.receiptFontSize else "NORMAL"
@@ -307,8 +335,37 @@ class CloudSyncEngine(
                 count += chunk.size
             }
 
-            // 6. INCREMENTAL DELTA PULL for products & customers (paginated 500 docs at a time!)
-            val (prevProdCursor, prevCustCursor) = prefs.getDeltaPullCursors(uid, shopId)
+            // 5b. Push pending suppliers
+            db.partyDao().getPendingSuppliers(shopId).chunked(300).forEach { chunk ->
+                val batch = fs.batch()
+                chunk.forEach { sup ->
+                    batch.set(
+                        shopRef.collection("suppliers").document(sup.id),
+                        mapOf(
+                            "id" to sup.id, "shopId" to remoteShopDocId, "ownerUid" to uid,
+                            "name" to sup.name.ifBlank { "Supplier" }.take(160), "phone" to sup.phone.take(40), "address" to sup.address.take(400),
+                            "totalPurchasedCents" to sup.totalPurchasedCents.coerceAtLeast(0L),
+                            "totalPaidCents" to sup.totalPaidCents.coerceAtLeast(0L),
+                            "outstandingCents" to sup.outstandingCents.coerceAtLeast(0L),
+                            "isDeleted" to sup.isDeleted, "updatedAt" to sup.updatedAt.coerceAtLeast(0L)
+                        ),
+                        SetOptions.merge()
+                    )
+                }
+                batch.commit().await()
+                db.partyDao().markSuppliersSynced(chunk.map { it.id })
+                count += chunk.size
+            }
+
+            // 6. INCREMENTAL DELTA PULL for products, customers, sales, expenses & suppliers (paginated 500 docs at a time!)
+            val (savedProdCursor, savedCustCursor) = prefs.getDeltaPullCursors(uid, shopId)
+            val (savedSaleCursor, savedExpCursor, savedSupCursor) = prefs.getExtendedPullCursors(uid, shopId)
+            val prevProdCursor = if (savedProdCursor > 0L && db.productDao().getProductCountNow(shopId) == 0) 0L else savedProdCursor
+            val prevCustCursor = if (savedCustCursor > 0L && db.partyDao().getCustomerCountNow(shopId) == 0) 0L else savedCustCursor
+            val prevSaleCursor = if (savedSaleCursor > 0L && db.saleDao().getSalesCountNow(shopId) == 0) 0L else savedSaleCursor
+            val prevExpCursor = if (savedExpCursor > 0L && db.expenseAndDrawerDao().getExpenseCountNow(shopId) == 0) 0L else savedExpCursor
+            val prevSupCursor = savedSupCursor
+
             var maxProdUpdated = prevProdCursor
             var prodCursor = prevProdCursor
             while (true) {
@@ -403,8 +460,163 @@ class CloudSyncEngine(
                 custCursor = maxCustUpdated
             }
 
-            if (maxProdUpdated != prevProdCursor || maxCustUpdated != prevCustCursor) {
-                prefs.saveDeltaPullCursors(uid, shopId, maxProdUpdated, maxCustUpdated)
+            // 7. Delta pull sales (same Gmail across devices shows identical bills, revenue & 7-day charts!)
+            var maxSaleUpdated = prevSaleCursor
+            var saleCursor = prevSaleCursor
+            while (true) {
+                val saleSnap = shopRef.collection("sales")
+                    .whereGreaterThan("updatedAt", saleCursor)
+                    .orderBy("updatedAt", Query.Direction.ASCENDING)
+                    .limit(500)
+                    .get()
+                    .await()
+                if (saleSnap.isEmpty) break
+                for (doc in saleSnap.documents) {
+                    val rUpdated = doc.getLong("updatedAt") ?: doc.getLong("createdAt") ?: 0L
+                    if (rUpdated > maxSaleUpdated) maxSaleUpdated = rUpdated
+                    val saleId = doc.getString("id")?.takeIf { it.isNotBlank() } ?: doc.id
+                    val existing = db.saleDao().getSale(saleId)
+                    if (existing == null || rUpdated > existing.updatedAt) {
+                        var invNo = doc.getString("invoiceNumber")?.takeIf { it.isNotBlank() } ?: saleId
+                        val collision = db.saleDao().getSaleByInvoice(shopId, invNo)
+                        if (collision != null && collision.id != saleId) {
+                            invNo = "${invNo}-${saleId.takeLast(4)}"
+                        }
+                        val created = doc.getLong("createdAt") ?: rUpdated
+                        val grand = (doc.getLong("grandTotalCents") ?: 0L).coerceAtLeast(0L)
+                        runCatching {
+                            db.saleDao().insertSale(
+                                SaleEntity(
+                                    id = saleId,
+                                    shopId = shopId,
+                                    branchId = existing?.branchId ?: "main_$shopId",
+                                    branchName = doc.getString("branchName")?.takeIf { it.isNotBlank() } ?: "Main Branch",
+                                    invoiceNumber = invNo,
+                                    status = doc.getString("status")?.takeIf { it.isNotBlank() } ?: "COMPLETED",
+                                    customerId = doc.getString("customerId").orEmpty(),
+                                    customerName = doc.getString("customerName").orEmpty(),
+                                    cashierName = doc.getString("cashierName")?.takeIf { it.isNotBlank() } ?: "Owner",
+                                    subtotalCents = (doc.getLong("subtotalCents") ?: grand).coerceAtLeast(0L),
+                                    itemDiscountCents = (doc.getLong("itemDiscountCents") ?: 0L).coerceAtLeast(0L),
+                                    billDiscountCents = (doc.getLong("billDiscountCents") ?: 0L).coerceAtLeast(0L),
+                                    taxCents = (doc.getLong("taxCents") ?: 0L).coerceAtLeast(0L),
+                                    grandTotalCents = grand,
+                                    totalCostCents = (doc.getLong("totalCostCents") ?: 0L).coerceAtLeast(0L),
+                                    profitCents = doc.getLong("profitCents") ?: 0L,
+                                    returnedTotalCents = (doc.getLong("returnedTotalCents") ?: 0L).coerceIn(0L, grand),
+                                    paymentMethod = doc.getString("paymentMethod")?.takeIf { it.isNotBlank() } ?: "CASH",
+                                    cashPaidCents = (doc.getLong("cashPaidCents") ?: 0L).coerceAtLeast(0L),
+                                    cardPaidCents = (doc.getLong("cardPaidCents") ?: 0L).coerceAtLeast(0L),
+                                    bankPaidCents = (doc.getLong("bankPaidCents") ?: 0L).coerceAtLeast(0L),
+                                    paidAmountCents = (doc.getLong("paidAmountCents") ?: grand).coerceIn(0L, grand),
+                                    creditAmountCents = (doc.getLong("creditAmountCents") ?: 0L).coerceIn(0L, grand),
+                                    changeAmountCents = (doc.getLong("changeAmountCents") ?: 0L).coerceAtLeast(0L),
+                                    notes = doc.getString("notes").orEmpty(),
+                                    createdAt = created,
+                                    updatedAt = maxOf(rUpdated, created),
+                                    syncStatus = SyncStatus.SYNCED
+                                )
+                            )
+                            count++
+                        }
+                    }
+                }
+                if (saleSnap.size() < 500 || maxSaleUpdated <= saleCursor) break
+                saleCursor = maxSaleUpdated
+            }
+
+            // 8. Delta pull expenses
+            var maxExpCreated = prevExpCursor
+            var expCursor = prevExpCursor
+            while (true) {
+                val expSnap = shopRef.collection("expenses")
+                    .whereGreaterThan("createdAt", expCursor)
+                    .orderBy("createdAt", Query.Direction.ASCENDING)
+                    .limit(500)
+                    .get()
+                    .await()
+                if (expSnap.isEmpty) break
+                for (doc in expSnap.documents) {
+                    val rCreated = doc.getLong("createdAt") ?: 0L
+                    if (rCreated > maxExpCreated) maxExpCreated = rCreated
+                    val expId = doc.getString("id")?.takeIf { it.isNotBlank() } ?: doc.id
+                    if (db.expenseAndDrawerDao().getExpense(expId) == null) {
+                        db.expenseAndDrawerDao().insertExpense(
+                            ExpenseEntity(
+                                id = expId,
+                                shopId = shopId,
+                                branchId = "main_$shopId",
+                                category = doc.getString("category")?.takeIf { it.isNotBlank() } ?: "OTHER",
+                                description = doc.getString("description").orEmpty(),
+                                amountCents = (doc.getLong("amountCents") ?: 0L).coerceAtLeast(0L),
+                                deductFromDrawer = doc.getBoolean("deductFromDrawer") ?: true,
+                                actorName = doc.getString("actorName")?.takeIf { it.isNotBlank() } ?: "Owner",
+                                createdAt = rCreated,
+                                syncStatus = SyncStatus.SYNCED
+                            )
+                        )
+                        count++
+                    }
+                }
+                if (expSnap.size() < 500 || maxExpCreated <= expCursor) break
+                expCursor = maxExpCreated
+            }
+
+            // 9. Delta pull suppliers
+            var maxSupUpdated = prevSupCursor
+            var supCursor = prevSupCursor
+            while (true) {
+                val supSnap = shopRef.collection("suppliers")
+                    .whereGreaterThan("updatedAt", supCursor)
+                    .orderBy("updatedAt", Query.Direction.ASCENDING)
+                    .limit(500)
+                    .get()
+                    .await()
+                if (supSnap.isEmpty) break
+                for (doc in supSnap.documents) {
+                    val rUpdated = doc.getLong("updatedAt") ?: 0L
+                    if (rUpdated > maxSupUpdated) maxSupUpdated = rUpdated
+                    val supId = doc.getString("id")?.takeIf { it.isNotBlank() } ?: doc.id
+                    val existing = db.partyDao().getSupplier(supId)
+                    if (existing == null || rUpdated > existing.updatedAt) {
+                        db.partyDao().upsertSupplier(
+                            SupplierEntity(
+                                id = supId,
+                                shopId = shopId,
+                                name = doc.getString("name").orEmpty(),
+                                phone = doc.getString("phone").orEmpty(),
+                                address = doc.getString("address").orEmpty(),
+                                totalPurchasedCents = (doc.getLong("totalPurchasedCents") ?: 0L).coerceAtLeast(0L),
+                                totalPaidCents = (doc.getLong("totalPaidCents") ?: 0L).coerceAtLeast(0L),
+                                outstandingCents = (doc.getLong("outstandingCents") ?: 0L).coerceAtLeast(0L),
+                                isDeleted = doc.getBoolean("isDeleted") ?: false,
+                                updatedAt = rUpdated,
+                                syncStatus = SyncStatus.SYNCED
+                            )
+                        )
+                        count++
+                    }
+                }
+                if (supSnap.size() < 500 || maxSupUpdated <= supCursor) break
+                supCursor = maxSupUpdated
+            }
+
+            if (
+                maxProdUpdated != savedProdCursor ||
+                maxCustUpdated != savedCustCursor ||
+                maxSaleUpdated != savedSaleCursor ||
+                maxExpCreated != savedExpCursor ||
+                maxSupUpdated != savedSupCursor
+            ) {
+                prefs.saveDeltaPullCursors(
+                    uid = uid,
+                    shopId = shopId,
+                    productPullMs = maxProdUpdated,
+                    customerPullMs = maxCustUpdated,
+                    salePullMs = maxSaleUpdated,
+                    expensePullMs = maxExpCreated,
+                    supplierPullMs = maxSupUpdated
+                )
             }
 
             val queue = db.auditAndSyncDao().getPendingRecords()

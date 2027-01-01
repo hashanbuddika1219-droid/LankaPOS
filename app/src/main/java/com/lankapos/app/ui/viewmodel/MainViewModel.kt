@@ -806,12 +806,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ---------- ONLINE PRESENCE & ADMIN PANEL ----------
     fun onAppForeground() {
         isInForeground = true
+        val now = System.currentTimeMillis()
         val hasAnyPin = ownerPinHash.value.isNotBlank() || staff.value.any { it.active && it.pinHash.isNotBlank() }
-        if (PinLockoutPolicy.shouldAutoLockOnReturn(lockEnabled.value, hasAnyPin, lastBackgroundedAtMs, System.currentTimeMillis())) {
+        if (PinLockoutPolicy.shouldAutoLockOnReturn(lockEnabled.value, hasAnyPin, lastBackgroundedAtMs, now)) {
             _isLocked.value = true
         }
         lastBackgroundedAtMs = 0L
-        _currentUser.value?.let { startUserRegistryPresence(it) }
+        val signedIn = _currentUser.value
+        if (signedIn != null) {
+            startUserRegistryPresence(signedIn)
+            if (activeShop.value?.autoSyncEnabled == true && now - lastSyncMs.value > 25_000L) {
+                syncCloudNow(silent = true)
+            }
+        }
         checkForAppUpdate(manual = false)
     }
 
@@ -1079,11 +1086,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             rememberedShopIdForTarget = rememberedShop
         )
 
-        // STEP 2: ONLY if this account's active shop is brand-new / completely empty locally (e.g. new phone
-        // or fresh install), check Firestore for existing remote shops owned by this exact UID!
-        if (uid.isNotBlank() && tryCloudRestore && repo.isShopLocallyEmptyNow(resolved.id)) {
+        // STEP 2: Discover all remote shops owned by this exact UID so every shop created on
+        // another phone/Web with the same Gmail is immediately available locally. If the current
+        // local shop is an empty placeholder, switch directly to the account's active cloud shop!
+        if (uid.isNotBlank() && tryCloudRestore) {
+            val isLocalEmpty = repo.isShopLocallyEmptyNow(resolved.id)
             val restoredId = runCatching { sync.restoreAccountShopsFromCloud(uid) }.getOrNull()
-            if (!restoredId.isNullOrBlank() && restoredId != resolved.id) {
+            if (isLocalEmpty && !restoredId.isNullOrBlank() && restoredId != resolved.id) {
                 val restoredShop = db.shopDao().getShop(restoredId)
                 if (restoredShop != null && AccountIsolation.canAccessShop(uid, restoredShop.ownerUid)) {
                     val emptyPlaceholderId = resolved.id
@@ -1963,7 +1972,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             prefs.setActiveShopId(shopId)
             prefs.setLastActiveShopForUid(currentUid, shopId)
             _cart.value = CartState()
-            _currentUser.value?.let { pushHeartbeatOnce(it, isOnline = isInForeground, shopOverride = switched) }
+            _currentUser.value?.let {
+                pushHeartbeatOnce(it, isOnline = isInForeground, shopOverride = switched)
+                if (switched.autoSyncEnabled) {
+                    syncCloudNow(silent = true, shopIdOverride = shopId)
+                }
+            }
         }
     }
 

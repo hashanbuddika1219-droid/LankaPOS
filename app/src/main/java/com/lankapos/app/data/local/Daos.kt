@@ -295,6 +295,12 @@ interface PartyDao {
     @Query("UPDATE suppliers SET isDeleted = 1, updatedAt = :now, syncStatus = 'PENDING' WHERE id = :id")
     suspend fun softDeleteSupplier(id: String, now: Long)
 
+    @Query("SELECT * FROM suppliers WHERE shopId = :shopId AND syncStatus = 'PENDING'")
+    suspend fun getPendingSuppliers(shopId: String): List<SupplierEntity>
+
+    @Query("UPDATE suppliers SET syncStatus = 'SYNCED' WHERE id IN (:ids)")
+    suspend fun markSuppliersSynced(ids: List<String>)
+
     @Query("SELECT * FROM ledger_entries WHERE shopId = :shopId ORDER BY createdAt DESC LIMIT 500")
     fun observeLedger(shopId: String): Flow<List<LedgerEntryEntity>>
 
@@ -312,6 +318,9 @@ interface SaleDao {
 
     @Query("SELECT * FROM sales WHERE id = :saleId LIMIT 1")
     suspend fun getSale(saleId: String): SaleEntity?
+
+    @Query("SELECT * FROM sales WHERE shopId = :shopId AND invoiceNumber = :invoiceNumber LIMIT 1")
+    suspend fun getSaleByInvoice(shopId: String, invoiceNumber: String): SaleEntity?
 
     @Query("SELECT * FROM sale_items WHERE saleId = :saleId")
     suspend fun getSaleItems(saleId: String): List<SaleItemEntity>
@@ -379,6 +388,12 @@ interface PurchaseDao {
 
 @Dao
 interface ExpenseAndDrawerDao {
+    @Query("SELECT COUNT(*) FROM expenses WHERE shopId = :shopId")
+    suspend fun getExpenseCountNow(shopId: String): Int
+
+    @Query("SELECT * FROM expenses WHERE id = :id LIMIT 1")
+    suspend fun getExpense(id: String): ExpenseEntity?
+
     @Query("SELECT * FROM expenses WHERE shopId = :shopId ORDER BY createdAt DESC LIMIT 300")
     fun observeExpenses(shopId: String): Flow<List<ExpenseEntity>>
 

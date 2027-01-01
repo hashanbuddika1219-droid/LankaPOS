@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   setDoc,
   updateDoc,
   writeBatch,
@@ -36,12 +37,92 @@ import type {
 } from './types';
 import { detectDeviceLabel, generateEan13, makeId } from './utils';
 
+/** Deterministic primary shop ID matching Android AccountIsolation.primaryShopIdForUid(uid). */
+export function primaryShopIdForUid(uid: string): string {
+  const safe = uid.trim().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24);
+  return safe ? `shop_u_${safe}` : 'default_shop';
+}
+
+export function stripCollisionShopPrefix(shopId: string): string {
+  const m = /^u_[A-Za-z0-9]{1,10}_(.+)$/.exec(shopId.trim());
+  return m?.[1] || shopId.trim();
+}
+
+export function getStoredActiveShopIdForUid(uid: string): string {
+  if (!uid) return '';
+  try {
+    return localStorage.getItem(`billqiva_active_shop_${uid}`) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setStoredActiveShopIdForUid(uid: string, shopId: string): void {
+  if (!uid || !shopId) return;
+  try {
+    localStorage.setItem(`billqiva_active_shop_${uid}`, shopId);
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Resolves the exact existing Firestore shop for a signed-in Gmail account before attaching
+ * realtime subcollection listeners — ensuring Web and Android ALWAYS open the same shop
+ * for the same Gmail without ever creating duplicate empty `default_shop` profiles.
+ */
+export async function resolveUserActiveShop(
+  uid: string,
+  displayName?: string | null,
+  fallbackBusinessType = 'Grocery & Retail'
+): Promise<{ shopId: string; shop: ShopDoc; shops: ShopDoc[] }> {
+  const remembered = getStoredActiveShopIdForUid(uid);
+  const [shopsSnap, regSnap] = await Promise.all([
+    getDocs(collection(db, 'users', uid, 'shops')).catch(() => null),
+    getDoc(doc(db, 'registered_shops', uid)).catch(() => null),
+  ]);
+
+  const remoteShops: ShopDoc[] = shopsSnap
+    ? shopsSnap.docs.map((d) => {
+        const data = d.data() as ShopDoc;
+        return { ...data, id: data.id || d.id, ownerUid: uid };
+      })
+    : [];
+
+  const registryShopIdRaw = regSnap?.exists() ? String((regSnap.data() as RegisteredShopDoc)?.shopId || '').trim() : '';
+  const registryShopId = registryShopIdRaw ? stripCollisionShopPrefix(registryShopIdRaw) : '';
+
+  if (remoteShops.length > 0) {
+    const byId = new Map(remoteShops.map((s) => [s.id, s]));
+    const byStripped = new Map(remoteShops.map((s) => [stripCollisionShopPrefix(s.id), s]));
+    const sortedByRecent = [...remoteShops].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
+    const picked =
+      (remembered ? byId.get(remembered) : undefined) ||
+      (registryShopId ? byId.get(registryShopId) || byStripped.get(registryShopId) : undefined) ||
+      sortedByRecent[0];
+
+    setStoredActiveShopIdForUid(uid, picked.id);
+    return { shopId: picked.id, shop: picked, shops: sortedByRecent };
+  }
+
+  // Truly brand-new Gmail account with zero remote shops -> create deterministic shop matching Android
+  const freshId = registryShopId || primaryShopIdForUid(uid);
+  const freshShop: ShopDoc = {
+    ...buildDefaultShop(uid, displayName, freshId),
+    businessType: fallbackBusinessType || 'Grocery & Retail',
+  };
+  await saveShopDoc(uid, freshShop).catch(() => {});
+  setStoredActiveShopIdForUid(uid, freshShop.id);
+  return { shopId: freshShop.id, shop: freshShop, shops: [freshShop] };
+}
+
 export function buildDefaultShop(uid: string, label?: string | null, shopId = 'default_shop'): ShopDoc {
   const now = Date.now();
   return {
     id: shopId,
-    name: label ? `${label}'s Shop` : 'My ZELVO Shop',
-    businessType: 'Grocery / Retail',
+    name: label ? label : 'My BILLQIVA Shop',
+    businessType: 'Grocery & Retail',
     address: '',
     phone: '',
     brn: '',

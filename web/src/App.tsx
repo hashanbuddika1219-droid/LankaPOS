@@ -68,6 +68,7 @@ import {
   getShopSubcollection,
   recordReturnForSale,
   recordSaleAtomic,
+  resolveUserActiveShop,
   saveBatchDoc,
   saveBranchDoc,
   saveCustomerDoc,
@@ -75,6 +76,7 @@ import {
   saveShopDoc,
   saveStaffDoc,
   saveSupplierDoc,
+  setStoredActiveShopIdForUid,
   syncShopRegistryHeartbeat,
 } from './firestoreService';
 import { STRINGS, type LangCode } from './i18n';
@@ -189,13 +191,8 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [updateAvailable, setUpdateAvailable] = useState<string | null>(null);
   const [showIosBanner, setShowIosBanner] = useState(false);
-  const [activeShopId, setActiveShopId] = useState<string>(() => {
-    try {
-      return localStorage.getItem('zelvo_active_shop_id') || 'default_shop';
-    } catch {
-      return 'default_shop';
-    }
-  });
+  const [activeShopId, setActiveShopId] = useState<string>('');
+  const [resolvedShopUid, setResolvedShopUid] = useState<string | null>(null);
 
   // Owner PIN Lock Screen with persistent exponential brute-force lockout
   const [ownerPin, setOwnerPin] = useState<string>(() => {
@@ -363,6 +360,8 @@ export function App() {
       if (u) {
         setShowLoginGate(false);
       } else {
+        setResolvedShopUid(null);
+        setActiveShopId('');
         const fallback = buildDefaultShop('preview', 'BILLQIVA');
         setAllShops([fallback]);
         setShop(fallback);
@@ -386,19 +385,38 @@ export function App() {
     return () => unsub();
   }, []);
 
-  // Scoped Firestore Realtime Listeners for active user & activeShopId
+  // Step 1 on Sign-In: Resolve this Gmail account's REAL existing Firestore shop (matching Android!)
   useEffect(() => {
     if (!user) return;
-    const uid = user.uid;
-    const shopId = activeShopId || 'default_shop';
-    const unsubs: (() => void)[] = [];
-
-    const defaultShop: ShopDoc = {
-      ...buildDefaultShop(uid, user.displayName || user.email?.split('@')[0], shopId),
-      businessType: pendingBusinessType || 'Grocery & Retail',
+    let cancelled = false;
+    setResolvedShopUid(null);
+    setProducts([]);
+    setCustomers([]);
+    setSales([]);
+    setExpenses([]);
+    void resolveUserActiveShop(
+      user.uid,
+      user.displayName || user.email?.split('@')[0],
+      pendingBusinessType || 'Grocery & Retail'
+    ).then((res) => {
+      if (cancelled) return;
+      setAllShops(res.shops);
+      setShop(res.shop);
+      setShopDraft(res.shop);
+      setActiveShopId(res.shopId);
+      setResolvedShopUid(user.uid);
+    });
+    return () => {
+      cancelled = true;
     };
-    setShop(defaultShop);
-    setShopDraft(defaultShop);
+  }, [user?.uid]);
+
+  // Step 2: Scoped Firestore Realtime Listeners for active user & resolved activeShopId
+  useEffect(() => {
+    if (!user || resolvedShopUid !== user.uid || !activeShopId) return;
+    const uid = user.uid;
+    const shopId = activeShopId;
+    const unsubs: (() => void)[] = [];
 
     unsubs.push(
       onSnapshot(
@@ -425,8 +443,11 @@ export function App() {
       onSnapshot(
         collection(db, 'users', uid, 'shops'),
         (snap) => {
-          const list = snap.docs.map((d) => d.data() as ShopDoc);
-          setAllShops(list.length > 0 ? list : [defaultShop]);
+          const list = snap.docs.map((d) => {
+            const data = d.data() as ShopDoc;
+            return { ...data, id: data.id || d.id, ownerUid: uid };
+          });
+          if (list.length > 0) setAllShops(list);
         },
         (err) => console.warn('All shops listener:', err.message)
       )
@@ -439,10 +460,9 @@ export function App() {
         (snap) => {
           if (snap.exists()) {
             const d = snap.data() as ShopDoc;
-            setShop(d);
-            setShopDraft(d);
-          } else {
-            saveShopDoc(uid, defaultShop).catch(() => {});
+            const normalized = { ...d, id: d.id || shopId, ownerUid: uid };
+            setShop(normalized);
+            setShopDraft(normalized);
           }
         },
         (err) => console.warn('Shop listener:', err.message)
@@ -519,7 +539,7 @@ export function App() {
     }
 
     return () => unsubs.forEach((u) => u());
-  }, [user, activeShopId]);
+  }, [user, activeShopId, resolvedShopUid]);
 
   // Watch shops referred by this Sales Rep (if active)
   useEffect(() => {
@@ -613,7 +633,7 @@ export function App() {
   }, [sales, expenses, products, customers]);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || resolvedShopUid !== user.uid || !activeShopId || shop.id !== activeShopId) return;
     const pushBeat = (online: boolean) => {
       void syncShopRegistryHeartbeat(
         user,
@@ -648,7 +668,7 @@ export function App() {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onHide);
     };
-  }, [user, shop.name, shop.businessType, todayStats.productCount, sales.length, todayStats.todaySalesCents, customers.length, pendingRepCode]);
+  }, [user, resolvedShopUid, activeShopId, shop.id, shop.name, shop.businessType, todayStats.productCount, sales.length, todayStats.todaySalesCents, customers.length, pendingRepCode]);
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -1841,24 +1861,16 @@ export function App() {
                 activeShopId={shop.id}
                 onSelectShop={(id) => {
                   setActiveShopId(id);
-                  try {
-                    localStorage.setItem('zelvo_active_shop_id', id);
-                  } catch {
-                    // ignore
-                  }
+                  if (user) setStoredActiveShopIdForUid(user.uid, id);
                 }}
                 onCreateShop={async (name, businessType) => {
                   const u = await ensureSignedIn();
                   if (!u) return;
-                  const newId = makeId('shp');
+                  const newId = makeId('shop');
                   const newShop = { ...buildDefaultShop(u.uid, name, newId), name, businessType };
                   await saveShopDoc(u.uid, newShop);
                   setActiveShopId(newId);
-                  try {
-                    localStorage.setItem('zelvo_active_shop_id', newId);
-                  } catch {
-                    // ignore
-                  }
+                  setStoredActiveShopIdForUid(u.uid, newId);
                 }}
                 onUpdateBusinessType={async (targetShop, nextType) => {
                   const u = await ensureSignedIn();

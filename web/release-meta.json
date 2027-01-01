@@ -1,9 +1,9 @@
 {
   "app": "ZELVO",
-  "version": "1.18.0",
-  "versionCode": 34,
-  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.0/ZELVO.apk",
+  "version": "1.18.1",
+  "versionCode": 35,
+  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.1/ZELVO.apk",
   "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
-  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.0",
-  "notes": "v1.18.0: Live 30-Day Activation Countdown (Day 1/30 to 30/30) across Android & Web + Non-Blocking Auto-Dismissing Day-28+ Top Notification Reminder + 1-Tap Activate 30d & +30d Renew in Admin Panel + Full BILLQIVA Web App Parity (27 Business Categories, Tuition Academy, Company HR Attendance, Sales Rep 4-Digit Code & Portal, Executive 2-Row Header & Persistent PIN Lockout)."
+  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.1",
+  "notes": "v1.18.1: 100% Same-Gmail Cross-Device & Cross-Platform Data Sync — full bidirectional cloud pull for Sales, Expenses & Suppliers alongside Products & Customers, automatic active-shop matching across Android & Web via registered_shops.shopId, and automatic foreground sync when returning to the app."
 }
