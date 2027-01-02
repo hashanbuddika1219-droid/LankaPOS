@@ -298,7 +298,7 @@ fun ManufacturingErpRootScreen(
             }
 
             manageOverlay == null && section == 0 -> {
-                // ==================== SIMPLE CLEAN HOME DASHBOARD ====================
+                // ==================== SIMPLE STEP-BY-STEP HOME DASHBOARD ====================
                 val activeJobs = remember(jobOrders) { jobOrders.filter { it.status != "PCN_CLOSED" } }
                 val activeItemsCount = remember(inventoryItems) { inventoryItems.count { !it.isArchived } }
                 val lowStockCount = remember(inventoryItems) { inventoryItems.count { !it.isArchived && it.minStock > 0.0 && it.currentStock <= it.minStock } }
@@ -308,29 +308,30 @@ fun ManufacturingErpRootScreen(
                 val extraCustomMenus = remember(activeNavMenus) {
                     activeNavMenus.filter { !it.isSample && it.moduleKey != "dashboard" }
                 }
+                var showExtraMenusCard by remember { mutableStateOf(extraCustomMenus.isNotEmpty()) }
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Clean 2x2 Actionable Summary Tiles
+                    // Clean 2x2 Summary Tiles
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                             ErpMetricCard(
-                                title = "ACTIVE JOBS",
-                                value = "${activeJobs.size}",
-                                subtitle = "${jobOrders.size} total • Tap to open",
-                                accent = BrandBlue,
-                                onClick = { onSwitchSection(1) },
+                                title = "STOCK ITEMS",
+                                value = "$activeItemsCount",
+                                subtitle = if (lowStockCount > 0) "$lowStockCount low stock" else "Materials & products",
+                                accent = if (lowStockCount > 0) RoseDanger else EmeraldPay,
+                                onClick = { onSwitchSection(2) },
                                 modifier = Modifier.weight(1f)
                             )
                             ErpMetricCard(
-                                title = "STOCK ITEMS",
-                                value = "$activeItemsCount",
-                                subtitle = if (lowStockCount > 0) "$lowStockCount low stock" else "All stocked",
-                                accent = if (lowStockCount > 0) RoseDanger else EmeraldPay,
-                                onClick = { onSwitchSection(2) },
+                                title = "ACTIVE JOBS",
+                                value = "${activeJobs.size}",
+                                subtitle = "${jobOrders.size} total jobs",
+                                accent = BrandBlue,
+                                onClick = { onSwitchSection(1) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -338,50 +339,127 @@ fun ManufacturingErpRootScreen(
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                             ErpMetricCard(
-                                title = "VARIANCE STATUS",
+                                title = "MATERIAL STATUS",
                                 value = if (redVarianceCount > 0) "$redVarianceCount Over" else "All OK",
-                                subtitle = if (redVarianceCount > 0) "Needs review (RED)" else "Within limit (GREEN)",
+                                subtitle = if (redVarianceCount > 0) "Over allowance (RED)" else "Within limit (GREEN)",
                                 accent = if (redVarianceCount > 0) RoseDanger else EmeraldPay,
                                 onClick = { onSwitchSection(3) },
                                 modifier = Modifier.weight(1f)
                             )
                             ErpMetricCard(
-                                title = "REPORTS",
-                                value = "4 Views",
-                                subtitle = "Jobs • Stock • Loss • Cost",
-                                accent = BrandBlue,
+                                title = "EXCEL / PDF",
+                                value = "4 Reports",
+                                subtitle = "Tap to view & export",
+                                accent = Color(0xFF0F766E),
                                 onClick = { onSwitchSection(3) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
                     }
 
-                    // Primary 1-Tap Quick Actions
+                    // Crystal-Clear 1 → 4 Step-by-Step Workflow Guide
                     item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            Button(
-                                onClick = { onSwitchSection(1) },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
-                                modifier = Modifier.weight(1f).height(46.dp)
+                        PosCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Job Orders", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp)
-                            }
-                            OutlinedButton(
-                                onClick = { onSwitchSection(2) },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f).height(46.dp)
-                            ) {
-                                Icon(Icons.Default.Inventory2, null, modifier = Modifier.size(17.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Stock & Stores", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                Text(
+                                    "How to Work (Follow Steps 1 → 4)",
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                ErpGuideStepRow(
+                                    stepNumber = "1",
+                                    title = "Add Stock & Materials",
+                                    subtitle = "Add raw materials, packaging or products with unit (kg, pcs, L, box)",
+                                    done = activeItemsCount > 0,
+                                    badge = if (activeItemsCount > 0) "$activeItemsCount added" else "Start here",
+                                    accent = EmeraldPay,
+                                    onClick = { onSwitchSection(2) }
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                                ErpGuideStepRow(
+                                    stepNumber = "2",
+                                    title = "Create a Job Order",
+                                    subtitle = "Enter Job No, planned quantity, unit & allowed extra %",
+                                    done = jobOrders.isNotEmpty(),
+                                    badge = if (jobOrders.isNotEmpty()) "${jobOrders.size} jobs" else "Next",
+                                    accent = BrandBlue,
+                                    onClick = { onSwitchSection(1) }
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                                ErpGuideStepRow(
+                                    stepNumber = "3",
+                                    title = "Issue, Loss, Return & Output",
+                                    subtitle = "Open any Job and tap Steps 1→5 to record daily material work",
+                                    done = jobLines.isNotEmpty(),
+                                    badge = if (jobLines.isNotEmpty()) "${jobLines.size} entries" else "Open Job",
+                                    accent = Color(0xFF7C3AED),
+                                    onClick = { onSwitchSection(1) }
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                                ErpGuideStepRow(
+                                    stepNumber = "4",
+                                    title = "Download Excel (.xlsx) & PDF Reports",
+                                    subtitle = "View Job, Stock, Loss & Cost reports separately and export to Excel",
+                                    done = false,
+                                    badge = "Excel / PDF",
+                                    accent = Color(0xFF0F766E),
+                                    onClick = { onSwitchSection(3) }
+                                )
                             }
                         }
                     }
 
-                    // Clean Custom Menus Bar (ONE + ADD MENU button)
+                    // Active Jobs Quick Access
+                    if (activeJobs.isNotEmpty()) {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Open Jobs (${activeJobs.size}) — Tap to work", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                                TextButton(onClick = { onSwitchSection(1) }) { Text("All Jobs") }
+                            }
+                        }
+                        items(activeJobs.take(4), key = { it.id }) { j ->
+                            val v = ErpVarianceCalculator.compute(j, jobLines.filter { it.jobOrderId == j.id })
+                            val isRed = v.statusColor == "RED"
+                            PosCard(onClick = { onSwitchSection(1) }, modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Job #${j.jobNumber} • ${j.orderType}", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                                        Text(
+                                            "Planned: ${com.lankapos.app.core.Money.formatQty(j.plannedQty)} ${j.unit} • Used: ${com.lankapos.app.core.Money.formatQty(v.netConsumedQty)} ${j.unit}",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Surface(
+                                        color = if (isRed) RoseDanger else EmeraldPay,
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        Text(
+                                            if (isRed) "OVER +${v.extraUsedPercent}%" else "OK ${v.extraUsedPercent}%",
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Collapsible Optional Extra Menus (keeps Home clean while preserving + ADD MENU)
                     item {
                         PosCard(modifier = Modifier.fillMaxWidth()) {
                             Column(
@@ -389,29 +467,26 @@ fun ManufacturingErpRootScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().clickable { showExtraMenusCard = !showExtraMenusCard },
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text("Extra Menus", fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Custom Extra Menus (${extraCustomMenus.size})", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                                        Text("Optional: Quality Check, Suppliers, Purchases, Costing", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                     Button(
                                         onClick = { openAddMenu() },
                                         shape = RoundedCornerShape(9.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White)
                                     ) {
-                                        Icon(Icons.Default.Add, null, modifier = Modifier.size(15.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("+ ADD MENU", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                                        Icon(Icons.Default.Add, null, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(3.dp))
+                                        Text("+ ADD MENU", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold)
                                     }
                                 }
-                                if (extraCustomMenus.isEmpty()) {
-                                    Text(
-                                        "Add optional menus like Quality Control, Suppliers, or Costing whenever your company needs them.",
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                } else {
+                                if (showExtraMenusCard && extraCustomMenus.isNotEmpty()) {
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         item {
                                             PosChip("Overview", selectedMenuId == null, { selectedMenuId = null })
@@ -436,7 +511,7 @@ fun ManufacturingErpRootScreen(
                         }
                     }
 
-                    // If user picked a custom extra menu (e.g. QC, Suppliers, Costing, Setup), render it right here
+                    // Render selected custom extra menu if chosen
                     if (selectedMenu != null && selectedMenu.moduleKey != "dashboard") {
                         val isModEnabled = moduleEnabledMap[selectedMenu.moduleKey] ?: true
                         if (isModEnabled) {
@@ -452,50 +527,6 @@ fun ManufacturingErpRootScreen(
                                     jobLines = jobLines,
                                     ops = opsCallbacks
                                 )
-                            }
-                        }
-                    } else if (activeJobs.isNotEmpty()) {
-                        // Show clean preview of active jobs
-                        item {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Active Jobs (${activeJobs.size})", fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
-                                TextButton(onClick = { onSwitchSection(1) }) { Text("View All") }
-                            }
-                        }
-                        items(activeJobs.take(4), key = { it.id }) { j ->
-                            val v = ErpVarianceCalculator.compute(j, jobLines.filter { it.jobOrderId == j.id })
-                            val isRed = v.statusColor == "RED"
-                            PosCard(modifier = Modifier.fillMaxWidth().clickable { onSwitchSection(1) }) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("#${j.jobNumber} • ${j.orderType}", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
-                                        Text(
-                                            "Planned: ${com.lankapos.app.core.Money.formatQty(j.plannedQty)} ${j.unit} • Used: ${com.lankapos.app.core.Money.formatQty(v.netConsumedQty)} ${j.unit}",
-                                            fontSize = 12.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Surface(
-                                        color = if (isRed) RoseDanger else EmeraldPay,
-                                        shape = RoundedCornerShape(999.dp)
-                                    ) {
-                                        Text(
-                                            if (isRed) "OVER ${v.extraUsedPercent}%" else "OK ${v.extraUsedPercent}%",
-                                            color = Color.White,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
                             }
                         }
                     }
@@ -1080,3 +1111,45 @@ private fun ErpMetricCard(
         }
     }
 }
+
+@Composable
+private fun ErpGuideStepRow(
+    stepNumber: String,
+    title: String,
+    subtitle: String,
+    done: Boolean,
+    badge: String,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(CircleShape)
+                .background(if (done) EmeraldPay else accent.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (done) {
+                Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(17.dp))
+            } else {
+                Text(stepNumber, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = accent)
+            }
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp, color = MaterialTheme.colorScheme.onSurface)
+            Text(subtitle, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, lineHeight = 15.sp)
+        }
+        Surface(color = accent.copy(alpha = 0.12f), shape = RoundedCornerShape(8.dp)) {
+            Text(badge, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = accent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+        }
+    }
+}
+

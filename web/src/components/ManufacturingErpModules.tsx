@@ -79,6 +79,62 @@ const ROLE_PERMISSIONS = [
   'manageSettings',
 ] as const;
 
+function escapeXmlCell(val: unknown): string {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function downloadMultiSheetExcelFile(
+  filename: string,
+  sheets: { name: string; headers: string[]; rows: (string | number)[][]; numericCols?: number[] }[]
+) {
+  const worksheetsXml = sheets
+    .map((s) => {
+      const safeSheet = s.name.replace(/[\\/?*\[\]:]/g, ' ').slice(0, 31) || 'Sheet';
+      const headerRow =
+        '<Row>' +
+        s.headers
+          .map((h) => `<Cell ss:StyleID="hdr"><Data ss:Type="String">${escapeXmlCell(h)}</Data></Cell>`)
+          .join('') +
+        '</Row>';
+      const bodyRows = s.rows
+        .map(
+          (r) =>
+            '<Row>' +
+            r
+              .map((cell, idx) => {
+                const isNum = s.numericCols?.includes(idx) && cell !== '' && !Number.isNaN(Number(cell));
+                return `<Cell><Data ss:Type="${isNum ? 'Number' : 'String'}">${escapeXmlCell(cell)}</Data></Cell>`;
+              })
+              .join('') +
+            '</Row>'
+        )
+        .join('');
+      return `<Worksheet ss:Name="${escapeXmlCell(safeSheet)}"><Table>${headerRow}${bodyRows}</Table></Worksheet>`;
+    })
+    .join('');
+
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+ <Styles>
+  <Style ss:ID="hdr"><Font ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#0F172A" ss:Pattern="Solid"/></Style>
+ </Styles>
+ ${worksheetsXml}
+</Workbook>`;
+  const blob = new Blob([xml], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function downloadCsvFile(filename: string, headers: string[], rows: (string | number)[][]) {
   const esc = (v: string | number) => {
     const s = String(v ?? '');
@@ -570,6 +626,46 @@ const JobOrdersAndWorkflowModule: React.FC<ErpModuleViewProps> = ({
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
             <button
               type="button"
+              className="btn btn-primary btn-sm"
+              style={{ background: '#059669', borderColor: '#059669' }}
+              onClick={() => {
+                downloadMultiSheetExcelFile(`BILLQIVA_Job_${selectedJob.jobNumber}_${todayIsoDate()}.xls`, [
+                  {
+                    name: 'Job Summary',
+                    headers: ['Field', 'Value'],
+                    rows: [
+                      ['Company', shop.name],
+                      ['Job No', selectedJob.jobNumber],
+                      ['Order Type', selectedJob.orderType],
+                      ['Status', selectedJob.status.replace(/_/g, ' ')],
+                      ['Start Date', selectedJob.startDate || ''],
+                      ['Planned Qty', `${formatQty(overallSummary.baseQty)} ${selectedJob.unit}`],
+                      ['Allowance %', `${overallSummary.allowancePercent}%`],
+                      ['Issued', `${formatQty(overallSummary.issuedQty + overallSummary.extraRequestedQty)} ${selectedJob.unit}`],
+                      ['Returned', `${formatQty(overallSummary.returnedToWarehouseQty)} ${selectedJob.unit}`],
+                      ['Loss & Samples', `${formatQty(overallSummary.totalWastageAndSamplesQty)} ${selectedJob.unit}`],
+                      ['Net Consumed', `${formatQty(overallSummary.netConsumedQty)} ${selectedJob.unit}`],
+                      ['Variance', `${overallSummary.statusColor} (${overallSummary.extraUsedPercent}%)`],
+                      [`Total Cost (${cur})`, formatPlain(overallSummary.totalCostCents)],
+                    ],
+                  },
+                  {
+                    name: 'Dated Movements',
+                    headers: ['Date', 'Step', 'Item', 'Qty', 'Return', 'Floor Loss', 'Process Loss', 'Samples', 'Damaged', 'Unit', 'Warehouse', 'Notes'],
+                    rows: selectedJobLines.map((l) => [
+                      l.eventDate, l.stage.replace(/_/g, ' '), l.itemName, l.qty, l.returnQty,
+                      l.sweepingLossQty, l.processLossQty, l.sampleQty, l.damagedQty, l.unit, l.warehouseName, l.remarks,
+                    ]),
+                    numericCols: [3, 4, 5, 6, 7, 8],
+                  },
+                ]);
+                onNotify(`Downloaded Excel sheet for Job #${selectedJob.jobNumber}`);
+              }}
+            >
+              <Download size={14} /> Excel Sheet
+            </button>
+            <button
+              type="button"
               className="btn btn-outline btn-sm"
               onClick={() => {
                 setEditRevenue(selectedJob.orderRevenueCents ? formatPlain(selectedJob.orderRevenueCents) : '');
@@ -755,19 +851,27 @@ const JobOrdersAndWorkflowModule: React.FC<ErpModuleViewProps> = ({
         {!isClosed && (
           <form className="card col" style={{ gap: 10 }} onSubmit={handleAddJobLine}>
             <div className="row-between" style={{ flexWrap: 'wrap', gap: 6 }}>
-              <div style={{ fontWeight: 800, fontSize: 14.5 }}>Quick Entry</div>
-              <span style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>Pick an action, enter quantity &amp; save</span>
+              <div style={{ fontWeight: 800, fontSize: 14.5 }}>Follow Steps in Order (1 → 5)</div>
+              <span style={{ fontSize: 12, color: '#2563eb', fontWeight: 700 }}>
+                {lineStage === 'REQUESTED' ? 'Step 1: Request materials from store (optional)'
+                  : lineStage === 'RECEIVED' ? 'Step 1b: Confirm materials received & checked OK'
+                  : lineStage === 'ISSUED' ? 'Step 2: Give raw materials / packaging to this job'
+                  : lineStage === 'EXTRA_REQUEST' ? 'Step 3a: Request extra material beyond plan'
+                  : lineStage === 'WASTAGE_LOG' ? 'Step 3b: Record floor loss, process loss, samples or damage'
+                  : lineStage === 'RETURN_TO_WAREHOUSE' ? 'Step 4: Return leftover materials back to warehouse'
+                  : 'Step 5: Record finished good & rejected output'}
+              </span>
             </div>
             <div className="chip-bar">
               {(
                 [
-                  ['ISSUED', '+ Issue Material'],
-                  ['REQUESTED', '+ Request'],
-                  ['RECEIVED', '+ Receive OK'],
-                  ['EXTRA_REQUEST', '+ Extra Need'],
-                  ['WASTAGE_LOG', '+ Log Loss'],
-                  ['RETURN_TO_WAREHOUSE', '+ Return Stock'],
-                  ['PRODUCTION_RUN', '+ Output'],
+                  ['REQUESTED', '1. Request'],
+                  ['RECEIVED', '1b. Receive OK'],
+                  ['ISSUED', '2. Issue Material'],
+                  ['EXTRA_REQUEST', '3a. Extra Need'],
+                  ['WASTAGE_LOG', '3b. Log Loss'],
+                  ['RETURN_TO_WAREHOUSE', '4. Return Stock'],
+                  ['PRODUCTION_RUN', '5. Output'],
                 ] as [ErpJobLineStage, string][]
               ).map(([st, lbl]) => (
                 <button
@@ -2204,8 +2308,65 @@ const ReportsAndExportModule: React.FC<ErpModuleViewProps> = ({ shop, settings, 
             </div>
           </div>
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-primary btn-sm" onClick={handleExportCurrent}>
-              <Download size={14} /> Export CSV / Excel
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              style={{ background: '#059669', borderColor: '#059669' }}
+              onClick={handleExportCurrent}
+            >
+              <Download size={14} /> Export This Report (Excel/CSV)
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => {
+                downloadMultiSheetExcelFile(`BILLQIVA_${shop.name.replace(/[^A-Za-z0-9]+/g, '_')}_All_4_Reports_${todayIsoDate()}.xls`, [
+                  {
+                    name: '1. Job Report',
+                    headers: ['Job No', 'Order Type', 'Status', 'Start Date', 'Planned Qty', 'Unit', 'Allowance %', 'Issued', 'Extra', 'Returned', 'Net Used', 'Variance %', 'Result'],
+                    rows: jobRows.map(({ job: j, summary: v }) => [
+                      j.jobNumber, j.orderType, j.status.replace(/_/g, ' '), j.startDate, v.baseQty, j.unit, v.allowancePercent,
+                      v.issuedQty, v.extraRequestedQty, v.returnedToWarehouseQty, v.netConsumedQty, v.extraUsedPercent, v.statusColor,
+                    ]),
+                    numericCols: [4, 6, 7, 8, 9, 10, 11],
+                  },
+                  {
+                    name: '2. Stock Report',
+                    headers: ['Item Name', 'Code', 'Category', 'Store', 'Stock', 'Unit', 'Min Level', `Unit Cost (${cur})`, `Value (${cur})`],
+                    rows: activeItems.map((i) => [
+                      i.name, i.code, i.itemType, i.warehouseName || 'General Store', i.currentStock, i.unit, i.minStock,
+                      formatPlain(i.unitCostCents), formatPlain(Math.max(0, Math.round(i.currentStock * i.unitCostCents))),
+                    ]),
+                    numericCols: [4, 6, 7, 8],
+                  },
+                  {
+                    name: '3. Loss & Wastage',
+                    headers: ['Job No', 'Start Date', 'Planned Qty', 'Unit', 'Floor Loss', 'Process Loss', 'Samples', 'Damaged', 'Total Loss'],
+                    rows: jobRows.map(({ job: j, lines }) => {
+                      const fl = lines.reduce((a, l) => a + (l.sweepingLossQty || 0), 0);
+                      const pr = lines.reduce((a, l) => a + (l.processLossQty || 0), 0);
+                      const sm = lines.reduce((a, l) => a + (l.sampleQty || 0), 0);
+                      const dm = lines.reduce((a, l) => a + (l.damagedQty || 0), 0);
+                      return [j.jobNumber, j.startDate, j.plannedQty, j.unit, fl, pr, sm, dm, fl + pr + sm + dm];
+                    }),
+                    numericCols: [2, 4, 5, 6, 7, 8],
+                  },
+                  {
+                    name: '4. Cost & Profit',
+                    headers: ['Job No', 'Start Date', `Material (${cur})`, `Labour (${cur})`, `Packaging (${cur})`, `Machine (${cur})`, `Electricity (${cur})`, `Other (${cur})`, `Total Cost (${cur})`, `Revenue (${cur})`, `Profit/Loss (${cur})`],
+                    rows: jobRows.map(({ job: j, summary: s }) => [
+                      j.jobNumber, j.startDate, formatPlain(s.materialCostCents), formatPlain(j.labourCostCents || 0),
+                      formatPlain(j.packagingCostCents || 0), formatPlain(j.machineCostCents || 0), formatPlain(j.electricityCostCents || 0),
+                      formatPlain(j.otherCostCents || 0), formatPlain(s.totalCostCents),
+                      j.orderRevenueCents ? formatPlain(j.orderRevenueCents) : '',
+                      s.profitOrLossCents !== null ? formatPlain(s.profitOrLossCents) : '',
+                    ]),
+                    numericCols: [2, 3, 4, 5, 6, 7, 8, 9, 10],
+                  },
+                ]);
+              }}
+            >
+              <Download size={14} /> All 4 Sheets Excel
             </button>
             <button type="button" className="btn btn-outline btn-sm" onClick={() => window.print()}>
               <Printer size={14} /> Print / PDF

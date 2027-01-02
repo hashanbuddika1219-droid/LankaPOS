@@ -841,6 +841,92 @@ export const ManufacturingErpWorkspace: React.FC<Props> = ({
                 </button>
               </div>
 
+              {/* Clear 1 → 4 Step-by-Step Guide */}
+              <div className="card col" style={{ gap: 10 }}>
+                <div style={{ fontWeight: 900, fontSize: 15 }}>How to Work (Follow Steps 1 → 4)</div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+                  {[
+                    {
+                      num: '1',
+                      title: 'Add Stock & Materials',
+                      desc: 'Add raw materials, packaging or products with unit (kg, pcs, L, box)',
+                      done: activeStockItems.length > 0,
+                      badge: activeStockItems.length > 0 ? `${activeStockItems.length} added ✓` : 'Start here',
+                      color: '#059669',
+                      target: 'stock' as SystemView,
+                    },
+                    {
+                      num: '2',
+                      title: 'Create a Job Order',
+                      desc: 'Enter Job No, planned qty, unit & allowed extra %',
+                      done: jobOrders.length > 0,
+                      badge: jobOrders.length > 0 ? `${jobOrders.length} jobs ✓` : 'Next',
+                      color: '#2563eb',
+                      target: 'jobs' as SystemView,
+                    },
+                    {
+                      num: '3',
+                      title: 'Issue, Loss, Return & Output',
+                      desc: 'Open a Job and follow numbered steps 1 → 5 for daily work',
+                      done: jobLines.length > 0,
+                      badge: jobLines.length > 0 ? `${jobLines.length} entries ✓` : 'Open Job',
+                      color: '#7c3aed',
+                      target: 'jobs' as SystemView,
+                    },
+                    {
+                      num: '4',
+                      title: 'Download Excel & PDF Reports',
+                      desc: 'View 4 separate reports (Job, Stock, Loss, Cost) & export to Excel',
+                      done: false,
+                      badge: 'Excel / PDF',
+                      color: '#0f766e',
+                      target: 'reports' as SystemView,
+                    },
+                  ].map((st) => (
+                    <button
+                      key={st.num}
+                      type="button"
+                      onClick={() => setSystemView(st.target)}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                        padding: 12,
+                        borderRadius: 12,
+                        border: `1px solid ${st.done ? '#a7f3d0' : 'var(--border)'}`,
+                        background: st.done ? 'rgba(16,185,129,0.06)' : 'var(--bg-soft)',
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <div className="row-between" style={{ width: '100%' }}>
+                        <span
+                          style={{
+                            width: 24,
+                            height: 24,
+                            borderRadius: 999,
+                            background: st.done ? '#059669' : st.color,
+                            color: '#fff',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontWeight: 900,
+                            fontSize: 12,
+                          }}
+                        >
+                          {st.done ? '✓' : st.num}
+                        </span>
+                        <span className="badge" style={{ fontSize: 10.5, fontWeight: 800, color: st.color }}>
+                          {st.badge}
+                        </span>
+                      </div>
+                      <div style={{ fontWeight: 800, fontSize: 13.5 }}>{st.title}</div>
+                      <div style={{ fontSize: 12, color: 'var(--text-subtle)', lineHeight: 1.4 }}>{st.desc}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="card col" style={{ gap: 10 }}>
                 <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
                   <div style={{ fontWeight: 900, fontSize: 15 }}>Quick Actions</div>

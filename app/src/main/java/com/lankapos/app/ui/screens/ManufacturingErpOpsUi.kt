@@ -6,7 +6,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import com.lankapos.app.export.ErpReportExporter
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -119,7 +125,7 @@ fun ManufacturingErpLiveModuleBody(
     val cur = settings?.currency?.ifBlank { shop.currency } ?: shop.currency
     when (moduleKey) {
         "job_orders", "material_requests", "material_receiving", "material_issuing", "material_returns", "production", "wastage" ->
-            ErpJobOrdersAndroidView(cur, moduleKey, settings, setupRecords, items, jobOrders, jobLines, ops)
+            ErpJobOrdersAndroidView(shop.name, cur, moduleKey, settings, setupRecords, items, jobOrders, jobLines, ops)
         "inventory", "warehouses", "materials", "products" ->
             ErpInventoryAndroidView(cur, moduleKey, settings, setupRecords, items, stockTxns, ops)
         "quality_control" ->
@@ -131,7 +137,7 @@ fun ManufacturingErpLiveModuleBody(
         "settings", "employees" ->
             ErpSetupAndCustomFieldsAndroidView(moduleKey, settings, setupRecords, ops)
         "reports" ->
-            ErpReportsAndroidView(cur, jobOrders, jobLines, items)
+            ErpReportsAndroidView(shop.name, cur, jobOrders, jobLines, items)
     }
 }
 
@@ -191,7 +197,48 @@ private fun ErpStatBox(label: String, value: String, modifier: Modifier = Modifi
 }
 
 @Composable
+private fun ErpJobStepCard(
+    num: String,
+    title: String,
+    desc: String,
+    count: Int,
+    accent: Color,
+    actions: @Composable () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(if (count > 0) EmeraldPay else accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (count > 0) {
+                    Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                } else {
+                    Text(num, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = accent)
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp)
+                Text(desc, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (count > 0) {
+                Surface(color = EmeraldBg, shape = RoundedCornerShape(50)) {
+                    Text("$count", fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, color = EmeraldPay, modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
+                }
+            }
+        }
+        Box(modifier = Modifier.padding(start = 36.dp)) {
+            actions()
+        }
+    }
+}
+
+@Composable
 private fun ErpJobOrdersAndroidView(
+    companyName: String,
     cur: String,
     moduleKey: String,
     settings: ErpSettingsEntity?,
@@ -229,7 +276,15 @@ private fun ErpJobOrdersAndroidView(
             else -> MaterialTheme.colorScheme.onSurface
         }
 
+        val ctx = LocalContext.current
+        val reqRecCount = lines.count { it.stage == "REQUESTED" || it.stage == "RECEIVED" }
+        val issuedCount = lines.count { it.stage == "ISSUED" }
+        val extraLossCount = lines.count { it.stage == "EXTRA_REQUEST" || it.stage == "WASTAGE_LOG" }
+        val returnCount = lines.count { it.stage == "RETURN_TO_WAREHOUSE" }
+        val outputCount = lines.count { it.stage == "PRODUCTION_RUN" }
+
         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            // Top bar: Back + Excel + PDF + Close
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -239,8 +294,28 @@ private fun ErpJobOrdersAndroidView(
                     Text("← All Jobs", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = { showCostDialog = true }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
-                        Text("Costs & Profit", fontSize = 12.sp)
+                    Button(
+                        onClick = {
+                            val res = ErpReportExporter.exportSingleJobExcel(ctx, companyName, cur, selectedJob, lines)
+                            Toast.makeText(ctx, res.getOrElse { "Export failed: ${it.message}" }, Toast.LENGTH_LONG).show()
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPay, contentColor = Color.White)
+                    ) {
+                        Icon(Icons.Default.TableChart, null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Excel", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val res = ErpReportExporter.exportSingleJobPdf(ctx, companyName, cur, selectedJob, lines)
+                            Toast.makeText(ctx, res.getOrElse { "Export failed: ${it.message}" }, Toast.LENGTH_LONG).show()
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Default.PictureAsPdf, null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("PDF", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                     if (!isClosed) {
                         Button(
@@ -253,7 +328,7 @@ private fun ErpJobOrdersAndroidView(
                             },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F172A), contentColor = Color.White)
-                        ) { Text("Close Job", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        ) { Text("Close", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                     }
                 }
             }
@@ -326,23 +401,114 @@ private fun ErpJobOrdersAndroidView(
                 }
             }
 
+            // Numbered Step-by-Step Job Workflow (Clear Order 1 → 5)
             if (!isClosed) {
-                Text("Quick Entry", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    items(ERP_QUICK_STAGES) { qs ->
-                        if (qs.first == "ISSUED") {
+                PosCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Follow Steps in Order (1 → 5)", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+
+                        // Step 1: Request / Receive (optional)
+                        ErpJobStepCard(
+                            num = "1",
+                            title = "Request or Receive Materials",
+                            desc = "Optional: Request from store or tick Received OK",
+                            count = reqRecCount,
+                            accent = EmeraldPay
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(
+                                    onClick = { activeStage = "REQUESTED" },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    shape = RoundedCornerShape(9.dp)
+                                ) { Text("+ Request", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
+                                OutlinedButton(
+                                    onClick = { activeStage = "RECEIVED" },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    shape = RoundedCornerShape(9.dp)
+                                ) { Text("+ Receive OK", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = EmeraldPay) }
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+                        // Step 2: Issue Material (main action)
+                        ErpJobStepCard(
+                            num = "2",
+                            title = "Issue Material to Job",
+                            desc = "Give raw materials / packaging to production (reduces stock)",
+                            count = issuedCount,
+                            accent = BrandBlue
+                        ) {
                             Button(
-                                onClick = { activeStage = qs.first },
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                            ) { Text("+ ${qs.second}", fontWeight = FontWeight.ExtraBold, fontSize = 12.5.sp) }
-                        } else {
+                                onClick = { activeStage = "ISSUED" },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(9.dp)
+                            ) { Text("+ Issue Material", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold) }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+                        // Step 3: Extra Need / Loss & Samples
+                        ErpJobStepCard(
+                            num = "3",
+                            title = "Extra Material or Loss / Samples",
+                            desc = "Record extra needed, floor/process loss, damaged or samples",
+                            count = extraLossCount,
+                            accent = AmberWarn
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(
+                                    onClick = { activeStage = "EXTRA_REQUEST" },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    shape = RoundedCornerShape(9.dp),
+                                    border = BorderStroke(1.dp, RoseDanger.copy(alpha = 0.6f))
+                                ) { Text("+ Extra Need", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = RoseDanger) }
+                                OutlinedButton(
+                                    onClick = { activeStage = "WASTAGE_LOG" },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    shape = RoundedCornerShape(9.dp),
+                                    border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.6f))
+                                ) { Text("+ Log Loss", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = AmberWarn) }
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+                        // Step 4: Return Unused Balance
+                        ErpJobStepCard(
+                            num = "4",
+                            title = "Return Leftover to Store",
+                            desc = "Return unused materials back to warehouse (adds back to stock)",
+                            count = returnCount,
+                            accent = Color(0xFF0D9488)
+                        ) {
                             OutlinedButton(
-                                onClick = { activeStage = qs.first },
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, erpStageColor(qs.first).copy(alpha = 0.6f)),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                            ) { Text("+ ${qs.second}", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = erpStageColor(qs.first)) }
+                                onClick = { activeStage = "RETURN_TO_WAREHOUSE" },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(9.dp),
+                                border = BorderStroke(1.dp, Color(0xFF0D9488).copy(alpha = 0.6f))
+                            ) { Text("+ Return Stock", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0D9488)) }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+                        // Step 5: Finished Output & Costs
+                        ErpJobStepCard(
+                            num = "5",
+                            title = "Finished Output & Costs",
+                            desc = "Log finished good/rejected qty, add costs & Close Job when done",
+                            count = outputCount,
+                            accent = Color(0xFF7C3AED)
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(
+                                    onClick = { activeStage = "PRODUCTION_RUN" },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    shape = RoundedCornerShape(9.dp),
+                                    border = BorderStroke(1.dp, Color(0xFF7C3AED).copy(alpha = 0.6f))
+                                ) { Text("+ Output", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF7C3AED)) }
+                                OutlinedButton(
+                                    onClick = { showCostDialog = true },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    shape = RoundedCornerShape(9.dp)
+                                ) { Text("Costs & Profit", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
+                            }
                         }
                     }
                 }
@@ -1112,11 +1278,13 @@ private fun ErpReportTile(
 
 @Composable
 private fun ErpReportsAndroidView(
+    companyName: String,
     cur: String,
     jobOrders: List<ErpJobOrderEntity>,
     jobLines: List<ErpJobLineEntity>,
     items: List<ErpInventoryItemEntity>
 ) {
+    val ctx = LocalContext.current
     var reportTab by remember { mutableStateOf("JOBS") } // JOBS | STOCK | LOSS | COST
     var jobFilter by remember { mutableStateOf("ALL") } // ALL | RED | GREEN | CLOSED
     var lowStockOnly by remember { mutableStateOf(false) }
@@ -1129,14 +1297,63 @@ private fun ErpReportsAndroidView(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        // Prominent Excel (.xlsx) & PDF Download / Share Bar
+        PosCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Download / Share Report", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = {
+                            val res = ErpReportExporter.exportReportExcel(ctx, companyName, cur, reportTab, jobOrders, jobLines, items)
+                            Toast.makeText(ctx, res.getOrElse { "Export failed: ${it.message}" }, Toast.LENGTH_LONG).show()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPay, contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.TableChart, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Excel (.xlsx)", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                    Button(
+                        onClick = {
+                            val res = ErpReportExporter.exportReportExcel(ctx, companyName, cur, "ALL", jobOrders, jobLines, items)
+                            Toast.makeText(ctx, res.getOrElse { "Export failed: ${it.message}" }, Toast.LENGTH_LONG).show()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Download, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("All 4 Excel", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val res = ErpReportExporter.exportReportPdf(ctx, companyName, cur, reportTab, jobOrders, jobLines, items)
+                            Toast.makeText(ctx, res.getOrElse { "Export failed: ${it.message}" }, Toast.LENGTH_LONG).show()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Default.PictureAsPdf, null, modifier = Modifier.size(16.dp), tint = RoseDanger)
+                        Spacer(Modifier.width(4.dp))
+                        Text("PDF", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
         // 4 Separate Report Tabs
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             items(
                 listOf(
-                    "JOBS" to "Job Report",
-                    "STOCK" to "Stock Report",
-                    "LOSS" to "Loss & Wastage",
-                    "COST" to "Cost & Profit"
+                    "JOBS" to "1. Job Report",
+                    "STOCK" to "2. Stock Report",
+                    "LOSS" to "3. Loss & Wastage",
+                    "COST" to "4. Cost & Profit"
                 )
             ) { tab ->
                 PosChip(tab.second, reportTab == tab.first, { reportTab = tab.first })
