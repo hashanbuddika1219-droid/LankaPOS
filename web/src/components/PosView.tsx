@@ -102,8 +102,17 @@ export const PosView: React.FC<Props> = ({
   const [paymentMethod, setPaymentMethod] = useState<SaleDoc['paymentMethod']>('CASH');
   const [tenderedStr, setTenderedStr] = useState('');
   const [unitModalProd, setUnitModalProd] = useState<ProductDoc | null>(null);
-  const [quickQtyIdx, setQuickQtyIdx] = useState<number | null>(null);
-  const [quickQtyStr, setQuickQtyStr] = useState('');
+  const [bulkEntryMode, setBulkEntryMode] = useState(false);
+  const [bulkModalTarget, setBulkModalTarget] = useState<
+    { kind: 'product'; product: ProductDoc } | { kind: 'cart'; idx: number } | null
+  >(null);
+  const [bulkQtyStr, setBulkQtyStr] = useState('1');
+  const [bulkByAmountMode, setBulkByAmountMode] = useState(false);
+  const [bulkByAmountStr, setBulkByAmountStr] = useState('');
+  const [bulkShowPrice, setBulkShowPrice] = useState(false);
+  const [bulkUnitPriceStr, setBulkUnitPriceStr] = useState('');
+  const [bulkDiscMode, setBulkDiscMode] = useState<'pct' | 'total' | 'unit'>('pct');
+  const [bulkDiscStr, setBulkDiscStr] = useState('');
   const [customWeightQty, setCustomWeightQty] = useState('');
   const [byAmountStr, setByAmountStr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -266,8 +275,48 @@ export const PosView: React.FC<Props> = ({
     }
   };
 
+  const openBulkModalForProduct = (p: ProductDoc) => {
+    const existing = cart.find((l) => l.productId === p.id);
+    const defaultRate =
+      existing?.unitPriceCents ??
+      (wholesaleMode && p.wholesalePriceCents > 0 ? p.wholesalePriceCents : p.sellingPriceCents);
+    setBulkModalTarget({ kind: 'product', product: p });
+    setBulkQtyStr(formatQty(existing ? existing.qty : 1));
+    setBulkByAmountMode(false);
+    setBulkByAmountStr('');
+    setBulkShowPrice(false);
+    setBulkUnitPriceStr(formatPlain(defaultRate));
+    if (existing && existing.discountCents > 0) {
+      setBulkDiscMode('total');
+      setBulkDiscStr(formatPlain(existing.discountCents));
+    } else {
+      setBulkDiscMode('pct');
+      setBulkDiscStr('');
+    }
+  };
+
+  const openBulkModalForCart = (idx: number) => {
+    const line = cart[idx];
+    if (!line) return;
+    setBulkModalTarget({ kind: 'cart', idx });
+    setBulkQtyStr(formatQty(line.qty));
+    setBulkByAmountMode(false);
+    setBulkByAmountStr('');
+    setBulkShowPrice(false);
+    setBulkUnitPriceStr(formatPlain(line.unitPriceCents));
+    if (line.discountCents > 0) {
+      setBulkDiscMode('total');
+      setBulkDiscStr(formatPlain(line.discountCents));
+    } else {
+      setBulkDiscMode('pct');
+      setBulkDiscStr('');
+    }
+  };
+
   const handleProductClick = (p: ProductDoc) => {
-    if (isFractionalUnit(p.unit)) {
+    if (bulkEntryMode) {
+      openBulkModalForProduct(p);
+    } else if (isFractionalUnit(p.unit)) {
       setUnitModalProd(p);
       setCustomWeightQty('');
       setByAmountStr('');
@@ -299,9 +348,61 @@ export const PosView: React.FC<Props> = ({
     );
   };
 
+  const updateCartLine = (idx: number, nextQty: number, unitPriceCents: number, discountCents: number) => {
+    const r = Math.round(nextQty * 1000) / 1000;
+    const safePrice = Math.max(0, Math.round(unitPriceCents));
+    const gross = Math.round(r * safePrice);
+    const safeDisc = Math.max(0, Math.min(gross, Math.round(discountCents)));
+    setCart((prev) =>
+      r <= 0
+        ? prev.filter((_, i) => i !== idx)
+        : prev.map((l, i) =>
+            i === idx ? { ...l, qty: r, unitPriceCents: safePrice, discountCents: safeDisc } : l
+          )
+    );
+  };
+
+  const setProductInCart = (p: ProductDoc, nextQty: number, unitPriceCents?: number, discountCents = 0) => {
+    const r = Math.round(nextQty * 1000) / 1000;
+    setCart((prev) => {
+      const idx = prev.findIndex((l) => l.productId === p.id);
+      if (r <= 0) {
+        return idx >= 0 ? prev.filter((_, i) => i !== idx) : prev;
+      }
+      const autoRate =
+        (wholesaleMode || (p.wholesaleMinQty > 0 && r >= p.wholesaleMinQty)) &&
+        p.wholesalePriceCents > 0
+          ? p.wholesalePriceCents
+          : p.sellingPriceCents;
+      const safePrice = Math.max(0, Math.round(unitPriceCents ?? autoRate));
+      const gross = Math.round(r * safePrice);
+      const safeDisc = Math.max(0, Math.min(gross, Math.round(discountCents)));
+      if (idx >= 0) {
+        return prev.map((l, i) =>
+          i === idx ? { ...l, qty: r, unitPriceCents: safePrice, discountCents: safeDisc } : l
+        );
+      }
+      return [
+        ...prev,
+        {
+          productId: p.id,
+          name: p.name,
+          barcode: p.barcode,
+          unit: p.unit || 'pcs',
+          qty: r,
+          purchasePriceCents: p.purchasePriceCents,
+          unitPriceCents: safePrice,
+          discountCents: safeDisc,
+        },
+      ];
+    });
+  };
+
   const subtotalCents = cart.reduce((s, l) => s + Math.round(l.qty * l.unitPriceCents), 0);
-  const billDiscountCents = Math.min(subtotalCents, toCents(billDiscountStr));
-  const taxable = Math.max(0, subtotalCents - billDiscountCents);
+  const itemDiscountCents = cart.reduce((s, l) => s + Math.max(0, Math.round(l.discountCents || 0)), 0);
+  const afterItemDiscountCents = Math.max(0, subtotalCents - itemDiscountCents);
+  const billDiscountCents = Math.min(afterItemDiscountCents, toCents(billDiscountStr));
+  const taxable = Math.max(0, afterItemDiscountCents - billDiscountCents);
   const taxCents = shop.taxEnabled ? Math.round((taxable * (shop.taxRate || 0)) / 100) : 0;
   const grandTotalCents = Math.max(0, taxable + taxCents);
   const totalQtyCount = cart.reduce((s, l) => s + l.qty, 0);
@@ -443,19 +544,29 @@ export const PosView: React.FC<Props> = ({
             </div>
 
             <div className="col" style={{ gap: 7 }}>
-              {items.map((it, i) => (
-                <div key={`${it.productId}_${i}`}>
-                  <div style={{ fontWeight: 700, fontSize: 13.5, color: '#0f172a' }}>{it.name}</div>
-                  <div className="row-between receipt-mono" style={{ fontSize: 12, color: '#475569' }}>
-                    <span>
-                      {formatQty(it.qty)} {it.unit !== 'pcs' ? `${it.unit} ` : ''}× {formatPlain(it.unitPriceCents)}
-                    </span>
-                    <span style={{ fontWeight: 800, color: '#0f172a' }}>
-                      {formatPlain(Math.round(it.qty * it.unitPriceCents))}
-                    </span>
+              {items.map((it, i) => {
+                const lineDisc = Math.max(0, Math.round(it.discountCents || 0));
+                const lineNet = Math.max(0, Math.round(it.qty * it.unitPriceCents) - lineDisc);
+                return (
+                  <div key={`${it.productId}_${i}`}>
+                    <div style={{ fontWeight: 700, fontSize: 13.5, color: '#0f172a' }}>{it.name}</div>
+                    <div className="row-between receipt-mono" style={{ fontSize: 12, color: '#475569' }}>
+                      <span>
+                        {formatQty(it.qty)} {it.unit !== 'pcs' ? `${it.unit} ` : ''}× {formatPlain(it.unitPriceCents)}
+                      </span>
+                      <span style={{ fontWeight: 800, color: '#0f172a' }}>
+                        {formatPlain(lineNet)}
+                      </span>
+                    </div>
+                    {lineDisc > 0 && (
+                      <div className="row-between receipt-mono" style={{ fontSize: 11, color: '#047857', fontWeight: 700 }}>
+                        <span>Item Disc</span>
+                        <span>-{formatPlain(lineDisc)}</span>
+                      </div>
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             <div className="receipt-hr-bold" />
@@ -663,7 +774,7 @@ export const PosView: React.FC<Props> = ({
           </button>
         </div>
 
-        {/* Summary Card: Subtotal / Discount / Total */}
+        {/* Summary Card: Subtotal / Item Discounts / Bill Discount / Total */}
         <div className="payment-summary-box">
           <div className="row-between" style={{ fontSize: 14, color: 'var(--text-muted)' }}>
             <span>{strings.subtotal}</span>
@@ -671,6 +782,14 @@ export const PosView: React.FC<Props> = ({
               {formatMoney(subtotalCents, cur)}
             </span>
           </div>
+          {itemDiscountCents > 0 && (
+            <div className="row-between" style={{ fontSize: 14, color: '#059669', marginTop: 6 }}>
+              <span style={{ fontWeight: 700 }}>Item Discounts</span>
+              <span className="tnum" style={{ fontWeight: 800 }}>
+                -{formatMoney(itemDiscountCents, cur)}
+              </span>
+            </div>
+          )}
           <div
             className="row-between"
             style={{ fontSize: 14, color: 'var(--blue)', cursor: 'pointer', marginTop: 6 }}
@@ -980,6 +1099,8 @@ export const PosView: React.FC<Props> = ({
         <div className="col active-order-list">
           {cart.map((line, i) => {
             const isHighlighted = highlightedId === line.productId;
+            const lineDisc = Math.max(0, Math.round(line.discountCents || 0));
+            const lineNet = Math.max(0, Math.round(line.qty * line.unitPriceCents) - lineDisc);
             return (
               <div
                 key={`${line.productId}_${i}`}
@@ -988,16 +1109,30 @@ export const PosView: React.FC<Props> = ({
                 }}
                 className={`active-order-item ${isHighlighted ? 'highlighted' : ''}`}
               >
-                <div className="active-order-icon">
+                <div
+                  className="active-order-icon"
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => openBulkModalForCart(i)}
+                  title="Edit Qty & Item Discount"
+                >
                   <Package size={19} />
                 </div>
-                <div style={{ minWidth: 0, flex: 1 }}>
+                <div
+                  style={{ minWidth: 0, flex: 1, cursor: 'pointer' }}
+                  onClick={() => openBulkModalForCart(i)}
+                  title="Tap to edit Qty, Discount & Price"
+                >
                   <div className="active-order-name">{line.name}</div>
                   <div className="active-order-price tnum">
-                    {line.qty === 1 && line.unit === 'pcs'
+                    {line.qty === 1 && lineDisc === 0 && line.unit === 'pcs'
                       ? formatMoney(line.unitPriceCents, cur)
-                      : `${formatMoney(line.unitPriceCents, cur)} • ${formatMoney(Math.round(line.qty * line.unitPriceCents), cur)}`}
+                      : `${formatMoney(line.unitPriceCents, cur)} • ${formatMoney(lineNet, cur)}`}
                   </div>
+                  {lineDisc > 0 && (
+                    <div style={{ fontSize: 11.5, fontWeight: 800, color: '#059669' }}>
+                      Disc: -{formatMoney(lineDisc, cur)}
+                    </div>
+                  )}
                 </div>
                 <div className="row" style={{ gap: 6 }}>
                   <button
@@ -1009,11 +1144,8 @@ export const PosView: React.FC<Props> = ({
                   </button>
                   <button
                     className="qty-pill-btn tnum"
-                    title="Tap to enter quantity"
-                    onClick={() => {
-                      setQuickQtyIdx(i);
-                      setQuickQtyStr(formatQty(line.qty));
-                    }}
+                    title="Tap to enter bulk quantity & item discount"
+                    onClick={() => openBulkModalForCart(i)}
                   >
                     {line.unit === 'pcs' ? formatQty(line.qty) : `${formatQty(line.qty)}${line.unit}`}
                   </button>
@@ -1037,6 +1169,7 @@ export const PosView: React.FC<Props> = ({
         <div className="row-between" style={{ padding: '2px 2px 4px' }}>
           <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-subtle)' }}>
             {cart.length} {cart.length === 1 ? 'item' : 'items'}
+            {itemDiscountCents > 0 ? ` • Saved ${formatMoney(itemDiscountCents, cur)}` : ''}
           </span>
           <span className="tnum" style={{ fontSize: 25, fontWeight: 900, color: 'var(--text)' }}>
             {formatMoney(grandTotalCents, cur)}
@@ -1065,7 +1198,7 @@ export const PosView: React.FC<Props> = ({
           {((!isDesktopViewport && mobileMode === 'scan') || (isDesktopViewport && showDesktopCamera)) && (
             <div>
               <LiveScannerBox
-                isPaused={stage !== 'order' || Boolean(unitModalProd) || quickQtyIdx !== null}
+                isPaused={stage !== 'order' || Boolean(unitModalProd) || Boolean(bulkModalTarget)}
                 feedback={lastScan}
                 onDetected={handleLiveBarcode}
                 onOpenCatalog={() => {
@@ -1111,6 +1244,19 @@ export const PosView: React.FC<Props> = ({
               </div>
               <div className="chip-bar">
                 <button
+                  type="button"
+                  className={`chip ${bulkEntryMode ? 'active' : ''}`}
+                  style={
+                    bulkEntryMode
+                      ? { background: '#059669', borderColor: '#059669', color: '#fff', fontWeight: 800 }
+                      : { borderColor: 'var(--blue)', color: 'var(--blue)', fontWeight: 700 }
+                  }
+                  onClick={() => setBulkEntryMode((v) => !v)}
+                  title="When ON, tapping any item opens Bulk Quantity & Per-Item Discount dialog"
+                >
+                  {bulkEntryMode ? 'Qty & Disc ✓' : 'Qty & Disc'}
+                </button>
+                <button
                   className={`chip ${cat === '★ Pinned' ? 'active' : ''}`}
                   onClick={() => setCat(cat === '★ Pinned' ? 'All' : '★ Pinned')}
                 >
@@ -1134,7 +1280,9 @@ export const PosView: React.FC<Props> = ({
               <div className="grid-pos" style={{ marginTop: 10 }}>
                 {visibleProducts.slice(0, 120).map((p) => {
                   const frac = isFractionalUnit(p.unit);
-                  const inCart = cart.find((l) => l.productId === p.id)?.qty || 0;
+                  const cartMatch = cart.find((l) => l.productId === p.id);
+                  const inCart = cartMatch?.qty || 0;
+                  const inCartDisc = Math.max(0, Math.round(cartMatch?.discountCents || 0));
                   return (
                     <div
                       key={p.id}
@@ -1178,13 +1326,61 @@ export const PosView: React.FC<Props> = ({
                           </span>
                         </div>
                         {inCart > 0 ? (
-                          <span className="badge" style={{ background: 'var(--blue)', color: '#fff' }}>
-                            ×{formatQty(inCart)}
-                          </span>
+                          <button
+                            type="button"
+                            className="badge"
+                            title="Tap to change bulk Qty or add Item Discount"
+                            style={{
+                              background: 'var(--blue)',
+                              color: '#fff',
+                              border: 'none',
+                              cursor: 'pointer',
+                              fontWeight: 800,
+                            }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openBulkModalForProduct(p);
+                            }}
+                          >
+                            ×{formatQty(inCart)} ✎
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="badge"
+                            title="Tap to enter bulk Qty & Item Discount"
+                            style={{
+                              background: 'var(--surface-2, rgba(37,99,235,0.08))',
+                              color: 'var(--blue)',
+                              border: '1px solid rgba(37,99,235,0.28)',
+                              cursor: 'pointer',
+                              fontSize: 10.5,
+                              fontWeight: 800,
+                              padding: '2px 7px',
+                            }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openBulkModalForProduct(p);
+                            }}
+                          >
+                            Qty
+                          </button>
+                        )}
+                      </div>
+                      <div className="pos-tile-name">{p.name}</div>
+                      {inCartDisc > 0 && (
+                        <div style={{ fontSize: 11, fontWeight: 800, color: '#059669', width: '100%' }}>
+                          -{formatMoney(inCartDisc, cur)}
+                        </div>
+                      )}
+                      <div className="row-between" style={{ width: '100%' }}>
+                        <span className="pos-tile-price">{formatMoney(p.sellingPriceCents, cur)}</span>
+                        {frac ? (
+                          <Scale size={14} color="var(--blue)" />
                         ) : (
                           <span
                             style={{
-                              fontSize: 11,
+                              fontSize: 10.5,
                               color: p.stockQty <= p.minStock ? 'var(--rose)' : 'var(--text-subtle)',
                               fontWeight: 700,
                             }}
@@ -1192,11 +1388,6 @@ export const PosView: React.FC<Props> = ({
                             {formatQty(p.stockQty)}
                           </span>
                         )}
-                      </div>
-                      <div className="pos-tile-name">{p.name}</div>
-                      <div className="row-between" style={{ width: '100%' }}>
-                        <span className="pos-tile-price">{formatMoney(p.sellingPriceCents, cur)}</span>
-                        {frac && <Scale size={14} color="var(--blue)" />}
                       </div>
                     </div>
                   );
@@ -1210,98 +1401,406 @@ export const PosView: React.FC<Props> = ({
         <div className="pos-right-zone">{ActiveOrderCard}</div>
       </div>
 
-      {/* 1-Tap Quick Quantity Modal */}
-      {quickQtyIdx !== null && cart[quickQtyIdx] && (
-        <div className="modal-backdrop" onClick={() => setQuickQtyIdx(null)}>
-          <div className="modal-sheet col" onClick={(e) => e.stopPropagation()}>
-            <div className="row-between">
-              <div>
-                <div style={{ fontWeight: 800, fontSize: 17 }}>{cart[quickQtyIdx].name}</div>
-                <div style={{ fontSize: 13, color: 'var(--blue)', fontWeight: 700 }}>
-                  {formatMoney(cart[quickQtyIdx].unitPriceCents, cur)} / 1 {cart[quickQtyIdx].unit}
+      {/* Unified Bulk Quantity + Per-Item Discount Modal */}
+      {bulkModalTarget && (() => {
+        const isProductTarget = bulkModalTarget.kind === 'product';
+        const targetProduct = isProductTarget ? bulkModalTarget.product : null;
+        const targetCartLine = !isProductTarget
+          ? cart[bulkModalTarget.idx]
+          : cart.find((l) => l.productId === bulkModalTarget.product.id) || null;
+        if (!isProductTarget && !targetCartLine) return null;
+
+        const itemName = targetCartLine?.name || targetProduct!.name;
+        const itemUnit = targetCartLine?.unit || targetProduct!.unit || 'pcs';
+        const defaultRate =
+          targetCartLine?.unitPriceCents ??
+          (wholesaleMode && targetProduct!.wholesalePriceCents > 0
+            ? targetProduct!.wholesalePriceCents
+            : targetProduct!.sellingPriceCents);
+        const frac = isFractionalUnit(itemUnit);
+        const hasExisting = Boolean(targetCartLine);
+
+        const effectiveUnitPrice = bulkShowPrice ? Math.max(0, toCents(bulkUnitPriceStr)) : defaultRate;
+        const amtCents = toCents(bulkByAmountStr);
+        const parsedQty =
+          bulkByAmountMode && frac
+            ? effectiveUnitPrice > 0
+              ? Math.round((amtCents / effectiveUnitPrice) * 1000) / 1000
+              : 0
+            : Math.max(0, parseFloat(bulkQtyStr) || 0);
+        const grossCents =
+          bulkByAmountMode && frac ? amtCents : Math.round(parsedQty * effectiveUnitPrice);
+
+        let computedDiscountCents = 0;
+        if (parsedQty > 0 && bulkDiscStr.trim() !== '') {
+          if (bulkDiscMode === 'pct') {
+            const pct = Math.max(0, Math.min(100, parseFloat(bulkDiscStr) || 0));
+            computedDiscountCents = Math.min(grossCents, Math.round((grossCents * pct) / 100));
+          } else if (bulkDiscMode === 'total') {
+            computedDiscountCents = Math.min(grossCents, Math.max(0, toCents(bulkDiscStr)));
+          } else {
+            computedDiscountCents = Math.min(grossCents, Math.round(parsedQty * Math.max(0, toCents(bulkDiscStr))));
+          }
+        }
+        const netLineTotal = Math.max(0, grossCents - computedDiscountCents);
+
+        const discPresets =
+          bulkDiscMode === 'pct'
+            ? [
+                { v: '', label: 'No Disc' },
+                { v: '2', label: '2%' },
+                { v: '5', label: '5%' },
+                { v: '10', label: '10%' },
+                { v: '15', label: '15%' },
+                { v: '20', label: '20%' },
+              ]
+            : bulkDiscMode === 'total'
+              ? [
+                  { v: '', label: 'No Disc' },
+                  { v: '50', label: '50' },
+                  { v: '100', label: '100' },
+                  { v: '250', label: '250' },
+                  { v: '500', label: '500' },
+                  { v: '1000', label: '1000' },
+                ]
+              : [
+                  { v: '', label: 'No Disc' },
+                  { v: '5', label: '5' },
+                  { v: '10', label: '10' },
+                  { v: '25', label: '25' },
+                  { v: '50', label: '50' },
+                  { v: '100', label: '100' },
+                ];
+
+        const applyBulkSave = () => {
+          if (parsedQty <= 0) return;
+          if (isProductTarget && targetProduct) {
+            setProductInCart(targetProduct, parsedQty, effectiveUnitPrice, computedDiscountCents);
+          } else if (!isProductTarget) {
+            updateCartLine(bulkModalTarget.idx, parsedQty, effectiveUnitPrice, computedDiscountCents);
+          }
+          setBulkModalTarget(null);
+        };
+
+        const applyBulkRemove = () => {
+          if (isProductTarget && targetProduct) {
+            setProductInCart(targetProduct, 0);
+          } else if (!isProductTarget) {
+            updateCartQty(bulkModalTarget.idx, 0);
+          }
+          setBulkModalTarget(null);
+        };
+
+        return (
+          <div className="modal-backdrop" onClick={() => setBulkModalTarget(null)}>
+            <div className="modal-sheet col" style={{ gap: 12 }} onClick={(e) => e.stopPropagation()}>
+              <div className="row-between" style={{ gap: 8 }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontWeight: 800, fontSize: 17, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {itemName}
+                  </div>
+                  <div style={{ fontSize: 13, color: 'var(--blue)', fontWeight: 700 }}>
+                    {formatMoney(effectiveUnitPrice, cur)} / 1 {itemUnit}
+                    {targetProduct ? ` • Stock: ${formatQty(targetProduct.stockQty)}` : ''}
+                  </div>
+                </div>
+                <div className="row" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => setBulkShowPrice((v) => !v)}
+                  >
+                    {bulkShowPrice ? 'Hide Price' : 'Edit Price'}
+                  </button>
+                  <button className="btn btn-outline btn-sm" onClick={() => setBulkModalTarget(null)}>
+                    <X size={16} />
+                  </button>
                 </div>
               </div>
-              <button className="btn btn-outline btn-sm" onClick={() => setQuickQtyIdx(null)}>
-                <X size={16} />
-              </button>
-            </div>
-            <div className="chip-bar">
-              {isFractionalUnit(cart[quickQtyIdx].unit)
-                ? getUnitQuickPresets(cart[quickQtyIdx].unit).map((pr) => (
+
+              {/* Quick Bulk Quantity Presets */}
+              <div>
+                <div className="label" style={{ marginBottom: 6 }}>
+                  {frac ? `Quick Measure (${itemUnit})` : 'Quick Bulk Quantity'}
+                </div>
+                <div className="chip-bar">
+                  {frac
+                    ? getUnitQuickPresets(itemUnit).map((pr) => (
+                        <button
+                          key={pr.label}
+                          type="button"
+                          className={`chip ${!bulkByAmountMode && Math.abs(parsedQty - pr.baseQty) < 0.001 ? 'active' : ''}`}
+                          onClick={() => {
+                            setBulkByAmountMode(false);
+                            setBulkQtyStr(formatQty(pr.baseQty));
+                          }}
+                        >
+                          {pr.label} • {formatPlain(Math.round(pr.baseQty * effectiveUnitPrice))}
+                        </button>
+                      ))
+                    : [1, 2, 5, 10, 20, 25, 50, 100].map((q) => (
+                        <button
+                          key={q}
+                          type="button"
+                          className={`chip ${Math.abs(parsedQty - q) < 0.001 ? 'active' : ''}`}
+                          onClick={() => setBulkQtyStr(String(q))}
+                        >
+                          {q}
+                        </button>
+                      ))}
+                </div>
+              </div>
+
+              {frac && (
+                <div className="grid-2" style={{ gap: 8 }}>
+                  <button
+                    type="button"
+                    className={`chip ${!bulkByAmountMode ? 'active' : ''}`}
+                    style={{ justifyContent: 'center' }}
+                    onClick={() => setBulkByAmountMode(false)}
+                  >
+                    By {itemUnit}
+                  </button>
+                  <button
+                    type="button"
+                    className={`chip ${bulkByAmountMode ? 'active' : ''}`}
+                    style={{ justifyContent: 'center' }}
+                    onClick={() => setBulkByAmountMode(true)}
+                  >
+                    By Amount ({cur})
+                  </button>
+                </div>
+              )}
+
+              {/* Direct Numeric Input + Stepper */}
+              {bulkByAmountMode && frac ? (
+                <div>
+                  <label className="label">Customer Amount ({cur})</label>
+                  <input
+                    className="input tnum"
+                    type="number"
+                    step="0.01"
+                    inputMode="decimal"
+                    autoFocus
+                    placeholder="e.g. 250"
+                    value={bulkByAmountStr}
+                    onChange={(e) => setBulkByAmountStr(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') applyBulkSave();
+                    }}
+                    style={{ fontSize: 20, fontWeight: 800, height: 48 }}
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label className="label">Quantity ({itemUnit})</label>
+                  <div className="row" style={{ gap: 8 }}>
                     <button
-                      key={pr.label}
-                      className={`chip ${Math.abs(Number(quickQtyStr) - pr.baseQty) < 0.001 ? 'active' : ''}`}
+                      type="button"
+                      className="btn btn-outline"
+                      style={{ width: 48, height: 48, padding: 0 }}
                       onClick={() => {
-                        updateCartQty(quickQtyIdx, pr.baseQty);
-                        setQuickQtyIdx(null);
+                        const step = frac ? 0.25 : 1;
+                        const next = Math.max(frac ? 0.05 : 1, parsedQty - step);
+                        setBulkQtyStr(formatQty(next));
                       }}
+                      aria-label="Decrease quantity"
                     >
-                      {pr.label} • {formatPlain(Math.round(pr.baseQty * cart[quickQtyIdx].unitPriceCents))}
+                      <Minus size={18} />
                     </button>
-                  ))
-                : [1, 2, 3, 4, 5, 6, 10, 12].map((q) => (
+                    <input
+                      className="input tnum"
+                      type="number"
+                      step={frac ? '0.01' : '1'}
+                      inputMode="decimal"
+                      autoFocus
+                      placeholder="e.g. 100"
+                      value={bulkQtyStr}
+                      onChange={(e) => setBulkQtyStr(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') applyBulkSave();
+                      }}
+                      style={{ fontSize: 22, fontWeight: 900, height: 48, textAlign: 'center', flex: 1 }}
+                    />
                     <button
-                      key={q}
-                      className={`chip ${Number(quickQtyStr) === q ? 'active' : ''}`}
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ width: 48, height: 48, padding: 0 }}
                       onClick={() => {
-                        updateCartQty(quickQtyIdx, q);
-                        setQuickQtyIdx(null);
+                        const step = frac ? 0.25 : 1;
+                        setBulkQtyStr(formatQty(parsedQty + step));
                       }}
+                      aria-label="Increase quantity"
                     >
-                      {q}
+                      <Plus size={18} />
                     </button>
-                  ))}
-            </div>
-            <div>
-              <label className="label">Enter Quantity ({cart[quickQtyIdx].unit})</label>
-              <input
-                className="input tnum"
-                type="number"
-                step="0.01"
-                inputMode="decimal"
-                autoFocus
-                value={quickQtyStr}
-                onChange={(e) => setQuickQtyStr(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    const v = parseFloat(quickQtyStr);
-                    if (Number.isFinite(v) && v >= 0) {
-                      updateCartQty(quickQtyIdx, v);
-                      setQuickQtyIdx(null);
-                    }
+                  </div>
+                </div>
+              )}
+
+              {/* Optional Unit Price Override */}
+              {bulkShowPrice && (
+                <div>
+                  <label className="label">Unit Price ({cur} / 1 {itemUnit})</label>
+                  <input
+                    className="input tnum"
+                    type="number"
+                    step="0.01"
+                    inputMode="decimal"
+                    value={bulkUnitPriceStr}
+                    onChange={(e) => setBulkUnitPriceStr(e.target.value)}
+                  />
+                </div>
+              )}
+
+              {/* Per-Item Discount Section */}
+              <div className="divider" style={{ margin: '2px 0' }} />
+              <div className="col" style={{ gap: 8 }}>
+                <div className="label" style={{ margin: 0 }}>Item Discount (Optional)</div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>
+                  <button
+                    type="button"
+                    className={`chip ${bulkDiscMode === 'pct' ? 'active' : ''}`}
+                    style={{ justifyContent: 'center' }}
+                    onClick={() => {
+                      if (bulkDiscMode !== 'pct') {
+                        setBulkDiscMode('pct');
+                        setBulkDiscStr('');
+                      }
+                    }}
+                  >
+                    % Off
+                  </button>
+                  <button
+                    type="button"
+                    className={`chip ${bulkDiscMode === 'total' ? 'active' : ''}`}
+                    style={{ justifyContent: 'center' }}
+                    onClick={() => {
+                      if (bulkDiscMode !== 'total') {
+                        setBulkDiscMode('total');
+                        setBulkDiscStr('');
+                      }
+                    }}
+                  >
+                    {cur} Total
+                  </button>
+                  <button
+                    type="button"
+                    className={`chip ${bulkDiscMode === 'unit' ? 'active' : ''}`}
+                    style={{ justifyContent: 'center' }}
+                    onClick={() => {
+                      if (bulkDiscMode !== 'unit') {
+                        setBulkDiscMode('unit');
+                        setBulkDiscStr('');
+                      }
+                    }}
+                  >
+                    {cur}/unit
+                  </button>
+                </div>
+                <div className="chip-bar">
+                  {discPresets.map((dp) => {
+                    const isActive =
+                      dp.v === ''
+                        ? bulkDiscStr.trim() === '' || Number(bulkDiscStr) === 0
+                        : bulkDiscStr === dp.v;
+                    return (
+                      <button
+                        key={dp.label}
+                        type="button"
+                        className={`chip ${isActive ? 'active' : ''}`}
+                        onClick={() => setBulkDiscStr(dp.v)}
+                      >
+                        {dp.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <input
+                  className="input tnum"
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  inputMode="decimal"
+                  placeholder={
+                    bulkDiscMode === 'pct'
+                      ? 'Discount % (e.g. 5)'
+                      : bulkDiscMode === 'total'
+                        ? `Total item discount (${cur})`
+                        : `Discount per ${itemUnit} (${cur})`
                   }
-                }}
-                style={{ fontSize: 20, fontWeight: 800, height: 50 }}
-              />
-            </div>
-            <div className="row">
-              <button
-                className="btn btn-outline"
-                style={{ flex: 1, color: 'var(--rose)' }}
-                onClick={() => {
-                  updateCartQty(quickQtyIdx, 0);
-                  setQuickQtyIdx(null);
-                }}
-              >
-                Remove
-              </button>
-              <button
-                className="btn btn-primary"
-                style={{ flex: 1.5 }}
-                onClick={() => {
-                  const v = parseFloat(quickQtyStr);
-                  if (Number.isFinite(v) && v > 0) {
-                    updateCartQty(quickQtyIdx, v);
-                    setQuickQtyIdx(null);
-                  }
-                }}
-              >
-                Set Qty
-              </button>
+                  value={bulkDiscStr}
+                  onChange={(e) => setBulkDiscStr(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') applyBulkSave();
+                  }}
+                />
+              </div>
+
+              {/* Live Breakdown Box */}
+              {parsedQty > 0 && (
+                <div
+                  style={{
+                    background: 'var(--surface-2, rgba(37,99,235,0.08))',
+                    border: '1px solid rgba(37,99,235,0.22)',
+                    borderRadius: 12,
+                    padding: '10px 12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                  }}
+                >
+                  <div className="row-between" style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+                    <span>
+                      {formatQty(parsedQty)} {itemUnit} × {formatMoney(effectiveUnitPrice, cur)}
+                    </span>
+                    <span className="tnum" style={{ fontWeight: 700, color: 'var(--text)' }}>
+                      {formatMoney(grossCents, cur)}
+                    </span>
+                  </div>
+                  {computedDiscountCents > 0 && (
+                    <div className="row-between" style={{ fontSize: 12.5, color: '#059669', fontWeight: 800 }}>
+                      <span>Item Discount</span>
+                      <span className="tnum">-{formatMoney(computedDiscountCents, cur)}</span>
+                    </div>
+                  )}
+                  <div className="divider" style={{ margin: '3px 0' }} />
+                  <div className="row-between" style={{ alignItems: 'center' }}>
+                    <span style={{ fontSize: 14, fontWeight: 800 }}>Line Total</span>
+                    <span className="tnum" style={{ fontSize: 18, fontWeight: 900, color: 'var(--blue)' }}>
+                      {formatMoney(netLineTotal, cur)}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <div className="row" style={{ gap: 8 }}>
+                {hasExisting && (
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    style={{ flex: 1, color: 'var(--rose)' }}
+                    onClick={applyBulkRemove}
+                  >
+                    Remove
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ flex: 1.8, height: 46, fontWeight: 800 }}
+                  disabled={parsedQty <= 0}
+                  onClick={applyBulkSave}
+                >
+                  {hasExisting
+                    ? `Update • ${formatMoney(netLineTotal, cur)}`
+                    : `Add • ${formatMoney(netLineTotal, cur)}`}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Auto Unit & Weight Calculator Modal (kg/g, L/ml, m/cm/ft, doz/pcs + By Amount Rs.) */}
       {unitModalProd && (

@@ -1,9 +1,11 @@
 package com.lankapos.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -104,6 +106,7 @@ fun PosScreen(
     onBarcodeEntered: (String) -> Unit,
     onAddUnknownBarcode: (String) -> Unit,
     onAddProduct: (ProductEntity, Double) -> Unit,
+    onSetProductLine: (ProductEntity, Double, Long?, Long) -> Unit = { p, q, _, _ -> onAddProduct(p, q) },
     onAddManualItem: (String, Long, Double, String) -> Unit,
     onUpdateQty: (Int, Double) -> Unit,
     onUpdateLine: (Int, Double, Long, Long) -> Unit,
@@ -132,6 +135,8 @@ fun PosScreen(
     var showHeldDialog by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
     var isPrintingReceipt by remember { mutableStateOf(false) }
+    var bulkEntryMode by remember { mutableStateOf(false) }
+    var bulkModalProduct by remember { mutableStateOf<ProductEntity?>(null) }
     var editLineIndex by remember { mutableIntStateOf(-1) }
     var quickQtyLineIndex by remember { mutableIntStateOf(-1) }
     var unitPickerProduct by remember { mutableStateOf<ProductEntity?>(null) }
@@ -143,7 +148,9 @@ fun PosScreen(
 
     fun onTileTapped(p: ProductEntity) {
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        if (UnitUtils.isMeasurableUnit(p.unit)) {
+        if (bulkEntryMode) {
+            bulkModalProduct = p
+        } else if (UnitUtils.isMeasurableUnit(p.unit)) {
             unitPickerProduct = p
         } else {
             onAddProduct(p, 1.0)
@@ -193,8 +200,11 @@ fun PosScreen(
     val qtyInCart = remember(cart.lines) {
         cart.lines.filter { it.productId.isNotBlank() }.groupBy { it.productId }.mapValues { it.value.sumOf { l -> l.qty } }
     }
+    val discInCart = remember(cart.lines) {
+        cart.lines.filter { it.productId.isNotBlank() }.groupBy { it.productId }.mapValues { it.value.sumOf { l -> l.discountCents } }
+    }
     val grandTotal = cart.grandTotalCents(shop)
-    val scannerPaused = showCheckout || completedPair != null || showManualDialog || showHeldDialog || showClearConfirm || editLineIndex >= 0 || quickQtyLineIndex >= 0 || unitPickerProduct != null
+    val scannerPaused = showCheckout || completedPair != null || showManualDialog || showHeldDialog || showClearConfirm || editLineIndex >= 0 || quickQtyLineIndex >= 0 || unitPickerProduct != null || bulkModalProduct != null
 
     val scannerBanner = remember(lastScanFeedback, cur) {
         lastScanFeedback?.let { fb ->
@@ -471,7 +481,7 @@ fun PosScreen(
                                         line = line,
                                         cur = cur,
                                         highlighted = isJustScanned,
-                                        onTapEdit = { editLineIndex = idx },
+                                        onTapEdit = { quickQtyLineIndex = idx },
                                         onTapQty = { quickQtyLineIndex = idx },
                                         onDecrement = {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -607,6 +617,13 @@ fun PosScreen(
                         }
 
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            item {
+                                PosChip(
+                                    label = if (bulkEntryMode) "Qty & Disc ✓" else "Qty & Disc",
+                                    selected = bulkEntryMode,
+                                    onClick = { bulkEntryMode = !bulkEntryMode }
+                                )
+                            }
                             item { PosChip(if (cart.wholesaleMode) s.wholesale else s.retail, cart.wholesaleMode, onToggleWholesale) }
                             item { PosChip("+ Quick", false, { showManualDialog = true }) }
                             if (heldBills.isNotEmpty()) {
@@ -653,14 +670,20 @@ fun PosScreen(
                     ) {
                         items(products, key = { it.id }, contentType = { "pos_tile" }) { p ->
                             val inCart = qtyInCart[p.id] ?: 0.0
+                            val inCartDisc = discInCart[p.id] ?: 0L
                             CompactProductTile(
                                 p = p,
                                 cur = cur,
                                 inCartQty = inCart,
+                                inCartDiscCents = inCartDisc,
                                 wholesaleMode = cart.wholesaleMode,
                                 onToggleStar = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onToggleFavorite(p)
+                                },
+                                onOpenBulkQty = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    bulkModalProduct = p
                                 },
                                 onClick = { onTileTapped(p) }
                             )
@@ -682,6 +705,7 @@ fun PosScreen(
                     ) {
                         items(products, key = { it.id }, contentType = { "pos_row" }) { p ->
                             val inCart = qtyInCart[p.id] ?: 0.0
+                            val inCartDisc = discInCart[p.id] ?: 0L
                             val displayPrice = if (cart.wholesaleMode && p.wholesalePriceCents > 0L) p.wholesalePriceCents else p.sellingPriceCents
                             PosCard(
                                 borderColor = if (inCart > 0) BrandBlue else if (p.isFavorite) Color(0xFFF59E0B) else null,
@@ -707,21 +731,46 @@ fun PosScreen(
                                     Spacer(Modifier.width(10.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(p.name, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Text(
+                                                "${Money.formatQty(p.stockQty)} ${p.unit}" + if (p.sku.isNotBlank()) " • ${p.sku}" else "",
+                                                fontSize = 11.5.sp,
+                                                color = if (p.stockQty <= 0) RoseDanger else if (p.stockQty <= p.minStock) AmberWarn else InkSubtle,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (inCartDisc > 0L) {
+                                                Text(
+                                                    "-${Money.formatPlain(inCartDisc)}",
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = EmeraldPay
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            bulkModalProduct = p
+                                        },
+                                        color = if (inCart > 0) BrandBlue else MaterialTheme.colorScheme.surfaceVariant,
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
                                         Text(
-                                            "${Money.formatQty(p.stockQty)} ${p.unit}" + if (p.sku.isNotBlank()) " • ${p.sku}" else "",
+                                            text = if (inCart > 0) "×${Money.formatQty(inCart)} ✎" else "Qty",
+                                            color = if (inCart > 0) Color.White else MaterialTheme.colorScheme.primary,
                                             fontSize = 11.5.sp,
-                                            color = if (p.stockQty <= 0) RoseDanger else if (p.stockQty <= p.minStock) AmberWarn else InkSubtle
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                         )
                                     }
-                                    if (inCart > 0) {
-                                        StatusBadge("×${Money.formatQty(inCart)}", Color.White, BrandBlue)
-                                        Spacer(Modifier.width(8.dp))
-                                    }
+                                    Spacer(Modifier.width(8.dp))
                                     Text(
                                         "$cur ${Money.formatPlain(displayPrice)}/${p.unit}",
-                                        fontSize = 15.sp,
+                                        fontSize = 14.5.sp,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = BrandBlue,
+                                        color = MaterialTheme.colorScheme.primary,
                                         style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum")
                                     )
                                 }
@@ -1070,73 +1119,163 @@ fun PosScreen(
         )
     }
 
-    // 1-Tap Quick Quantity Dialog (shows 100g/250g/500g/1kg + By Price for measurable units, or 1..12 for pcs!)
-    if (quickQtyLineIndex in cart.lines.indices) {
-        val line = cart.lines[quickQtyLineIndex]
-        val isMeasurable = remember(line.unit) { UnitUtils.isMeasurableUnit(line.unit) }
-        val unitPresets = remember(line.unit) { UnitUtils.quickPresets(line.unit) }
-        var byPriceMode by remember(quickQtyLineIndex) { mutableStateOf(false) }
-        var qtyInput by remember(quickQtyLineIndex) { mutableStateOf(Money.formatQty(line.qty)) }
-        var budgetInput by remember(quickQtyLineIndex) { mutableStateOf("") }
-        val parsedQty = if (byPriceMode && isMeasurable) {
-            UnitUtils.qtyFromBudgetCents(Money.parseToCents(budgetInput), line.unitPriceCents)
-        } else {
-            qtyInput.toDoubleOrNull() ?: 0.0
+    // Unified Fast Bulk Quantity + Per-Item Discount Dialog (opened from Qty & Disc mode, ×N badge, tile long-press, or Active Order row)
+    val bulkEditLine = if (quickQtyLineIndex in cart.lines.indices) cart.lines[quickQtyLineIndex] else null
+    val bulkTargetProduct = bulkModalProduct
+    if (bulkTargetProduct != null || bulkEditLine != null) {
+        val existingLineForProduct = remember(bulkTargetProduct?.id, cart.lines) {
+            bulkTargetProduct?.let { tp -> cart.lines.firstOrNull { it.productId == tp.id } }
         }
-        val previewTotal = if (byPriceMode && isMeasurable) {
+        val activeLine = bulkEditLine ?: existingLineForProduct
+        val itemKey = bulkTargetProduct?.id ?: "line_$quickQtyLineIndex"
+        val itemName = bulkEditLine?.name ?: bulkTargetProduct!!.name
+        val itemUnit = bulkEditLine?.unit ?: bulkTargetProduct!!.unit
+        val defaultUnitPriceCents = bulkEditLine?.unitPriceCents ?: existingLineForProduct?.unitPriceCents ?: run {
+            val p = bulkTargetProduct!!
+            if (cart.wholesaleMode && p.wholesalePriceCents > 0L) p.wholesalePriceCents else p.sellingPriceCents
+        }
+        val isMeasurable = remember(itemUnit) { UnitUtils.isMeasurableUnit(itemUnit) }
+        val unitPresets = remember(itemUnit) { UnitUtils.quickPresets(itemUnit) }
+        val hasExisting = activeLine != null
+
+        var byPriceMode by remember(itemKey) { mutableStateOf(false) }
+        var qtyInput by remember(itemKey) {
+            mutableStateOf(Money.formatQty(activeLine?.qty ?: 1.0))
+        }
+        var budgetInput by remember(itemKey) { mutableStateOf("") }
+        var showPriceEditor by remember(itemKey) { mutableStateOf(false) }
+        var unitPriceInput by remember(itemKey) { mutableStateOf(Money.formatPlain(defaultUnitPriceCents)) }
+        // 0 = % Off, 1 = LKR Total, 2 = LKR / unit
+        var discMode by remember(itemKey) { mutableIntStateOf(if ((activeLine?.discountCents ?: 0L) > 0L) 1 else 0) }
+        var discInput by remember(itemKey) {
+            mutableStateOf(
+                if ((activeLine?.discountCents ?: 0L) > 0L) Money.formatPlain(activeLine!!.discountCents) else ""
+            )
+        }
+
+        val effectiveUnitPrice = if (showPriceEditor) {
+            Money.parseToCents(unitPriceInput).coerceAtLeast(0L)
+        } else {
+            defaultUnitPriceCents
+        }
+        val parsedQty = if (byPriceMode && isMeasurable) {
+            UnitUtils.qtyFromBudgetCents(Money.parseToCents(budgetInput), effectiveUnitPrice)
+        } else {
+            (qtyInput.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+        }
+        val grossCents = if (byPriceMode && isMeasurable) {
             Money.parseToCents(budgetInput)
         } else {
-            Money.lineTotalCents(parsedQty, line.unitPriceCents, line.discountCents)
+            Money.multiplyQtyCents(parsedQty, effectiveUnitPrice)
         }
+        val computedDiscountCents = if (!canApplyDiscount || parsedQty <= 0.0) {
+            0L
+        } else {
+            when (discMode) {
+                0 -> {
+                    val pct = (discInput.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0)
+                    kotlin.math.round(grossCents * pct / 100.0).toLong().coerceIn(0L, grossCents)
+                }
+                1 -> Money.parseToCents(discInput).coerceIn(0L, grossCents)
+                else -> Money.multiplyQtyCents(parsedQty, Money.parseToCents(discInput)).coerceIn(0L, grossCents)
+            }
+        }
+        val netLineTotal = (grossCents - computedDiscountCents).coerceAtLeast(0L)
+
+        fun dismissBulkDialog() {
+            bulkModalProduct = null
+            quickQtyLineIndex = -1
+        }
+
+        fun applyBulkSave() {
+            if (parsedQty <= 0.0) return
+            if (bulkTargetProduct != null) {
+                onSetProductLine(bulkTargetProduct, parsedQty, effectiveUnitPrice, computedDiscountCents)
+            } else if (quickQtyLineIndex in cart.lines.indices) {
+                onUpdateLine(quickQtyLineIndex, parsedQty, effectiveUnitPrice, computedDiscountCents)
+            }
+            dismissBulkDialog()
+        }
+
         AlertDialog(
-            onDismissRequest = { quickQtyLineIndex = -1 },
+            onDismissRequest = { dismissBulkDialog() },
             containerColor = MaterialTheme.colorScheme.surface,
             title = {
-                Column {
-                    Text(line.name, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        "${Money.format(line.unitPriceCents, cur)} / 1 ${line.unit}",
-                        fontSize = 12.5.sp,
-                        color = BrandBlue,
-                        fontWeight = FontWeight.Bold
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(itemName, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "${Money.format(effectiveUnitPrice, cur)} / 1 $itemUnit" +
+                                (bulkTargetProduct?.let { "  •  Stock: ${Money.formatQty(it.stockQty)}" } ?: ""),
+                            fontSize = 12.5.sp,
+                            color = BrandBlue,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    TextButton(
+                        onClick = { showPriceEditor = !showPriceEditor },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            if (showPriceEditor) "Hide Price" else "Edit Price",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    // Quick Bulk Quantity Presets
+                    Text(
+                        if (isMeasurable) "Quick Measure ($itemUnit)" else "Quick Bulk Quantity",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     if (isMeasurable && unitPresets.isNotEmpty()) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(unitPresets) { pr ->
-                                val prPrice = Money.multiplyQtyCents(pr.qtyInBaseUnit, line.unitPriceCents)
+                                val prPrice = Money.multiplyQtyCents(pr.qtyInBaseUnit, effectiveUnitPrice)
                                 val shortPrice = if (prPrice % 100L == 0L) "${prPrice / 100L}" else Money.formatPlain(prPrice)
                                 PosChip(
                                     label = "${pr.label} • $shortPrice",
                                     selected = !byPriceMode && kotlin.math.abs(parsedQty - pr.qtyInBaseUnit) < 0.001,
                                     onClick = {
-                                        onUpdateQty(quickQtyLineIndex, pr.qtyInBaseUnit)
-                                        quickQtyLineIndex = -1
+                                        byPriceMode = false
+                                        qtyInput = Money.formatQty(pr.qtyInBaseUnit)
                                     }
                                 )
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            PosChip("By ${line.unit}", !byPriceMode, { byPriceMode = false }, modifier = Modifier.weight(1f))
+                            PosChip("By $itemUnit", !byPriceMode, { byPriceMode = false }, modifier = Modifier.weight(1f))
                             PosChip("By Price ($cur)", byPriceMode, { byPriceMode = true }, modifier = Modifier.weight(1f))
                         }
                     } else {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(listOf(1, 2, 3, 4, 5, 6, 10, 12)) { q ->
+                            items(listOf(1, 2, 5, 10, 20, 25, 50, 100)) { q ->
                                 PosChip(
                                     label = q.toString(),
-                                    selected = parsedQty == q.toDouble(),
-                                    onClick = {
-                                        onUpdateQty(quickQtyLineIndex, q.toDouble())
-                                        quickQtyLineIndex = -1
-                                    }
+                                    selected = kotlin.math.abs(parsedQty - q.toDouble()) < 0.001,
+                                    onClick = { qtyInput = q.toString() }
                                 )
                             }
                         }
                     }
+
+                    // Quantity Stepper + Direct Numeric Input
                     if (byPriceMode && isMeasurable) {
                         OutlinedTextField(
                             value = budgetInput,
@@ -1148,50 +1287,195 @@ fun PosScreen(
                                 fontFeatureSettings = "tnum"
                             ),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = {
-                                if (parsedQty > 0.0) {
-                                    onUpdateQty(quickQtyLineIndex, parsedQty)
-                                    quickQtyLineIndex = -1
-                                }
-                            }),
+                            keyboardActions = KeyboardActions(onDone = { applyBulkSave() }),
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
                     } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            FilledTonalIconButton(
+                                onClick = {
+                                    val step = if (isMeasurable) 0.25 else 1.0
+                                    val next = (parsedQty - step).coerceAtLeast(if (isMeasurable) 0.05 else 1.0)
+                                    qtyInput = Money.formatQty(next)
+                                },
+                                modifier = Modifier.size(46.dp)
+                            ) {
+                                Icon(Icons.Default.Remove, "Decrease")
+                            }
+                            OutlinedTextField(
+                                value = qtyInput,
+                                onValueChange = { qtyInput = it },
+                                label = { Text("Quantity ($itemUnit)") },
+                                placeholder = { Text("e.g. 100") },
+                                textStyle = MaterialTheme.typography.titleLarge.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFeatureSettings = "tnum",
+                                    textAlign = TextAlign.Center
+                                ),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(onDone = { applyBulkSave() }),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilledIconButton(
+                                onClick = {
+                                    val step = if (isMeasurable) 0.25 else 1.0
+                                    qtyInput = Money.formatQty(parsedQty + step)
+                                },
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = BrandBlue,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier.size(46.dp)
+                            ) {
+                                Icon(Icons.Default.Add, "Increase")
+                            }
+                        }
+                    }
+
+                    // Optional Unit Price Override
+                    if (showPriceEditor) {
                         OutlinedTextField(
-                            value = qtyInput,
-                            onValueChange = { qtyInput = it },
-                            label = { Text("Enter Quantity (${line.unit})") },
-                            textStyle = MaterialTheme.typography.titleLarge.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                fontFeatureSettings = "tnum"
-                            ),
+                            value = unitPriceInput,
+                            onValueChange = { unitPriceInput = it },
+                            label = { Text("Unit Price ($cur / 1 $itemUnit)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = {
-                                if (parsedQty >= 0.0) {
-                                    onUpdateQty(quickQtyLineIndex, parsedQty)
-                                    quickQtyLineIndex = -1
-                                }
-                            }),
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    if (parsedQty > 0.0) {
-                        Surface(color = BrandBlueSoft, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    if (isMeasurable) UnitUtils.formatQtyWithSubUnit(parsedQty, line.unit) else "Line Total",
-                                    color = BrandBlueDark,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold
+
+                    // Per-Item Discount Controls (% Off | LKR Total | LKR / unit)
+                    if (canApplyDiscount) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Text(
+                            "Item Discount (Optional)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            PosChip(
+                                label = "% Off",
+                                selected = discMode == 0,
+                                onClick = { if (discMode != 0) { discMode = 0; discInput = "" } },
+                                modifier = Modifier.weight(1f)
+                            )
+                            PosChip(
+                                label = "$cur Total",
+                                selected = discMode == 1,
+                                onClick = { if (discMode != 1) { discMode = 1; discInput = "" } },
+                                modifier = Modifier.weight(1f)
+                            )
+                            PosChip(
+                                label = "$cur/unit",
+                                selected = discMode == 2,
+                                onClick = { if (discMode != 2) { discMode = 2; discInput = "" } },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        val discPresets = when (discMode) {
+                            0 -> listOf("0" to "No Disc", "2" to "2%", "5" to "5%", "10" to "10%", "15" to "15%", "20" to "20%")
+                            1 -> listOf("0" to "No Disc", "50" to "50", "100" to "100", "250" to "250", "500" to "500", "1000" to "1000")
+                            else -> listOf("0" to "No Disc", "5" to "5", "10" to "10", "25" to "25", "50" to "50", "100" to "100")
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(discPresets) { (v, label) ->
+                                val selected = if (v == "0") discInput.isBlank() || (discInput.toDoubleOrNull() ?: 0.0) == 0.0 else discInput == v
+                                PosChip(
+                                    label = label,
+                                    selected = selected,
+                                    onClick = { discInput = if (v == "0") "" else v }
                                 )
-                                Text(Money.format(previewTotal, cur), color = BrandBlueDark, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                            }
+                        }
+                        OutlinedTextField(
+                            value = discInput,
+                            onValueChange = { discInput = it },
+                            label = {
+                                Text(
+                                    when (discMode) {
+                                        0 -> "Discount Percentage (%)"
+                                        1 -> "Total Item Discount ($cur)"
+                                        else -> "Discount Per Unit ($cur / $itemUnit)"
+                                    }
+                                )
+                            },
+                            placeholder = { Text(if (discMode == 0) "e.g. 5" else "e.g. 100") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { applyBulkSave() }),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    // Live Gross / Discount / Line Total Summary Card
+                    if (parsedQty > 0.0) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(
+                                        if (isMeasurable) UnitUtils.formatQtyWithSubUnit(parsedQty, itemUnit)
+                                        else "${Money.formatQty(parsedQty)} × ${Money.format(effectiveUnitPrice, cur)}",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        Money.format(grossCents, cur),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                if (computedDiscountCents > 0L) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(
+                                            "Item Discount",
+                                            color = EmeraldPay,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            "-${Money.format(computedDiscountCents, cur)}",
+                                            color = EmeraldPay,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(
+                                        "Line Total",
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        Money.format(netLineTotal, cur),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
                             }
                         }
                     }
@@ -1201,18 +1485,32 @@ fun PosScreen(
                 Button(
                     enabled = parsedQty > 0.0,
                     shape = RoundedCornerShape(12.dp),
-                    onClick = {
-                        onUpdateQty(quickQtyLineIndex, parsedQty)
-                        quickQtyLineIndex = -1
-                    }
-                ) { Text("Set Qty", fontWeight = FontWeight.Bold) }
+                    onClick = { applyBulkSave() }
+                ) {
+                    Text(
+                        if (hasExisting) "Update • ${Money.format(netLineTotal, cur)}"
+                        else "Add • ${Money.format(netLineTotal, cur)}",
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    val target = quickQtyLineIndex
-                    quickQtyLineIndex = -1
-                    editLineIndex = target
-                }) { Text("Edit Price / Unit") }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (hasExisting) {
+                        TextButton(
+                            onClick = {
+                                if (bulkTargetProduct != null) {
+                                    onSetProductLine(bulkTargetProduct, 0.0, null, 0L)
+                                } else if (quickQtyLineIndex in cart.lines.indices) {
+                                    onUpdateQty(quickQtyLineIndex, 0.0)
+                                }
+                                dismissBulkDialog()
+                            },
+                            colors = ButtonDefaults.textButtonColors(contentColor = RoseDanger)
+                        ) { Text("Remove", fontWeight = FontWeight.Bold) }
+                    }
+                    TextButton(onClick = { dismissBulkDialog() }) { Text(s.cancel) }
+                }
             }
         )
     }
@@ -1311,6 +1609,14 @@ private fun ActiveOrderItemRow(
                     color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
                 )
+                if (line.discountCents > 0L) {
+                    Text(
+                        text = "Disc: -${Money.format(line.discountCents, cur)}",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = EmeraldPay
+                    )
+                }
             }
 
             // Crisp tactile −  [tappable qty]  + controls (circular solid blue +)
@@ -1965,14 +2271,17 @@ private fun ReceiptResultDialog(
  * Bold, full-fill compact 3-column POS tile: keeps the compact box size
  * while making product name and price large, crisp, and effortless to read during rush hour.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CompactProductTile(
     p: ProductEntity,
     cur: String,
     inCartQty: Double,
+    inCartDiscCents: Long = 0L,
     wholesaleMode: Boolean,
     onToggleStar: () -> Unit,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onOpenBulkQty: () -> Unit = {}
 ) {
     val stockColor = when { p.stockQty <= 0.0 -> RoseDanger; p.stockQty <= p.minStock -> AmberWarn; else -> EmeraldPay }
     val stockBg = when { p.stockQty <= 0.0 -> RoseBg; p.stockQty <= p.minStock -> AmberBg; else -> EmeraldBg }
@@ -1985,15 +2294,25 @@ private fun CompactProductTile(
         else -> 12.5.sp
     }
     val photoBmp = rememberCachedBitmap(p.imagePath, maxPx = 140)
+    val borderClr = when {
+        inCartQty > 0.0 -> BrandBlue
+        p.isFavorite -> Color(0xFFF59E0B)
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+    }
 
-    PosCard(
-        borderColor = when {
-            inCartQty > 0.0 -> BrandBlue
-            p.isFavorite -> Color(0xFFF59E0B)
-            else -> null
-        },
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth()
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(if (inCartQty > 0.0) 1.5.dp else 1.dp, borderClr),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.5.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onOpenBulkQty
+            )
     ) {
         Column(
             modifier = Modifier
@@ -2043,17 +2362,30 @@ private fun CompactProductTile(
                     }
                 }
                 if (inCartQty > 0.0) {
-                    Surface(color = BrandBlue, shape = CircleShape) {
+                    Surface(
+                        color = BrandBlue,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenBulkQty)
+                    ) {
                         Text(
-                            "×${Money.formatQty(inCartQty)}",
+                            "×${Money.formatQty(inCartQty)} ✎",
                             color = Color.White,
-                            fontSize = 11.5.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                         )
                     }
                 } else {
-                    Surface(color = stockBg, shape = RoundedCornerShape(999.dp)) {
+                    Surface(
+                        color = stockBg,
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(onClick = onOpenBulkQty)
+                    ) {
                         Text(
                             if (p.stockQty <= 0.0) "Out" else Money.formatQty(p.stockQty),
                             color = stockColor,
@@ -2066,16 +2398,31 @@ private fun CompactProductTile(
                 }
             }
 
-            Text(
-                text = p.name,
-                fontSize = 15.sp,
-                lineHeight = 18.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-            )
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = p.name,
+                    fontSize = 15.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (inCartDiscCents > 0L) {
+                    Text(
+                        text = "-${Money.format(inCartDiscCents, cur)}",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = EmeraldPay,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
 
             Surface(
                 color = if (inCartQty > 0.0) BrandBlue else BrandBlueSoft,

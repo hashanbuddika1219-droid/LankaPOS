@@ -1,19 +1,19 @@
 {
   "app": "ZELVO",
-  "version": "1.18.10",
-  "versionCode": 44,
-  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.10/ZELVO.apk",
+  "version": "1.18.11",
+  "versionCode": 45,
+  "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.11/ZELVO.apk",
   "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
-  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.10",
-  "notes": "v1.18.10: Live Update Verification Release — brings every Android & Web/Desktop device directly onto the new BILLQIVA 'New Update' card experience with silky-smooth 0–100% in-button progress loading and 100% zero-data-loss Smart Delta Patch upgrades.",
+  "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.11",
+  "notes": "v1.18.11: Fast Bulk Quantity (1–100+ in 2 taps) & Per-Item Discount (% Off, LKR Total, or LKR/unit) directly from POS Catalog tiles & Active Order rows on Android & Web/Desktop (100% zero data loss).",
   "adminRelease": {
     "app": "ZELVO",
-    "version": "1.18.10",
-    "versionCode": 44,
+    "version": "1.18.11",
+    "versionCode": 45,
     "adminOnly": false,
-    "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.10/ZELVO.apk",
+    "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.11/ZELVO.apk",
     "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
-    "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.10",
-    "notes": "v1.18.10: Live Update Verification Release with smooth 0–100% in-button progress loading on Android APK & Web/Desktop (100% zero data loss)."
+    "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.11",
+    "notes": "v1.18.11: Fast Bulk Quantity (1–100+ in 2 taps) & Per-Item Discount (% Off, LKR Total, or LKR/unit) on Android APK & Web/Desktop (100% zero data loss)."
   }
 }

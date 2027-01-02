@@ -1314,6 +1314,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Atomically sets exact quantity, optional unit price, and per-item discount for a product in the POS cart.
+     * Lets cashiers bill bulk quantities (e.g. 100 pcs) with per-item discounts in a single dialog without tapping 100 times.
+     */
+    fun setProductInCart(p: ProductEntity, qty: Double, unitPriceCents: Long? = null, discountCents: Long = 0L) {
+        val cleanQty = Money.roundQty(qty)
+        _cart.update { cur ->
+            val idx = cur.lines.indexOfFirst { it.productId == p.id }
+            if (cleanQty <= 0.0) {
+                if (idx >= 0) cur.copy(lines = cur.lines.filterIndexed { i, _ -> i != idx }) else cur
+            } else {
+                val useWs = (cur.wholesaleMode || (p.wholesaleMinQty > 0.0 && cleanQty >= p.wholesaleMinQty)) && p.wholesalePriceCents > 0L
+                val defaultPrice = when {
+                    useWs -> p.wholesalePriceCents
+                    p.specialPriceCents > 0L -> p.specialPriceCents
+                    else -> p.sellingPriceCents
+                }
+                val finalPrice = (unitPriceCents ?: defaultPrice).coerceAtLeast(0L)
+                val gross = Money.multiplyQtyCents(cleanQty, finalPrice)
+                val safeDisc = discountCents.coerceIn(0L, gross)
+                val updated = if (idx >= 0) {
+                    cur.lines.mapIndexed { i, line ->
+                        if (i == idx) line.copy(qty = cleanQty, unitPriceCents = finalPrice, discountCents = safeDisc)
+                        else line
+                    }
+                } else {
+                    cur.lines + CartLine(p.id, p.name, p.barcode, p.unit, cleanQty, p.purchasePriceCents, finalPrice, safeDisc)
+                }
+                cur.copy(lines = updated)
+            }
+        }
+    }
+
     fun addManualItem(name: String, unitPriceCents: Long, qty: Double, unit: String = "pcs") {
         if (name.isBlank() || qty <= 0.0) return
         _cart.update { cur ->

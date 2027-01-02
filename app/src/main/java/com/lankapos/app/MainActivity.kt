@@ -580,6 +580,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
                                     tab = 2
                                 },
                                 onAddProduct = { p, q -> vm.addProductToCart(p, q) },
+                                onSetProductLine = vm::setProductInCart,
                                 onAddManualItem = vm::addManualItem,
                                 onUpdateQty = vm::updateCartQty,
                                 onUpdateLine = vm::updateCartLine,
