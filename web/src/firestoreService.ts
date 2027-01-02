@@ -11,11 +11,13 @@ import {
 import type { User } from 'firebase/auth';
 import {
   APP_VERSION,
+  ERP_APP_VERSION,
   db,
   handleFirestoreError,
   isSuperAdminEmail,
   OperationType,
 } from './firebase';
+import { resolveBusinessProfile } from './businessProfiles';
 import type {
   AuditLogDoc,
   BatchDoc,
@@ -982,7 +984,7 @@ export async function syncShopRegistryHeartbeat(
         salesCount: Math.max(0, counts.salesCount),
         todaySalesCents: Math.max(0, Math.round(counts.todaySalesCents)),
         customerCount: Math.max(0, counts.customerCount),
-        appVersion: `${APP_VERSION}-web`,
+        appVersion: `${isAdmin || resolveBusinessProfile(shop.businessType).mode === 'MANUFACTURING_ERP' ? ERP_APP_VERSION : APP_VERSION}-web`,
         deviceModel: detectDeviceLabel().slice(0, 120),
         createdAt: now,
         updatedAt: now,
@@ -1017,7 +1019,7 @@ export async function syncShopRegistryHeartbeat(
         salesCount: Math.max(0, counts.salesCount),
         todaySalesCents: Math.max(0, Math.round(counts.todaySalesCents)),
         customerCount: Math.max(0, counts.customerCount),
-        appVersion: `${APP_VERSION}-web`,
+        appVersion: `${isAdmin || resolveBusinessProfile(shop.businessType).mode === 'MANUFACTURING_ERP' ? ERP_APP_VERSION : APP_VERSION}-web`,
         deviceModel: detectDeviceLabel().slice(0, 120),
         updatedAt: safeUpdated,
       };

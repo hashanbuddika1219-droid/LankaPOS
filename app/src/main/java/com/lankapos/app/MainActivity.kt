@@ -262,7 +262,7 @@ private fun ZelvoRoot(vm: MainViewModel) {
 
         if (tab == 4 && moreRoute != MoreRoute.HUB) {
             BackHandler { moreRoute = MoreRoute.HUB }
-        } else if (!businessProfile.isTuitionMode && !businessProfile.isCompanyAttendanceMode && tab == 1 && !posScanMode) {
+        } else if (!businessProfile.isTuitionMode && !businessProfile.isCompanyAttendanceMode && !businessProfile.isManufacturingErpMode && tab == 1 && !posScanMode) {
             BackHandler { posScanMode = true }
         } else if (tab != 0) {
             BackHandler { tab = 0 }
@@ -292,6 +292,13 @@ private fun ZelvoRoot(vm: MainViewModel) {
 
         val terms = businessProfile.terminology
         val navItems = when {
+            businessProfile.isManufacturingErpMode -> listOf(
+                Triple("ERP", Icons.Filled.Factory, Icons.Outlined.Factory),
+                Triple("Menus", Icons.Filled.Tune, Icons.Outlined.Tune),
+                Triple("Modules", Icons.Filled.Inventory2, Icons.Outlined.Inventory2),
+                Triple("Audit", Icons.Filled.History, Icons.Outlined.History),
+                Triple(s.navMore, Icons.Filled.MoreHoriz, Icons.Outlined.MoreHoriz)
+            )
             businessProfile.isCompanyAttendanceMode -> listOf(
                 Triple(s.navDashboard, Icons.Filled.Home, Icons.Outlined.Home),
                 Triple(s.translateTerm(terms.navPrimary), Icons.Filled.FactCheck, Icons.Outlined.FactCheck),
@@ -374,7 +381,34 @@ private fun ZelvoRoot(vm: MainViewModel) {
             }
         ) { pad ->
             Box(Modifier.fillMaxSize().padding(pad)) {
-                when (tab) {
+                if (businessProfile.isManufacturingErpMode && tab in 0..3) {
+                    val erpSettings by vm.erpSettings.collectAsStateWithLifecycle()
+                    val erpMenus by vm.erpMenus.collectAsStateWithLifecycle()
+                    val erpModules by vm.erpModules.collectAsStateWithLifecycle()
+                    val erpAuditLogs by vm.erpAuditLogs.collectAsStateWithLifecycle()
+                    LaunchedEffect(curShop.id, currentUser?.uid) {
+                        vm.ensureErpInitializedForActiveShop()
+                    }
+                    ManufacturingErpRootScreen(
+                        shop = curShop,
+                        section = tab,
+                        settings = erpSettings,
+                        menus = erpMenus,
+                        modules = erpModules,
+                        auditLogs = erpAuditLogs,
+                        onSwitchSection = { tab = it },
+                        onSaveMenu = vm::saveErpMenu,
+                        onReorderMenus = vm::reorderErpMenus,
+                        onToggleMenuActive = vm::toggleErpMenuActive,
+                        onArchiveMenu = vm::archiveErpMenu,
+                        onRestoreMenu = vm::restoreErpMenu,
+                        onDeleteMenuPermanent = vm::deleteErpMenuPermanent,
+                        onClearSampleMenus = vm::clearErpSampleMenus,
+                        onAddOptionalSampleMenu = vm::addErpOptionalSampleMenu,
+                        onToggleModule = vm::toggleErpModule,
+                        onOpenBusinessProfiles = { navigateMore(MoreRoute.BUSINESSES) }
+                    )
+                } else when (tab) {
                     0 -> when {
                         businessProfile.isCompanyAttendanceMode -> CompanyAttendanceDashboardScreen(
                             shop = curShop,

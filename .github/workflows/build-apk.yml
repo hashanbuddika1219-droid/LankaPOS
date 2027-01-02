@@ -130,4 +130,4 @@ jobs:
           name: "ZELVO ${{ github.ref_name }}"
           files: release_assets/*
           generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-admin') }}
+          prerelease: ${{ contains(github.ref_name, '-admin') || contains(github.ref_name, '-erp') }}

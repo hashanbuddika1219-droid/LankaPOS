@@ -32,9 +32,13 @@ import androidx.room.RoomDatabase
         TuitionClassEntity::class,
         TuitionStudentEntity::class,
         TuitionAttendanceEntity::class,
-        TuitionFeePaymentEntity::class
+        TuitionFeePaymentEntity::class,
+        ErpSettingsEntity::class,
+        ErpMenuEntity::class,
+        ErpModuleEntity::class,
+        ErpAuditLogEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 abstract class LankaPosDatabase : RoomDatabase() {
@@ -50,6 +54,7 @@ abstract class LankaPosDatabase : RoomDatabase() {
     abstract fun expenseAndDrawerDao(): ExpenseAndDrawerDao
     abstract fun auditAndSyncDao(): AuditAndSyncDao
     abstract fun tuitionDao(): TuitionDao
+    abstract fun erpDao(): ErpDao
 
     companion object {
         @Volatile
@@ -195,6 +200,92 @@ abstract class LankaPosDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : androidx.room.migration.Migration(5, 6) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `erp_settings` (
+                        `shopId` TEXT NOT NULL,
+                        `companyLogoUrl` TEXT NOT NULL,
+                        `registrationDetails` TEXT NOT NULL,
+                        `currency` TEXT NOT NULL,
+                        `timeZone` TEXT NOT NULL,
+                        `dateFormat` TEXT NOT NULL,
+                        `language` TEXT NOT NULL,
+                        `measurementUnitsCsv` TEXT NOT NULL,
+                        `allowNegativeStock` INTEGER NOT NULL,
+                        `orderTypesCsv` TEXT NOT NULL,
+                        `orderStatusesCsv` TEXT NOT NULL,
+                        `productionStagesCsv` TEXT NOT NULL,
+                        `inventoryTypesCsv` TEXT NOT NULL,
+                        `dashboardWidgetsCsv` TEXT NOT NULL,
+                        `sampleInitialized` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`shopId`)
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `erp_menus` (
+                        `id` TEXT NOT NULL,
+                        `shopId` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `icon` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `displayOrder` INTEGER NOT NULL,
+                        `parentMenuId` TEXT NOT NULL,
+                        `moduleKey` TEXT NOT NULL,
+                        `allowedRoleIdsCsv` TEXT NOT NULL,
+                        `isActive` INTEGER NOT NULL,
+                        `isArchived` INTEGER NOT NULL,
+                        `isSample` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_erp_menus_shop_order` ON `erp_menus` (`shopId`, `displayOrder`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_erp_menus_shop_parent` ON `erp_menus` (`shopId`, `parentMenuId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `erp_modules` (
+                        `shopId` TEXT NOT NULL,
+                        `moduleKey` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `isEnabled` INTEGER NOT NULL,
+                        `configJson` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`shopId`, `moduleKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_erp_modules_shop` ON `erp_modules` (`shopId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `erp_audit_logs` (
+                        `id` TEXT NOT NULL,
+                        `shopId` TEXT NOT NULL,
+                        `actorUid` TEXT NOT NULL,
+                        `actorName` TEXT NOT NULL,
+                        `actorRole` TEXT NOT NULL,
+                        `action` TEXT NOT NULL,
+                        `entityType` TEXT NOT NULL,
+                        `entityId` TEXT NOT NULL,
+                        `summary` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_erp_audit_shop_time` ON `erp_audit_logs` (`shopId`, `createdAt`)")
+            }
+        }
+
         fun get(context: Context): LankaPosDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -203,7 +294,7 @@ abstract class LankaPosDatabase : RoomDatabase() {
                     "lankapos.db"
                 )
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }

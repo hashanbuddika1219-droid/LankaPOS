@@ -15,7 +15,7 @@ import {
   Trash2,
   RefreshCw,
 } from 'lucide-react';
-import { APP_VERSION } from '../firebase';
+import { APP_VERSION, ERP_APP_VERSION } from '../firebase';
 import type { GlobalAppConfigDoc, RegisteredShopDoc, SalesRepDoc } from '../types';
 import { formatDateTime, formatMoney, toCents } from '../utils';
 import { evaluateActivationCycle, thirtyDaysFrom } from '../activationCountdown';
@@ -102,9 +102,16 @@ export const AdminPanelView: React.FC<Props> = ({
   }, [globalConfig]);
 
   const now = Date.now();
-  const publicLatestVer = APP_VERSION.endsWith('-admin') ? '1.18.5' : APP_VERSION;
+  const publicLatestVer = APP_VERSION;
   const isLiveOnline = (s: RegisteredShopDoc) => s.isOnline && now - s.lastSeenAt <= 5 * 60 * 1000;
-  const isOutdated = (s: RegisteredShopDoc) => !s.appVersion || compareSemver(s.appVersion, publicLatestVer) < 0;
+  const isOutdated = (s: RegisteredShopDoc) => {
+    if (!s.appVersion) return true;
+    const isTargetErpOrAdmin =
+      s.email?.toLowerCase() === 'hashanbuddika1219@gmail.com' ||
+      resolveBusinessProfile(s.businessType).mode === 'MANUFACTURING_ERP';
+    const expectedVer = isTargetErpOrAdmin ? ERP_APP_VERSION : publicLatestVer;
+    return compareSemver(s.appVersion, expectedVer) < 0;
+  };
   const getCycle = (s: RegisteredShopDoc) =>
     evaluateActivationCycle({
       status: s.status,

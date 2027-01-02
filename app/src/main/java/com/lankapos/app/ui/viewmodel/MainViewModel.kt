@@ -29,6 +29,7 @@ import com.lankapos.app.core.PinCrypto
 import com.lankapos.app.core.PinLockoutPolicy
 import com.lankapos.app.core.TuitionHelpers
 import com.lankapos.app.data.CartLine
+import com.lankapos.app.data.ErpRepository
 import com.lankapos.app.data.cloud.CloudSyncState
 import com.lankapos.app.data.cloud.FirebaseBootstrap
 import com.lankapos.app.data.cloud.GlobalAppConfig
@@ -191,6 +192,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = app.preferences
     private val sync = app.syncEngine
     private val registry = app.registryManager
+    private val erpRepo = ErpRepository(app, db)
 
     private val checkoutGuard = AtomicBoolean(false)
     private var autoSyncJob: Job? = null
@@ -602,10 +604,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             val minVer = if (isSuperAdmin.value) "" else globalAppConfig.value.minAppVersion
+            val isTargetedErpChannel = isSuperAdmin.value ||
+                BusinessProfileCatalog.resolve(activeShop.value?.businessType).isManufacturingErpMode
             val result = AppUpdateManager.checkForUpdate(
                 minRequiredVersion = minVer,
                 context = app,
-                isAdminChannel = isSuperAdmin.value
+                isAdminChannel = isTargetedErpChannel
             )
             result.onSuccess { info ->
                 if (info == null) {
@@ -3300,5 +3304,136 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             productCount = stats.totalCount,
             weeklySalesCents = List(7) { labels[it] to dailySums[it] }
         )
+    }
+
+    // ==================== MANUFACTURING ERP & INVENTORY MANAGEMENT SYSTEM (MILESTONE 1) ====================
+
+    val erpSettings: StateFlow<ErpSettingsEntity?> = activeShopId
+        .flatMapLatest { erpRepo.observeSettings(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val erpMenus: StateFlow<List<ErpMenuEntity>> = activeShopId
+        .flatMapLatest { erpRepo.observeMenus(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val erpModules: StateFlow<List<ErpModuleEntity>> = activeShopId
+        .flatMapLatest { erpRepo.observeModules(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val erpAuditLogs: StateFlow<List<ErpAuditLogEntity>> = activeShopId
+        .flatMapLatest { erpRepo.observeAuditLogs(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private fun erpActorName(): String =
+        _currentUser.value?.label?.takeIf { it.isNotBlank() } ?: activeShop.value?.name.orEmpty().ifBlank { "Company Admin" }
+
+    fun ensureErpInitializedForActiveShop() {
+        val shop = activeShop.value ?: return
+        viewModelScope.launch {
+            runCatching { erpRepo.ensureInitialized(shop, erpActorName()) }
+        }
+    }
+
+    fun saveErpMenu(
+        existing: ErpMenuEntity?,
+        name: String,
+        icon: String,
+        description: String,
+        displayOrder: Int,
+        parentMenuId: String,
+        moduleKey: String,
+        allowedRoleIds: List<String>,
+        isActive: Boolean
+    ) {
+        val shopId = activeShopId.value
+        viewModelScope.launch {
+            runCatching {
+                erpRepo.saveMenu(
+                    shopId = shopId,
+                    existing = existing,
+                    name = name,
+                    icon = icon,
+                    description = description,
+                    displayOrder = displayOrder,
+                    parentMenuId = parentMenuId,
+                    moduleKey = moduleKey,
+                    allowedRoleIds = allowedRoleIds,
+                    isActive = isActive,
+                    actorName = erpActorName()
+                )
+            }.onSuccess {
+                notify(if (existing == null) "Added menu \"${it.name}\"" else "Updated menu \"${it.name}\"")
+            }.onFailure {
+                notify(it.message ?: "Unable to save menu")
+            }
+        }
+    }
+
+    fun reorderErpMenus(ordered: List<ErpMenuEntity>) {
+        val shopId = activeShopId.value
+        viewModelScope.launch {
+            runCatching { erpRepo.reorderMenus(shopId, ordered, erpActorName()) }
+                .onSuccess { notify("Menu order updated") }
+                .onFailure { notify(it.message ?: "Unable to reorder menus") }
+        }
+    }
+
+    fun toggleErpMenuActive(menu: ErpMenuEntity) {
+        viewModelScope.launch {
+            runCatching { erpRepo.toggleMenuActive(menu, erpActorName()) }
+                .onSuccess { notify("\"${menu.name}\" ${if (menu.isActive) "hidden" else "enabled"}") }
+                .onFailure { notify(it.message ?: "Unable to update menu") }
+        }
+    }
+
+    fun archiveErpMenu(menu: ErpMenuEntity) {
+        viewModelScope.launch {
+            runCatching { erpRepo.archiveMenu(menu, erpActorName()) }
+                .onSuccess { notify("Archived \"${menu.name}\" — restore anytime in Menu Manager") }
+                .onFailure { notify(it.message ?: "Unable to archive menu") }
+        }
+    }
+
+    fun restoreErpMenu(menu: ErpMenuEntity) {
+        viewModelScope.launch {
+            runCatching { erpRepo.restoreMenu(menu, erpActorName()) }
+                .onSuccess { notify("Restored menu \"${menu.name}\"") }
+                .onFailure { notify(it.message ?: "Unable to restore menu") }
+        }
+    }
+
+    fun deleteErpMenuPermanent(menu: ErpMenuEntity) {
+        viewModelScope.launch {
+            runCatching { erpRepo.permanentlyDeleteMenu(menu, erpActorName()) }
+                .onSuccess { notify("Deleted menu \"${menu.name}\" (business records preserved)") }
+                .onFailure { notify(it.message ?: "Unable to delete menu") }
+        }
+    }
+
+    fun clearErpSampleMenus() {
+        val shopId = activeShopId.value
+        viewModelScope.launch {
+            runCatching { erpRepo.clearAllSampleMenus(shopId, erpActorName()) }
+                .onSuccess { count -> notify("Cleared $count SAMPLE / DEMO menu item(s). Clean workspace ready.") }
+                .onFailure { notify(it.message ?: "Unable to clear sample data") }
+        }
+    }
+
+    fun addErpOptionalSampleMenu() {
+        val shopId = activeShopId.value
+        viewModelScope.launch {
+            runCatching { erpRepo.addOptionalSampleMenu(shopId, erpActorName()) }
+                .onSuccess { notify("Added optional removable SAMPLE / DEMO menu") }
+                .onFailure { notify(it.message ?: "Unable to add sample menu") }
+        }
+    }
+
+    fun toggleErpModule(moduleKey: String, enabled: Boolean) {
+        val shopId = activeShopId.value
+        viewModelScope.launch {
+            erpRepo.toggleModule(shopId, moduleKey, enabled, erpActorName())
+                .onSuccess { notify("${ErpModuleCatalog.metaFor(moduleKey).defaultName} ${if (enabled) "enabled" else "disabled"}") }
+                .onFailure { notify(it.message ?: "Unable to update module") }
+        }
     }
 }

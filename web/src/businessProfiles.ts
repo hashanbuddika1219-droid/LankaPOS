@@ -1,4 +1,4 @@
-export type BusinessWorkspaceMode = 'RETAIL' | 'TUITION' | 'COMPANY_ATTENDANCE';
+export type BusinessWorkspaceMode = 'RETAIL' | 'TUITION' | 'COMPANY_ATTENDANCE' | 'MANUFACTURING_ERP';
 
 export interface BusinessProfileOption {
   id: string;
@@ -31,6 +31,7 @@ export const BUSINESS_PROFILES: BusinessProfileOption[] = [
   { id: 'LAUNDRY', displayName: 'Laundry & Dry Cleaning', iconEmoji: '🧺', mode: 'RETAIL', group: 'Services', primaryAction: 'New Order' },
   { id: 'HOTEL', displayName: 'Hotel & Guest House', iconEmoji: '🏨', mode: 'RETAIL', group: 'Food & Hospitality', primaryAction: 'Room Bill' },
   { id: 'PET_SHOP', displayName: 'Pet Shop & Vet', iconEmoji: '🐾', mode: 'RETAIL', group: 'Retail & Shops', primaryAction: 'Start Billing' },
+  { id: 'MANUFACTURING_ERP', displayName: 'Manufacturing ERP & Inventory Management System', iconEmoji: '🏭', mode: 'MANUFACTURING_ERP', group: 'Manufacturing & ERP', primaryAction: '+ Add Menu' },
   { id: 'TUITION', displayName: 'Tuition Class / Academy', iconEmoji: '🎓', mode: 'TUITION', group: 'Education & Fitness', primaryAction: 'Mark Attendance' },
   { id: 'GYM', displayName: 'Gym & Fitness Center', iconEmoji: '🏋️', mode: 'TUITION', group: 'Education & Fitness', primaryAction: 'Member Check-In' },
   { id: 'COMPANY_ATTENDANCE', displayName: 'Company Attendance / HR', iconEmoji: '🏢', mode: 'COMPANY_ATTENDANCE', group: 'Company & HR', primaryAction: 'Mark Attendance' },
@@ -46,6 +47,9 @@ export function resolveBusinessProfile(businessType?: string | null): BusinessPr
     (p) => p.id.toLowerCase() === raw || p.displayName.toLowerCase() === raw
   );
   if (exact) return exact;
+  if (raw.includes('manufacturing') || raw.includes('erp')) {
+    return BUSINESS_PROFILES.find((p) => p.id === 'MANUFACTURING_ERP')!;
+  }
   if (raw.includes('company') || raw.includes('attendance') || raw.includes('hr') || raw.includes('factory') || raw.includes('workforce') || raw.includes('staff')) {
     return BUSINESS_PROFILES.find((p) => p.id === 'COMPANY_ATTENDANCE')!;
   }

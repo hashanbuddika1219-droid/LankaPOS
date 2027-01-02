@@ -17,7 +17,9 @@ class BusinessProfileAndTuitionTest {
         assertEquals("All business profile IDs must be unique", all.size, all.map { it.id }.distinct().size)
         all.forEach { p ->
             assertTrue("Display name blank for ${p.id}", p.displayName.isNotBlank())
-            assertTrue("Default categories empty for ${p.id}", p.defaultCategories.isNotEmpty())
+            if (!p.isManufacturingErpMode) {
+                assertTrue("Default categories empty for ${p.id}", p.defaultCategories.isNotEmpty())
+            }
             assertTrue("Default units empty for ${p.id}", p.defaultUnits.isNotEmpty())
             assertTrue("Invoice prefix blank for ${p.id}", p.defaultInvoicePrefix.isNotBlank())
         }

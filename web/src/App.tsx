@@ -119,6 +119,7 @@ import { PosView } from './components/PosView';
 import { InventoryView } from './components/InventoryView';
 import { BarcodePrintView } from './components/BarcodePrintView';
 import { AdminPanelView } from './components/AdminPanelView';
+import { ManufacturingErpWorkspace } from './components/ManufacturingErpWorkspace';
 import { PrinterSetupView } from './components/PrinterSetupView';
 import { ReceiptCustomizerView } from './components/ReceiptCustomizerView';
 import { BillsReturnsView } from './components/BillsReturnsView';
@@ -343,10 +344,12 @@ export function App() {
         if (!res.ok) return;
         const data = await res.json();
         let nextVer: string | null = null;
+        const isTargetedErpOrAdmin = isSuperAdmin || businessProfile.mode === 'MANUFACTURING_ERP';
+        const targetedRemoteVer = data?.erpVersion || data?.adminVersion;
         if (data?.version && data.version !== APP_VERSION) {
           nextVer = String(data.version);
-        } else if (isSuperAdmin && data?.adminVersion && data.adminVersion !== ADMIN_APP_VERSION) {
-          nextVer = String(data.adminVersion);
+        } else if (isTargetedErpOrAdmin && targetedRemoteVer && targetedRemoteVer !== ADMIN_APP_VERSION) {
+          nextVer = String(targetedRemoteVer);
         }
         if (nextVer) {
           setUpdateAvailable(nextVer);
@@ -371,7 +374,7 @@ export function App() {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [isSuperAdmin]);
+  }, [isSuperAdmin, businessProfile.mode]);
 
   // Auth listener
   useEffect(() => {
@@ -824,14 +827,27 @@ export function App() {
     setShowCustomerForm(true);
   };
 
-  const navItems: { id: NavTab; label: string; icon: React.ReactNode }[] = [
-    { id: 'dashboard', label: s.navDashboard, icon: <Home size={19} /> },
-    { id: 'pos', label: s.navPos, icon: <ShoppingBag size={19} /> },
-    { id: 'inventory', label: s.navInventory, icon: <Package size={19} /> },
-    { id: 'barcodes', label: s.navBarcodes, icon: <QrCode size={19} /> },
-    { id: 'customers', label: s.navCustomers, icon: <Users size={19} /> },
-    { id: 'more', label: s.navMore, icon: <MoreHorizontal size={19} /> },
-  ];
+  const isManufacturingErpMode = businessProfile.mode === 'MANUFACTURING_ERP';
+
+  useEffect(() => {
+    if (isManufacturingErpMode && tab !== 'dashboard' && tab !== 'more') {
+      setTab('dashboard');
+    }
+  }, [isManufacturingErpMode, tab]);
+
+  const navItems: { id: NavTab; label: string; icon: React.ReactNode }[] = isManufacturingErpMode
+    ? [
+        { id: 'dashboard', label: 'Manufacturing ERP', icon: <Building2 size={19} /> },
+        { id: 'more', label: 'Account & Settings', icon: <MoreHorizontal size={19} /> },
+      ]
+    : [
+        { id: 'dashboard', label: s.navDashboard, icon: <Home size={19} /> },
+        { id: 'pos', label: s.navPos, icon: <ShoppingBag size={19} /> },
+        { id: 'inventory', label: s.navInventory, icon: <Package size={19} /> },
+        { id: 'barcodes', label: s.navBarcodes, icon: <QrCode size={19} /> },
+        { id: 'customers', label: s.navCustomers, icon: <Users size={19} /> },
+        { id: 'more', label: s.navMore, icon: <MoreHorizontal size={19} /> },
+      ];
 
   // Real-time Admin Enforcement Gate (NEVER blocks the Owner Super Admin!)
   const blockedMode = useMemo(() => {
@@ -1129,23 +1145,25 @@ export function App() {
           </div>
 
           <div className="row" style={{ gap: 8, flexShrink: 0 }}>
-            <button
-              type="button"
-              className="exec-pill"
-              onClick={() => openMore('printer')}
-              title="Printer Setup"
-            >
-              <Printer size={13} color={livePrinter.status === 'connected' ? 'var(--emerald)' : 'var(--blue)'} />
-              <span>
-                {livePrinter.status === 'connected'
-                  ? livePrinter.label.slice(0, 14)
-                  : printerWorkMode === 'LABEL'
-                    ? 'Label (TSPL)'
-                    : 'Printer'}
-              </span>
-            </button>
+            {!isManufacturingErpMode && (
+              <button
+                type="button"
+                className="exec-pill"
+                onClick={() => openMore('printer')}
+                title="Printer Setup"
+              >
+                <Printer size={13} color={livePrinter.status === 'connected' ? 'var(--emerald)' : 'var(--blue)'} />
+                <span>
+                  {livePrinter.status === 'connected'
+                    ? livePrinter.label.slice(0, 14)
+                    : printerWorkMode === 'LABEL'
+                      ? 'Label (TSPL)'
+                      : 'Printer'}
+                </span>
+              </button>
+            )}
 
-            {tab !== 'pos' && (
+            {!isManufacturingErpMode && tab !== 'pos' && (
               <button type="button" className="btn btn-primary btn-sm" onClick={() => setTab('pos')}>
                 <ShoppingBag size={14} /> {s.startBilling}
               </button>
@@ -1251,8 +1269,32 @@ export function App() {
           </div>
         )}
 
-        {/* TAB 1: DASHBOARD */}
-        {tab === 'dashboard' && (
+        {/* MANUFACTURING ERP WORKSPACE (Dedicated Universal Multi-Company SaaS Workspace) */}
+        {tab === 'dashboard' && isManufacturingErpMode && (
+          user ? (
+            <ManufacturingErpWorkspace
+              uid={user.uid}
+              shop={shop}
+              actorName={user.displayName || user.email || shop.name}
+              onNotify={notify}
+              onOpenShopSettings={() => openMore('settings')}
+            />
+          ) : (
+            <div className="card col" style={{ padding: 32, alignItems: 'center', textAlign: 'center', gap: 12 }}>
+              <Building2 size={32} color="var(--blue)" />
+              <div style={{ fontWeight: 900, fontSize: 18 }}>Sign In Required for Manufacturing ERP</div>
+              <div style={{ fontSize: 13.5, color: 'var(--text-muted)', maxWidth: 440 }}>
+                Strict multi-tenant data isolation requires an authenticated company account before accessing Manufacturing ERP records.
+              </div>
+              <button className="btn btn-primary" onClick={() => setShowLoginGate(true)}>
+                <LogIn size={16} /> Sign In / Register Company
+              </button>
+            </div>
+          )
+        )}
+
+        {/* TAB 1: DASHBOARD (Retail / Tuition / Company Attendance) */}
+        {tab === 'dashboard' && !isManufacturingErpMode && (
           <div className="col" style={{ gap: 14 }}>
             {/* Mobile-only Executive 2-Row Top Header (Desktop uses sticky desktop-topbar) */}
             <div className="col mobile-only-header" style={{ gap: 10 }}>

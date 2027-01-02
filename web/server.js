@@ -61,8 +61,10 @@ app.get('/api/version', (_req, res) => {
   res.json({
     version: appVersion,
     adminVersion: androidAdminRelease?.version || appVersion,
+    erpVersion: androidAdminRelease?.version || appVersion,
     app: 'ZELVO',
     versionCode: androidRelease.versionCode,
+    erpVersionCode: androidAdminRelease?.versionCode || androidRelease.versionCode,
   });
 });
 
@@ -72,8 +74,12 @@ app.get('/api/android-release', (_req, res) => {
   res.json(androidRelease);
 });
 
-// Dedicated Super-Admin-Only Android Auto-Update manifest (used exclusively by hashanbuddika1219@gmail.com)
+// Dedicated Super-Admin & Manufacturing-ERP Android Auto-Update manifest
 app.get('/api/android-release-admin', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.json(androidAdminRelease || androidRelease);
+});
+app.get('/api/android-release-erp', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.json(androidAdminRelease || androidRelease);
 });

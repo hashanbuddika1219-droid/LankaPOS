@@ -76,6 +76,14 @@ rules_version = '2';
 //   - Financial/audit subcollections (`sales`, `returns`,
 //     `stockTransfers`, `cashDrawerEntries`, `purchases`, `auditLogs`)
 //     disallow deletes; `auditLogs` is strictly append-only.
+//   - Manufacturing ERP & Inventory Management System (Milestone 1)
+//     subcollections (`erpSettings`, `erpMenus`, `erpModules`,
+//     `erpAuditLogs`) live strictly inside `/users/{uid}/shops/{shopId}`
+//     and enforce `isShopOwner(uid)` tenant isolation (no cross-tenant
+//     Super Admin access). `erpSettings` and `erpModules` disallow
+//     deletes; `erpAuditLogs` is strictly append-only. `erpMenus.allowedRoleIds`
+//     and `erpAuditLogs.actorRole` are local UI/audit metadata only and
+//     grant NO Firestore authority.
 //   - Before deploying broadly, review, test with the Firestore Rules
 //     Emulator, and harden further if multi-user staff accounts or
 //     Cloud Functions are introduced.
@@ -215,6 +223,72 @@ rules_version = '2';
 //   - staff/{staffId}
 //   - auditLogs/{logId}  [append-only]
 //   - returns/{returnId}
+//
+// Manufacturing ERP & Inventory Management System (Milestone 1) Subcollections:
+//
+// Path: /users/{uid}/shops/{shopId}/erpSettings/{settingsId}  [NO DELETE]
+//   Exact fields (18):
+//   - id: string (required, 1..64, == settingsId, immutable)
+//   - shopId: string (required, 1..128, == shopId, immutable)
+//   - ownerUid: string (required, 1..128, == uid, immutable)
+//   - companyLogoUrl: string (required, 0..500)
+//   - registrationDetails: string (required, 0..200)
+//   - currency: string (required, 1..10)
+//   - timeZone: string (required, 1..64)
+//   - dateFormat: string (required, 1..32)
+//   - language: string (required, 1..16)
+//   - measurementUnits: list<string> (required, size 0..50, joined <= 1500 chars)
+//   - allowNegativeStock: bool (required)
+//   - orderTypes: list<string> (required, size 0..30, joined <= 1500 chars)
+//   - orderStatuses: list<string> (required, size 0..30, joined <= 1500 chars)
+//   - productionStages: list<string> (required, size 0..30, joined <= 2000 chars)
+//   - inventoryTypes: list<string> (required, size 0..30, joined <= 1500 chars)
+//   - dashboardWidgets: list<string> (required, size 0..30, joined <= 1500 chars)
+//   - sampleInitialized: bool (required)
+//   - updatedAt: int (required, epoch millis 0..9999999999999)
+//
+// Path: /users/{uid}/shops/{shopId}/erpMenus/{menuId}
+//   Exact fields (15):
+//   - id: string (required, 1..128, == menuId, immutable)
+//   - shopId: string (required, 1..128, == shopId, immutable)
+//   - ownerUid: string (required, 1..128, == uid, immutable)
+//   - name: string (required, 1..100)
+//   - icon: string (required, 1..64)
+//   - description: string (required, 0..300)
+//   - displayOrder: int (required, 0..100000)
+//   - parentMenuId: string (required, 0..128, != menuId)
+//   - moduleKey: string (required, 1..64)
+//   - allowedRoleIds: list<string> (required, size 0..50, joined <= 3000 chars; UI metadata only)
+//   - isActive: bool (required)
+//   - isArchived: bool (required)
+//   - isSample: bool (required)
+//   - createdAt: int (required, epoch millis 0..9999999999999, immutable)
+//   - updatedAt: int (required, epoch millis >= createdAt)
+//
+// Path: /users/{uid}/shops/{shopId}/erpModules/{moduleId}  [NO DELETE]
+//   Exact fields (8):
+//   - id: string (required, 1..64, == moduleId, immutable)
+//   - shopId: string (required, 1..128, == shopId, immutable)
+//   - ownerUid: string (required, 1..128, == uid, immutable)
+//   - moduleKey: string (required, 1..64, == moduleId, immutable)
+//   - displayName: string (required, 1..100)
+//   - isEnabled: bool (required)
+//   - configJson: string (required, 0..4000)
+//   - updatedAt: int (required, epoch millis 0..9999999999999)
+//
+// Path: /users/{uid}/shops/{shopId}/erpAuditLogs/{logId}  [APPEND-ONLY]
+//   Exact fields (11):
+//   - id: string (required, 1..128, == logId)
+//   - shopId: string (required, 1..128, == shopId)
+//   - ownerUid: string (required, 1..128, == uid)
+//   - actorUid: string (required, 1..128, == uid)
+//   - actorName: string (required, 0..120)
+//   - actorRole: string (required, 0..80)
+//   - action: string (required, 1..64)
+//   - entityType: string (required, 1..64)
+//   - entityId: string (required, 0..128)
+//   - summary: string (required, 0..500)
+//   - createdAt: int (required, epoch millis 0..9999999999999)
 //
 // Path: /registered_shops/{uid}  [ZELVO Shop Registry & Live Telemetry]
 //   Required base fields (26):
@@ -447,8 +521,23 @@ service cloud.firestore {
       );
     }
 
+    // Strict tenant-owner check combining Firebase Auth UID ownership and
+    // server-side cloud access controls (even Super Admin cannot cross tenants).
+    function isShopOwner(uid) {
+      return isOwner(uid) && isShopCloudAccessAllowed(uid);
+    }
+
     function isBoundedInt(val, minVal, maxVal) {
       return val is int && val >= minVal && val <= maxVal;
+    }
+
+    // Validates a bounded list of scalar string items: enforces max item count,
+    // rejects nested maps/lists (via CEL join()), and caps total joined character
+    // length to prevent oversized-element DoS payloads.
+    function isBoundedStringList(val, maxItems, maxJoinedLen) {
+      return val is list &&
+        val.size() <= maxItems &&
+        val.join(',').size() <= maxJoinedLen;
     }
 
     // Authenticated user has a verified non-empty email claim.
@@ -968,6 +1057,109 @@ service cloud.firestore {
         isEpochMillis(data.createdAt);
     }
 
+    // --- Manufacturing ERP & Inventory Management System (Milestone 1) ---
+
+    function isValidErpSettings(data, uid, shopId, settingsId) {
+      return hasExactFields(data, [
+          'id', 'shopId', 'ownerUid', 'companyLogoUrl', 'registrationDetails',
+          'currency', 'timeZone', 'dateFormat', 'language',
+          'measurementUnits', 'allowNegativeStock', 'orderTypes',
+          'orderStatuses', 'productionStages', 'inventoryTypes',
+          'dashboardWidgets', 'sampleInitialized', 'updatedAt'
+        ]) &&
+        data.id == settingsId &&
+        isBoundedString(data.id, 1, 64) &&
+        data.shopId == shopId &&
+        isBoundedString(data.shopId, 1, 128) &&
+        data.ownerUid == uid &&
+        isBoundedString(data.ownerUid, 1, 128) &&
+        isBoundedString(data.companyLogoUrl, 0, 500) &&
+        isBoundedString(data.registrationDetails, 0, 200) &&
+        isBoundedString(data.currency, 1, 10) &&
+        isBoundedString(data.timeZone, 1, 64) &&
+        isBoundedString(data.dateFormat, 1, 32) &&
+        isBoundedString(data.language, 1, 16) &&
+        isBoundedStringList(data.measurementUnits, 50, 1500) &&
+        data.allowNegativeStock is bool &&
+        isBoundedStringList(data.orderTypes, 30, 1500) &&
+        isBoundedStringList(data.orderStatuses, 30, 1500) &&
+        isBoundedStringList(data.productionStages, 30, 2000) &&
+        isBoundedStringList(data.inventoryTypes, 30, 1500) &&
+        isBoundedStringList(data.dashboardWidgets, 30, 1500) &&
+        data.sampleInitialized is bool &&
+        isEpochMillis(data.updatedAt);
+    }
+
+    // `allowedRoleIds` is local ERP UI role metadata only and grants NO Firestore authority.
+    function isValidErpMenu(data, uid, shopId, menuId) {
+      return hasExactFields(data, [
+          'id', 'shopId', 'ownerUid', 'name', 'icon', 'description',
+          'displayOrder', 'parentMenuId', 'moduleKey', 'allowedRoleIds',
+          'isActive', 'isArchived', 'isSample', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == menuId &&
+        isBoundedString(data.id, 1, 128) &&
+        data.shopId == shopId &&
+        isBoundedString(data.shopId, 1, 128) &&
+        data.ownerUid == uid &&
+        isBoundedString(data.ownerUid, 1, 128) &&
+        isBoundedString(data.name, 1, 100) &&
+        isBoundedString(data.icon, 1, 64) &&
+        isBoundedString(data.description, 0, 300) &&
+        isBoundedInt(data.displayOrder, 0, 100000) &&
+        isBoundedString(data.parentMenuId, 0, 128) &&
+        data.parentMenuId != menuId &&
+        isBoundedString(data.moduleKey, 1, 64) &&
+        isBoundedStringList(data.allowedRoleIds, 50, 3000) &&
+        data.isActive is bool &&
+        data.isArchived is bool &&
+        data.isSample is bool &&
+        isEpochMillis(data.createdAt) &&
+        isEpochMillis(data.updatedAt) &&
+        data.updatedAt >= data.createdAt;
+    }
+
+    function isValidErpModule(data, uid, shopId, moduleId) {
+      return hasExactFields(data, [
+          'id', 'shopId', 'ownerUid', 'moduleKey', 'displayName',
+          'isEnabled', 'configJson', 'updatedAt'
+        ]) &&
+        data.id == moduleId &&
+        isBoundedString(data.id, 1, 64) &&
+        data.shopId == shopId &&
+        isBoundedString(data.shopId, 1, 128) &&
+        data.ownerUid == uid &&
+        isBoundedString(data.ownerUid, 1, 128) &&
+        data.moduleKey == moduleId &&
+        isBoundedString(data.moduleKey, 1, 64) &&
+        isBoundedString(data.displayName, 1, 100) &&
+        data.isEnabled is bool &&
+        isBoundedString(data.configJson, 0, 4000) &&
+        isEpochMillis(data.updatedAt);
+    }
+
+    function isValidErpAuditLog(data, uid, shopId, logId) {
+      return hasExactFields(data, [
+          'id', 'shopId', 'ownerUid', 'actorUid', 'actorName', 'actorRole',
+          'action', 'entityType', 'entityId', 'summary', 'createdAt'
+        ]) &&
+        data.id == logId &&
+        isBoundedString(data.id, 1, 128) &&
+        data.shopId == shopId &&
+        isBoundedString(data.shopId, 1, 128) &&
+        data.ownerUid == uid &&
+        isBoundedString(data.ownerUid, 1, 128) &&
+        data.actorUid == uid &&
+        isBoundedString(data.actorUid, 1, 128) &&
+        isBoundedString(data.actorName, 0, 120) &&
+        isBoundedString(data.actorRole, 0, 80) &&
+        isBoundedString(data.action, 1, 64) &&
+        isBoundedString(data.entityType, 1, 64) &&
+        isBoundedString(data.entityId, 0, 128) &&
+        isBoundedString(data.summary, 0, 500) &&
+        isEpochMillis(data.createdAt);
+    }
+
     function isValidRegisteredShop(data, uid) {
       // Uses single `hasOnly(28)` + `size() >= 26` + unconditional dereference of all
       // 26 required fields (including `'expiresAt' in data`) and direct inline type/size
@@ -1248,6 +1440,48 @@ service cloud.firestore {
           areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid', 'createdAt']) &&
           isValidReturn(request.resource.data, uid, shopId, returnId);
         allow delete: if false;
+      }
+
+      // --- Manufacturing ERP & Inventory Management System (Milestone 1) ---
+
+      match /erpSettings/{settingsId} {
+        allow read: if isShopOwner(uid);
+        allow create: if isShopOwner(uid) &&
+          isValidErpSettings(request.resource.data, uid, shopId, settingsId);
+        allow update: if isShopOwner(uid) &&
+          areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid']) &&
+          isValidErpSettings(request.resource.data, uid, shopId, settingsId);
+        // Protect essential company configuration from deletion.
+        allow delete: if false;
+      }
+
+      match /erpMenus/{menuId} {
+        allow read: if isShopOwner(uid);
+        allow create: if isShopOwner(uid) &&
+          isValidErpMenu(request.resource.data, uid, shopId, menuId);
+        allow update: if isShopOwner(uid) &&
+          areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid', 'createdAt']) &&
+          isValidErpMenu(request.resource.data, uid, shopId, menuId);
+        allow delete: if isShopOwner(uid);
+      }
+
+      match /erpModules/{moduleId} {
+        allow read: if isShopOwner(uid);
+        allow create: if isShopOwner(uid) &&
+          isValidErpModule(request.resource.data, uid, shopId, moduleId);
+        allow update: if isShopOwner(uid) &&
+          areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid', 'moduleKey']) &&
+          isValidErpModule(request.resource.data, uid, shopId, moduleId);
+        // Disable modules via isEnabled=false; never delete registry/config records.
+        allow delete: if false;
+      }
+
+      match /erpAuditLogs/{logId} {
+        allow read: if isShopOwner(uid);
+        allow create: if isShopOwner(uid) &&
+          isValidErpAuditLog(request.resource.data, uid, shopId, logId);
+        // Strictly append-only ERP audit trail.
+        allow update, delete: if false;
       }
     }
 

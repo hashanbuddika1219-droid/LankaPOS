@@ -8,6 +8,7 @@ enum class BusinessWorkspaceMode {
     FOOD_BEVERAGE,
     TUITION_EDUCATION,
     COMPANY_ATTENDANCE,
+    MANUFACTURING_ERP,
     SERVICES,
     HEALTHCARE,
     HOSPITALITY
@@ -61,6 +62,7 @@ data class BusinessTypeProfile(
 ) {
     val isTuitionMode: Boolean get() = mode == BusinessWorkspaceMode.TUITION_EDUCATION
     val isCompanyAttendanceMode: Boolean get() = mode == BusinessWorkspaceMode.COMPANY_ATTENDANCE
+    val isManufacturingErpMode: Boolean get() = mode == BusinessWorkspaceMode.MANUFACTURING_ERP
 }
 
 /**
@@ -145,6 +147,30 @@ object BusinessProfileCatalog {
         showStockAlerts = false,
         trackPhysicalStock = false,
         showBarcodeSystem = false,
+        showPosBilling = false,
+        showCashDrawer = false,
+        showReceiptPrinter = false
+    )
+
+    private val MANUFACTURING_ERP_TERMS = BusinessTerminology(
+        navHome = "ERP",
+        navPrimary = "Menus",
+        navCatalog = "Modules",
+        navPeople = "Audit",
+        navMore = "More",
+        primaryActionLabel = "+ Add Menu",
+        secondaryActionLabel = "Modules",
+        itemSingular = "Item",
+        itemPlural = "Inventory",
+        partySingular = "Partner",
+        partyPlural = "Partners",
+        billsLabel = "Orders",
+        barcodeMenuLabel = "Barcode / QR",
+        showSuppliers = true,
+        showBatchesExpiry = true,
+        showStockAlerts = true,
+        trackPhysicalStock = true,
+        showBarcodeSystem = true,
         showPosBilling = false,
         showCashDrawer = false,
         showReceiptPrinter = false
@@ -601,6 +627,31 @@ object BusinessProfileCatalog {
             terminology = TUITION_TERMS
         ),
 
+        // ==================== MANUFACTURING ERP & INVENTORY MANAGEMENT SYSTEM (UNIVERSAL MULTI-COMPANY SAAS) ====================
+        BusinessTypeProfile(
+            id = "MANUFACTURING_ERP",
+            displayName = "Manufacturing ERP & Inventory Management System",
+            group = "Manufacturing & ERP",
+            subtitle = "Universal Multi-Company Customizable ERP, Dynamic Menus & Inventory",
+            iconEmoji = "🏭",
+            mode = BusinessWorkspaceMode.MANUFACTURING_ERP,
+            defaultCategories = emptyList(),
+            defaultUnits = listOf("pcs", "kg", "g", "L", "ml", "m", "cm", "box", "roll", "set", "ton"),
+            defaultInvoicePrefix = "JOB",
+            defaultReceiptFooter = "Manufacturing ERP Document",
+            keywords = listOf(
+                "manufacturing erp & inventory management system",
+                "manufacturing erp",
+                "manufacturing",
+                "erp",
+                "inventory management system",
+                "production erp",
+                "factory erp"
+            ),
+            featureSummary = "Universal customizable Manufacturing ERP & Inventory platform: clean Dynamic Menu Manager (+ Add Menu), 19 configurable ERP modules, strict multi-tenant security, and append-only audit trail.",
+            terminology = MANUFACTURING_ERP_TERMS
+        ),
+
         // ==================== COMPANY & WORKFORCE ATTENDANCE (DEDICATED CLEAN MODE — NO BARCODE/POS!) ====================
         BusinessTypeProfile(
             id = "COMPANY_ATTENDANCE",
@@ -638,7 +689,7 @@ object BusinessProfileCatalog {
             defaultUnits = listOf("shift", "hr", "day", "month"),
             defaultInvoicePrefix = "FAC",
             defaultReceiptFooter = "Factory Shift Attendance & OT Register",
-            keywords = listOf("factory", "garment", "manufacturing", "plant", "shift roster", "කර්මාන්තශාලා", "ගාමන්ට්"),
+            keywords = listOf("factory attendance", "garment attendance", "garment", "shift roster", "කර්මාන්තශාලා", "ගාමන්ට්"),
             featureSummary = "Production line & shift attendance without barcode clutter: Mark All Present, Half-Day, Leave, OT hours tracking & Excel payroll export.",
             terminology = COMPANY_ATTENDANCE_TERMS.copy(
                 navCatalog = "Shifts",

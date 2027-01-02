@@ -296,14 +296,14 @@ fun OwnerAdminPanelScreen(
     var deleteRepTarget by remember { mutableStateOf<SalesRepInfo?>(null) }
 
     val latestVer = com.lankapos.app.BuildConfig.VERSION_NAME
-    // When running an admin-only release (e.g. 1.18.6-admin), compare customer shops against the latest public version (1.18.5).
-    val publicLatestVer = remember(latestVer) {
-        if (latestVer.endsWith("-admin", ignoreCase = true)) "1.18.5" else latestVer
-    }
+    val publicLatestVer = com.lankapos.app.BuildConfig.PUBLIC_APP_VERSION
     fun isShopOutdated(sh: RegisteredShopInfo): Boolean {
         val v = sh.appVersion.trim()
         if (v.isBlank()) return true
-        return com.lankapos.app.core.AppUpdateUtils.compareVersions(v, publicLatestVer) < 0
+        val isTargetErpOrAdmin = OwnerAdminConfig.isSuperAdminEmail(sh.email) ||
+            com.lankapos.app.core.BusinessProfileCatalog.resolve(sh.businessType).isManufacturingErpMode
+        val expectedVer = if (isTargetErpOrAdmin) latestVer else publicLatestVer
+        return com.lankapos.app.core.AppUpdateUtils.compareVersions(v, expectedVer) < 0
     }
     fun isShopUnused(sh: RegisteredShopInfo): Boolean {
         if (OwnerAdminConfig.isSuperAdminEmail(sh.email)) return false

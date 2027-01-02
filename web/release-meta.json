@@ -8,12 +8,13 @@
   "notes": "v1.18.11: Fast Bulk Quantity (1–100+ in 2 taps) & Per-Item Discount (% Off, LKR Total, or LKR/unit) directly from POS Catalog tiles & Active Order rows on Android & Web/Desktop (100% zero data loss).",
   "adminRelease": {
     "app": "ZELVO",
-    "version": "1.18.11",
-    "versionCode": 45,
-    "adminOnly": false,
-    "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.18.11/ZELVO.apk",
-    "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/latest/download/ZELVO.apk",
-    "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.18.11",
-    "notes": "v1.18.11: Fast Bulk Quantity (1–100+ in 2 taps) & Per-Item Discount (% Off, LKR Total, or LKR/unit) on Android APK & Web/Desktop (100% zero data loss)."
+    "version": "1.19.0-erp1",
+    "versionCode": 46,
+    "adminOnly": true,
+    "targetBusinessModes": ["MANUFACTURING_ERP"],
+    "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.19.0-erp1/ZELVO.apk",
+    "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.19.0-erp1/ZELVO.apk",
+    "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.19.0-erp1",
+    "notes": "v1.19.0-erp1 (Admin & Manufacturing ERP Milestone 1): Universal Manufacturing ERP & Inventory Management System Business Type, strict Multi-Tenant Firestore Security Rules, clean Dynamic Menu Manager (+ ADD MENU, Submenus, Archive & Restore), 19-Module Switcher, Removable SAMPLE / DEMO, and Append-Only Audit Trail."
   }
 }
