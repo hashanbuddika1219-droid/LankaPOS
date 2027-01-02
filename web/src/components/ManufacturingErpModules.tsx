@@ -94,6 +94,107 @@ function downloadCsvFile(filename: string, headers: string[], rows: (string | nu
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+const STANDARD_MEASUREMENT_UNITS = [
+  'pcs',
+  'kg',
+  'g',
+  'mg',
+  'ton',
+  'L',
+  'ml',
+  'm',
+  'cm',
+  'mm',
+  'ft',
+  'box',
+  'carton',
+  'pack',
+  'bag',
+  'roll',
+  'sheet',
+  'bundle',
+  'bottle',
+  'jar',
+  'drum',
+  'tray',
+  'set',
+  'pair',
+  'dozen',
+  'pallet',
+  'unit',
+] as const;
+
+const UnitSelect: React.FC<{
+  value: string;
+  onChange: (next: string) => void;
+  companyUnits?: string[] | null;
+}> = ({ value, onChange, companyUnits }) => {
+  const options = useMemo(() => {
+    const merged: string[] = [];
+    const seen = new Set<string>();
+    const add = (raw: string) => {
+      const clean = raw.trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(clean);
+      }
+    };
+    (companyUnits || []).forEach(add);
+    STANDARD_MEASUREMENT_UNITS.forEach(add);
+    if (value && !seen.has(value.trim().toLowerCase())) {
+      add(value);
+    }
+    return merged;
+  }, [companyUnits, value]);
+
+  const [customMode, setCustomMode] = useState(false);
+
+  if (customMode) {
+    return (
+      <div className="row" style={{ gap: 4 }}>
+        <input
+          className="input"
+          autoFocus
+          placeholder="Custom unit..."
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        <button
+          type="button"
+          className="btn btn-outline btn-sm"
+          title="Back to unit list"
+          onClick={() => setCustomMode(false)}
+        >
+          ✓
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <select
+      className="input"
+      value={value}
+      onChange={(e) => {
+        if (e.target.value === '__CUSTOM__') {
+          setCustomMode(true);
+        } else {
+          onChange(e.target.value);
+        }
+      }}
+    >
+      {options.map((u) => (
+        <option key={u} value={u}>
+          {u}
+        </option>
+      ))}
+      <option value="__CUSTOM__">+ Custom unit...</option>
+    </select>
+  );
+};
+
 export const ManufacturingErpModuleRenderer: React.FC<ErpModuleViewProps> = (props) => {
   const { moduleKey } = props;
   if (
@@ -808,7 +909,7 @@ const JobOrdersAndWorkflowModule: React.FC<ErpModuleViewProps> = ({
 
               <div>
                 <label className="label">Unit</label>
-                <input className="input" value={lineUnit} onChange={(e) => setLineUnit(e.target.value)} />
+                <UnitSelect value={lineUnit} onChange={setLineUnit} companyUnits={settings?.measurementUnits} />
               </div>
               <div>
                 <label className="label">Allowance % (0% / 2%)</label>
@@ -984,7 +1085,7 @@ const JobOrdersAndWorkflowModule: React.FC<ErpModuleViewProps> = ({
             </div>
             <div>
               <label className="label">Unit</label>
-              <input className="input" value={unit} onChange={(e) => setUnit(e.target.value)} />
+              <UnitSelect value={unit} onChange={setUnit} companyUnits={settings?.measurementUnits} />
             </div>
             <div>
               <label className="label">Allowed Extra % (0% / 2%)</label>
@@ -1318,7 +1419,7 @@ const InventoryAndWarehouseModule: React.FC<ErpModuleViewProps> = ({
             <select className="input" value={itemType} onChange={(e) => setItemType(e.target.value)}>
               {ERP_INVENTORY_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
             </select>
-            <input className="input" placeholder="Unit (kg, pcs, roll...)" value={unit} onChange={(e) => setUnit(e.target.value)} />
+            <UnitSelect value={unit} onChange={setUnit} companyUnits={settings?.measurementUnits} />
             <select className="input" value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
               <option value="">-- Warehouse --</option>
               {warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
@@ -1551,6 +1652,7 @@ const SuppliersAndPurchasingModule: React.FC<ErpModuleViewProps> = ({
   const [poSupplier, setPoSupplier] = useState('');
   const [poItemId, setPoItemId] = useState('');
   const [poItemName, setPoItemName] = useState('');
+  const [poUnit, setPoUnit] = useState(settings?.measurementUnits?.[0] || 'pcs');
   const [poQty, setPoQty] = useState('');
   const [poCost, setPoCost] = useState('');
   const [poDate, setPoDate] = useState(todayIsoDate());
@@ -1596,7 +1698,7 @@ const SuppliersAndPurchasingModule: React.FC<ErpModuleViewProps> = ({
               itemName: poItemName || it?.name || '',
               eventDate: poDate,
               qty: parseFloat(poQty) || 0,
-              unit: it?.unit || 'pcs',
+              unit: poUnit || it?.unit || 'pcs',
               unitCostCents: toCents(poCost),
               remarks: `Supplier: ${poSupplier || 'Direct'}`,
               syncWarehouseStock: Boolean(poReceiveNow && it),
@@ -1623,14 +1725,18 @@ const SuppliersAndPurchasingModule: React.FC<ErpModuleViewProps> = ({
             onChange={(e) => {
               setPoItemId(e.target.value);
               const f = items.find((x) => x.id === e.target.value);
-              if (f) setPoItemName(f.name);
+              if (f) {
+                setPoItemName(f.name);
+                if (f.unit) setPoUnit(f.unit);
+              }
             }}
           >
             <option value="">-- Inventory Item --</option>
-            {items.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+            {items.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.unit})</option>)}
           </select>
           <input className="input" required placeholder="Item Name *" value={poItemName} onChange={(e) => setPoItemName(e.target.value)} />
           <input className="input tnum" type="number" step="0.01" required placeholder="Qty *" value={poQty} onChange={(e) => setPoQty(e.target.value)} />
+          <UnitSelect value={poUnit} onChange={setPoUnit} companyUnits={settings?.measurementUnits} />
           <input className="input tnum" type="number" step="0.01" placeholder={`Unit Cost (${cur})`} value={poCost} onChange={(e) => setPoCost(e.target.value)} />
           <input className="input" type="date" required value={poDate} onChange={(e) => setPoDate(e.target.value)} />
         </div>

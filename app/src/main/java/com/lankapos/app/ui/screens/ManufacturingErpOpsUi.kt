@@ -65,6 +65,45 @@ data class ErpOpsCallbacks(
 
 private fun todayDateIso(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
+private val STANDARD_ERP_UNITS = listOf(
+    "pcs", "kg", "g", "mg", "ton",
+    "L", "ml",
+    "m", "cm", "mm", "ft",
+    "box", "carton", "pack", "bag", "roll", "sheet", "bundle", "bottle", "jar", "drum", "tray",
+    "set", "pair", "dozen", "pallet", "unit"
+)
+
+@Composable
+private fun ErpUnitDropdown(
+    value: String,
+    onValueChange: (String) -> Unit,
+    companyUnitsCsv: String?,
+    label: String = "Unit",
+    modifier: Modifier = Modifier
+) {
+    val options = remember(companyUnitsCsv, value) {
+        val merged = linkedMapOf<String, String>()
+        fun addUnit(raw: String) {
+            val clean = raw.trim()
+            if (clean.isNotBlank()) {
+                merged.putIfAbsent(clean.lowercase(Locale.US), clean)
+            }
+        }
+        companyUnitsCsv?.split(",")?.forEach(::addUnit)
+        STANDARD_ERP_UNITS.forEach(::addUnit)
+        if (value.isNotBlank()) addUnit(value)
+        merged.values.map { PosDropdownOption(it, it) }
+    }
+    PosDropdownField(
+        label = label,
+        selectedLabel = value.ifBlank { "pcs" },
+        options = options,
+        allowCustom = true,
+        onSelect = { onValueChange(it.value) },
+        modifier = modifier
+    )
+}
+
 @Composable
 fun ManufacturingErpLiveModuleBody(
     shop: ShopEntity,
@@ -86,7 +125,7 @@ fun ManufacturingErpLiveModuleBody(
         "quality_control" ->
             ErpQualityAndroidView(jobOrders, jobLines, ops)
         "suppliers", "purchases" ->
-            ErpSuppliersAndPoAndroidView(cur, setupRecords, items, jobLines, ops)
+            ErpSuppliersAndPoAndroidView(cur, settings, setupRecords, items, jobLines, ops)
         "costing" ->
             ErpCostingAndroidView(cur, jobOrders, jobLines)
         "settings", "employees" ->
@@ -285,6 +324,7 @@ private fun ErpJobOrdersAndroidView(
             var category by remember { mutableStateOf("MATERIAL") }
             var pickedItemId by remember { mutableStateOf("") }
             var itemName by remember { mutableStateOf("") }
+            var lineUnit by remember { mutableStateOf(selectedJob.unit.ifBlank { "kg" }) }
             var whName by remember { mutableStateOf(warehouses.firstOrNull()?.name.orEmpty()) }
             var eventDate by remember { mutableStateOf(todayDateIso()) }
             var qtyTxt by remember { mutableStateOf("") }
@@ -326,6 +366,7 @@ private fun ErpJobOrdersAndroidView(
                                     pickedItemId = opt.value
                                     items.firstOrNull { it.id == opt.value }?.let { itm ->
                                         itemName = itm.name
+                                        if (itm.unit.isNotBlank()) lineUnit = itm.unit
                                         if (itm.warehouseName.isNotBlank()) whName = itm.warehouseName
                                         if (itm.unitCostCents > 0L) costTxt = Money.formatPlain(itm.unitCostCents)
                                     }
@@ -336,17 +377,24 @@ private fun ErpJobOrdersAndroidView(
                         OutlinedTextField(value = itemName, onValueChange = { itemName = it }, label = { Text("Material / Item Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = eventDate, onValueChange = { eventDate = it }, label = { Text("Date (YYYY-MM-DD) *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = whName, onValueChange = { whName = it }, label = { Text("Warehouse (e.g. P-03 Warehouse)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        ErpUnitDropdown(
+                            value = lineUnit,
+                            onValueChange = { lineUnit = it },
+                            companyUnitsCsv = settings?.measurementUnitsCsv,
+                            label = "Unit (pcs, kg, g, L, box...)",
+                            modifier = Modifier.fillMaxWidth()
+                        )
                         if (stage != "WASTAGE_LOG" && stage != "RETURN_TO_WAREHOUSE") {
-                            OutlinedTextField(value = qtyTxt, onValueChange = { qtyTxt = it }, label = { Text("Quantity (${selectedJob.unit}) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = qtyTxt, onValueChange = { qtyTxt = it }, label = { Text("Quantity ($lineUnit) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                         }
                         if (stage == "RETURN_TO_WAREHOUSE") {
-                            OutlinedTextField(value = returnTxt, onValueChange = { returnTxt = it }, label = { Text("Return Balance Qty *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = returnTxt, onValueChange = { returnTxt = it }, label = { Text("Return Balance Qty ($lineUnit) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                         }
                         if (stage == "WASTAGE_LOG") {
-                            OutlinedTextField(value = sweepingTxt, onValueChange = { sweepingTxt = it }, label = { Text("Floor / Sweeping Loss Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-                            OutlinedTextField(value = processTxt, onValueChange = { processTxt = it }, label = { Text("Process / Fluff / Trim Loss") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-                            OutlinedTextField(value = sampleTxt, onValueChange = { sampleTxt = it }, label = { Text("Sample Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-                            OutlinedTextField(value = damagedTxt, onValueChange = { damagedTxt = it }, label = { Text("Damaged Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = sweepingTxt, onValueChange = { sweepingTxt = it }, label = { Text("Floor / Sweeping Loss ($lineUnit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = processTxt, onValueChange = { processTxt = it }, label = { Text("Process / Fluff / Trim Loss ($lineUnit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = sampleTxt, onValueChange = { sampleTxt = it }, label = { Text("Sample Qty ($lineUnit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = damagedTxt, onValueChange = { damagedTxt = it }, label = { Text("Damaged Qty ($lineUnit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                         }
                         OutlinedTextField(value = costTxt, onValueChange = { costTxt = it }, label = { Text("Unit Cost ($cur)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = remarks, onValueChange = { remarks = it }, label = { Text("Remarks / Reason") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -372,7 +420,7 @@ private fun ErpJobOrdersAndroidView(
                                 selectedJob.id, selectedJob.jobNumber,
                                 if (stage == "PRODUCTION_RUN") "PRODUCTION_OUTPUT" else category,
                                 stage, pickedItemId, itemName, selectedJob.batchOrBlendNo, whName,
-                                selectedJob.unit, eventDate, qtyTxt.toDoubleOrNull() ?: 0.0,
+                                lineUnit, eventDate, qtyTxt.toDoubleOrNull() ?: 0.0,
                                 sweepingTxt.toDoubleOrNull() ?: 0.0, processTxt.toDoubleOrNull() ?: 0.0,
                                 sampleTxt.toDoubleOrNull() ?: 0.0, damagedTxt.toDoubleOrNull() ?: 0.0,
                                 returnTxt.toDoubleOrNull() ?: 0.0, 0.0, 0.0,
@@ -512,8 +560,14 @@ private fun ErpJobOrdersAndroidView(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = qty, onValueChange = { qty = it }, label = { Text("Ship / Planned Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1.2f))
-                        OutlinedTextField(value = u, onValueChange = { u = it }, label = { Text("Unit") }, singleLine = true, modifier = Modifier.weight(0.8f))
+                        OutlinedTextField(value = qty, onValueChange = { qty = it }, label = { Text("Ship / Planned Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1.1f))
+                        ErpUnitDropdown(
+                            value = u,
+                            onValueChange = { u = it },
+                            companyUnitsCsv = settings?.measurementUnitsCsv,
+                            label = "Unit",
+                            modifier = Modifier.weight(0.9f)
+                        )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(value = allow, onValueChange = { allow = it }, label = { Text("Allowance %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
@@ -631,7 +685,13 @@ private fun ErpInventoryAndroidView(
                         onSelect = { type = it.value }
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Unit") }, singleLine = true, modifier = Modifier.weight(1f))
+                        ErpUnitDropdown(
+                            value = unit,
+                            onValueChange = { unit = it },
+                            companyUnitsCsv = settings?.measurementUnitsCsv,
+                            label = "Unit",
+                            modifier = Modifier.weight(1f)
+                        )
                         OutlinedTextField(value = stock, onValueChange = { stock = it }, label = { Text("Opening Stock") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -738,6 +798,7 @@ private fun ErpQualityAndroidView(jobOrders: List<ErpJobOrderEntity>, jobLines: 
 @Composable
 private fun ErpSuppliersAndPoAndroidView(
     cur: String,
+    settings: ErpSettingsEntity?,
     setupRecords: List<ErpSetupRecordEntity>,
     items: List<ErpInventoryItemEntity>,
     jobLines: List<ErpJobLineEntity>,
@@ -779,6 +840,7 @@ private fun ErpSuppliersAndPoAndroidView(
     }
     if (showAddPo) {
         var pItem by remember { mutableStateOf(items.firstOrNull()?.name.orEmpty()) }
+        var pUnit by remember { mutableStateOf(items.firstOrNull()?.unit?.ifBlank { "pcs" } ?: "pcs") }
         var pQty by remember { mutableStateOf("") }
         var pCost by remember { mutableStateOf("") }
         var pSup by remember { mutableStateOf(suppliers.firstOrNull()?.name.orEmpty()) }
@@ -786,17 +848,26 @@ private fun ErpSuppliersAndPoAndroidView(
             onDismissRequest = { showAddPo = false },
             title = { Text("Record Purchase Order & Receive") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = pSup, onValueChange = { pSup = it }, label = { Text("Supplier") }, singleLine = true)
                     OutlinedTextField(value = pItem, onValueChange = { pItem = it }, label = { Text("Item Name *") }, singleLine = true)
-                    OutlinedTextField(value = pQty, onValueChange = { pQty = it }, label = { Text("Qty *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = pQty, onValueChange = { pQty = it }, label = { Text("Qty *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1.1f))
+                        ErpUnitDropdown(
+                            value = pUnit,
+                            onValueChange = { pUnit = it },
+                            companyUnitsCsv = settings?.measurementUnitsCsv,
+                            label = "Unit",
+                            modifier = Modifier.weight(0.9f)
+                        )
+                    }
                     OutlinedTextField(value = pCost, onValueChange = { pCost = it }, label = { Text("Unit Cost ($cur)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
                 }
             },
             confirmButton = {
                 Button(enabled = pItem.isNotBlank(), onClick = {
                     val matched = items.firstOrNull { it.name.equals(pItem.trim(), true) }
-                    ops.onRecordJobLine("", "", "PURCHASE_ORDER", "PO_ORDER", matched?.id.orEmpty(), pItem, "", matched?.warehouseName.orEmpty(), matched?.unit ?: "pcs", todayDateIso(), pQty.toDoubleOrNull() ?: 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, Money.parseToCents(pCost), true, "Supplier: $pSup", matched != null)
+                    ops.onRecordJobLine("", "", "PURCHASE_ORDER", "PO_ORDER", matched?.id.orEmpty(), pItem, "", matched?.warehouseName.orEmpty(), pUnit.ifBlank { matched?.unit ?: "pcs" }, todayDateIso(), pQty.toDoubleOrNull() ?: 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, Money.parseToCents(pCost), true, "Supplier: $pSup", matched != null)
                     showAddPo = false
                 }) { Text("Save PO") }
             },
