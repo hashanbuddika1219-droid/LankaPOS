@@ -36,9 +36,14 @@ import androidx.room.RoomDatabase
         ErpSettingsEntity::class,
         ErpMenuEntity::class,
         ErpModuleEntity::class,
-        ErpAuditLogEntity::class
+        ErpAuditLogEntity::class,
+        ErpSetupRecordEntity::class,
+        ErpInventoryItemEntity::class,
+        ErpStockTxnEntity::class,
+        ErpJobOrderEntity::class,
+        ErpJobLineEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = true
 )
 abstract class LankaPosDatabase : RoomDatabase() {
@@ -55,6 +60,7 @@ abstract class LankaPosDatabase : RoomDatabase() {
     abstract fun auditAndSyncDao(): AuditAndSyncDao
     abstract fun tuitionDao(): TuitionDao
     abstract fun erpDao(): ErpDao
+    abstract fun erpOpsDao(): ErpOpsDao
 
     companion object {
         @Volatile
@@ -286,6 +292,95 @@ abstract class LankaPosDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : androidx.room.migration.Migration(6, 7) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `erp_setup_records` (
+                        `id` TEXT NOT NULL, `shopId` TEXT NOT NULL, `kind` TEXT NOT NULL,
+                        `code` TEXT NOT NULL, `name` TEXT NOT NULL, `parentId` TEXT NOT NULL,
+                        `detailsJson` TEXT NOT NULL, `isActive` INTEGER NOT NULL, `isSample` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_erp_setup_shop_kind` ON `erp_setup_records` (`shopId`, `kind`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `erp_inventory_items` (
+                        `id` TEXT NOT NULL, `shopId` TEXT NOT NULL, `code` TEXT NOT NULL,
+                        `name` TEXT NOT NULL, `itemType` TEXT NOT NULL, `unit` TEXT NOT NULL,
+                        `barcode` TEXT NOT NULL, `qrCode` TEXT NOT NULL, `warehouseId` TEXT NOT NULL,
+                        `warehouseName` TEXT NOT NULL, `locationName` TEXT NOT NULL, `batchNumber` TEXT NOT NULL,
+                        `serialNumber` TEXT NOT NULL, `expiryDate` TEXT NOT NULL,
+                        `currentStock` REAL NOT NULL, `minStock` REAL NOT NULL, `maxStock` REAL NOT NULL,
+                        `unitCostCents` INTEGER NOT NULL, `customValuesJson` TEXT NOT NULL,
+                        `isArchived` INTEGER NOT NULL, `isSample` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_erp_items_shop_type` ON `erp_inventory_items` (`shopId`, `itemType`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `erp_stock_txns` (
+                        `id` TEXT NOT NULL, `shopId` TEXT NOT NULL, `itemId` TEXT NOT NULL,
+                        `itemName` TEXT NOT NULL, `warehouseId` TEXT NOT NULL, `warehouseName` TEXT NOT NULL,
+                        `txnType` TEXT NOT NULL, `qtyDelta` REAL NOT NULL, `balanceAfter` REAL NOT NULL,
+                        `unit` TEXT NOT NULL, `unitCostCents` INTEGER NOT NULL,
+                        `jobOrderId` TEXT NOT NULL, `jobNumber` TEXT NOT NULL, `batchNumber` TEXT NOT NULL,
+                        `txnDate` TEXT NOT NULL, `actorName` TEXT NOT NULL, `notes` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_erp_stx_shop_time` ON `erp_stock_txns` (`shopId`, `createdAt`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `erp_job_orders` (
+                        `id` TEXT NOT NULL, `shopId` TEXT NOT NULL, `jobNumber` TEXT NOT NULL,
+                        `orderType` TEXT NOT NULL, `customerOrRef` TEXT NOT NULL, `departmentName` TEXT NOT NULL,
+                        `productionAreaName` TEXT NOT NULL, `supervisorName` TEXT NOT NULL,
+                        `batchOrBlendNo` TEXT NOT NULL, `batchOrBlendName` TEXT NOT NULL, `description` TEXT NOT NULL,
+                        `plannedQty` REAL NOT NULL, `unit` TEXT NOT NULL, `allowancePercent` REAL NOT NULL,
+                        `priority` TEXT NOT NULL, `startDate` TEXT NOT NULL, `expectedDate` TEXT NOT NULL,
+                        `completedDate` TEXT NOT NULL, `status` TEXT NOT NULL,
+                        `orderRevenueCents` INTEGER NOT NULL, `labourCostCents` INTEGER NOT NULL,
+                        `packagingCostCents` INTEGER NOT NULL, `machineCostCents` INTEGER NOT NULL,
+                        `electricityCostCents` INTEGER NOT NULL, `otherCostCents` INTEGER NOT NULL,
+                        `notes` TEXT NOT NULL, `customValuesJson` TEXT NOT NULL, `isSample` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_erp_jobs_shop_status` ON `erp_job_orders` (`shopId`, `status`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `erp_job_lines` (
+                        `id` TEXT NOT NULL, `shopId` TEXT NOT NULL, `jobOrderId` TEXT NOT NULL,
+                        `jobNumber` TEXT NOT NULL, `lineCategory` TEXT NOT NULL, `stage` TEXT NOT NULL,
+                        `itemId` TEXT NOT NULL, `itemName` TEXT NOT NULL, `batchRef` TEXT NOT NULL,
+                        `warehouseId` TEXT NOT NULL, `warehouseName` TEXT NOT NULL, `unit` TEXT NOT NULL,
+                        `eventDate` TEXT NOT NULL, `plannedQty` REAL NOT NULL, `qty` REAL NOT NULL,
+                        `allowancePercent` REAL NOT NULL, `sweepingLossQty` REAL NOT NULL,
+                        `processLossQty` REAL NOT NULL, `sampleQty` REAL NOT NULL, `damagedQty` REAL NOT NULL,
+                        `returnQty` REAL NOT NULL, `approvedQty` REAL NOT NULL, `rejectedQty` REAL NOT NULL,
+                        `unitCostCents` INTEGER NOT NULL, `checkedOk` INTEGER NOT NULL,
+                        `approvalStatus` TEXT NOT NULL, `performedBy` TEXT NOT NULL, `receivedBy` TEXT NOT NULL,
+                        `remarks` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_erp_jlines_shop_job` ON `erp_job_lines` (`shopId`, `jobOrderId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_erp_jlines_shop_time` ON `erp_job_lines` (`shopId`, `createdAt`)")
+            }
+        }
+
         fun get(context: Context): LankaPosDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -294,7 +389,7 @@ abstract class LankaPosDatabase : RoomDatabase() {
                     "lankapos.db"
                 )
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .build()
                     .also { INSTANCE = it }
             }

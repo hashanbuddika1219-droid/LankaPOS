@@ -290,6 +290,143 @@ rules_version = '2';
 //   - summary: string (required, 0..500)
 //   - createdAt: int (required, epoch millis 0..9999999999999)
 //
+// Manufacturing ERP Operational Subcollections (Strict Tenant Isolation via isShopOwner(uid)):
+//   Note: ROLE/EMPLOYEE setup records and performer/actor fields are local ERP
+//   metadata only and grant NO Firestore authority.
+//
+// Path: /users/{uid}/shops/{shopId}/erpSetupRecords/{recordId}
+//   Exact fields (12):
+//   - id: string (required, 1..128, == recordId, immutable)
+//   - shopId: string (required, 1..128, == shopId, immutable)
+//   - ownerUid: string (required, 1..128, == uid, immutable)
+//   - kind: string (required, enum DEPARTMENT|WAREHOUSE|PRODUCTION_AREA|STORAGE_LOCATION|ROLE|EMPLOYEE|CUSTOM_FIELD|SUPPLIER)
+//   - code: string (required, 0..64)
+//   - name: string (required, 1..160)
+//   - parentId: string (required, 0..128)
+//   - detailsJson: string (required, 0..4000)
+//   - isActive: bool (required)
+//   - isSample: bool (required)
+//   - createdAt: int (required, epoch millis 0..9999999999999, immutable)
+//   - updatedAt: int (required, epoch millis 0..9999999999999, >= createdAt)
+//
+// Path: /users/{uid}/shops/{shopId}/erpInventoryItems/{itemId}
+//   Exact fields (24):
+//   - id: string (required, 1..128, == itemId, immutable)
+//   - shopId: string (required, 1..128, == shopId, immutable)
+//   - ownerUid: string (required, 1..128, == uid, immutable)
+//   - code: string (required, 0..64)
+//   - name: string (required, 1..200)
+//   - itemType: string (required, 1..64)
+//   - unit: string (required, 1..32)
+//   - barcode: string (required, 0..128)
+//   - qrCode: string (required, 0..256)
+//   - warehouseId: string (required, 0..128)
+//   - warehouseName: string (required, 0..160)
+//   - locationName: string (required, 0..160)
+//   - batchNumber: string (required, 0..100)
+//   - serialNumber: string (required, 0..100)
+//   - expiryDate: string (required, 0..32)
+//   - currentStock: number (required, -1000000000..1000000000)
+//   - minStock: number (required, 0..1000000000)
+//   - maxStock: number (required, 0..1000000000)
+//   - unitCostCents: int (required, 0..9999999999999)
+//   - customValuesJson: string (required, 0..4000)
+//   - isArchived: bool (required)
+//   - isSample: bool (required)
+//   - createdAt: int (required, epoch millis 0..9999999999999, immutable)
+//   - updatedAt: int (required, epoch millis 0..9999999999999, >= createdAt)
+//
+// Path: /users/{uid}/shops/{shopId}/erpStockTxns/{txnId}  [APPEND-ONLY]
+//   Exact fields (19):
+//   - id: string (required, 1..128, == txnId)
+//   - shopId: string (required, 1..128, == shopId)
+//   - ownerUid: string (required, 1..128, == uid)
+//   - itemId: string (required, 1..128)
+//   - itemName: string (required, 1..200)
+//   - warehouseId: string (required, 0..128)
+//   - warehouseName: string (required, 0..160)
+//   - txnType: string (required, enum RECEIVE|ISSUE|RETURN|TRANSFER|ADJUSTMENT)
+//   - qtyDelta: number (required, -1000000000..1000000000)
+//   - balanceAfter: number (required, -1000000000..1000000000)
+//   - unit: string (required, 1..32)
+//   - unitCostCents: int (required, 0..9999999999999)
+//   - jobOrderId: string (required, 0..128)
+//   - jobNumber: string (required, 0..64)
+//   - batchNumber: string (required, 0..100)
+//   - txnDate: string (required, 0..32)
+//   - actorName: string (required, 0..120)
+//   - notes: string (required, 0..500)
+//   - createdAt: int (required, epoch millis 0..9999999999999)
+//
+// Path: /users/{uid}/shops/{shopId}/erpJobOrders/{jobId}
+//   Exact fields (31):
+//   - id: string (required, 1..128, == jobId, immutable)
+//   - shopId: string (required, 1..128, == shopId, immutable)
+//   - ownerUid: string (required, 1..128, == uid, immutable)
+//   - jobNumber: string (required, 1..64)
+//   - orderType: string (required, 1..80)
+//   - customerOrRef: string (required, 0..160)
+//   - departmentName: string (required, 0..120)
+//   - productionAreaName: string (required, 0..120)
+//   - supervisorName: string (required, 0..120)
+//   - batchOrBlendNo: string (required, 0..100)
+//   - batchOrBlendName: string (required, 0..160)
+//   - description: string (required, 0..500)
+//   - plannedQty: number (required, 0..1000000000)
+//   - unit: string (required, 1..32)
+//   - allowancePercent: number (required, 0..100)
+//   - priority: string (required, enum LOW|NORMAL|HIGH|URGENT)
+//   - startDate: string (required, 0..32)
+//   - expectedDate: string (required, 0..32)
+//   - completedDate: string (required, 0..32)
+//   - status: string (required, enum OPEN|REQUESTED|RECEIVED|IN_PRODUCTION|COMPLETED|PCN_CLOSED)
+//   - orderRevenueCents: int (required, 0..9999999999999)
+//   - labourCostCents: int (required, 0..9999999999999)
+//   - packagingCostCents: int (required, 0..9999999999999)
+//   - machineCostCents: int (required, 0..9999999999999)
+//   - electricityCostCents: int (required, 0..9999999999999)
+//   - otherCostCents: int (required, 0..9999999999999)
+//   - notes: string (required, 0..1000)
+//   - customValuesJson: string (required, 0..4000)
+//   - isSample: bool (required)
+//   - createdAt: int (required, epoch millis 0..9999999999999, immutable)
+//   - updatedAt: int (required, epoch millis 0..9999999999999, >= createdAt)
+//
+// Path: /users/{uid}/shops/{shopId}/erpJobLines/{lineId}
+//   Exact fields (32):
+//   - id: string (required, 1..128, == lineId, immutable)
+//   - shopId: string (required, 1..128, == shopId, immutable)
+//   - ownerUid: string (required, 1..128, == uid, immutable)
+//   - jobOrderId: string (required, 0..128)
+//   - jobNumber: string (required, 0..64)
+//   - lineCategory: string (required, enum MATERIAL|BATCH_INPUT|PRODUCTION_OUTPUT|QUALITY_CHECK|PURCHASE_ORDER)
+//   - stage: string (required, enum REQUESTED|RECEIVED|ISSUED|EXTRA_REQUEST|WASTAGE_LOG|RETURN_TO_WAREHOUSE|QC_INSPECTION|PRODUCTION_RUN|PO_ORDER)
+//   - itemId: string (required, 0..128)
+//   - itemName: string (required, 1..200)
+//   - batchRef: string (required, 0..120)
+//   - warehouseId: string (required, 0..128)
+//   - warehouseName: string (required, 0..160)
+//   - unit: string (required, 1..32)
+//   - eventDate: string (required, 1..32)
+//   - plannedQty: number (required, 0..1000000000)
+//   - qty: number (required, 0..1000000000)
+//   - allowancePercent: number (required, 0..100)
+//   - sweepingLossQty: number (required, 0..1000000000)
+//   - processLossQty: number (required, 0..1000000000)
+//   - sampleQty: number (required, 0..1000000000)
+//   - damagedQty: number (required, 0..1000000000)
+//   - returnQty: number (required, 0..1000000000)
+//   - approvedQty: number (required, 0..1000000000)
+//   - rejectedQty: number (required, 0..1000000000)
+//   - unitCostCents: int (required, 0..9999999999999)
+//   - checkedOk: bool (required)
+//   - approvalStatus: string (required, enum PENDING|APPROVED|REJECTED)
+//   - performedBy: string (required, 0..120)
+//   - receivedBy: string (required, 0..120)
+//   - remarks: string (required, 0..1000)
+//   - createdAt: int (required, epoch millis 0..9999999999999, immutable)
+//   - updatedAt: int (required, epoch millis 0..9999999999999, >= createdAt)
+//
 // Path: /registered_shops/{uid}  [ZELVO Shop Registry & Live Telemetry]
 //   Required base fields (26):
 //   Shop-owned / telemetry fields (19):
@@ -1160,6 +1297,218 @@ service cloud.firestore {
         isEpochMillis(data.createdAt);
     }
 
+    // --- Manufacturing ERP Operational Subcollections ---
+
+    // ROLE / EMPLOYEE setup records store local ERP metadata only and grant NO Firestore authority.
+    function isValidErpSetupRecord(data, uid, shopId, recordId) {
+      return hasExactFields(data, [
+          'id', 'shopId', 'ownerUid', 'kind', 'code', 'name',
+          'parentId', 'detailsJson', 'isActive', 'isSample',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id == recordId &&
+        isBoundedString(data.id, 1, 128) &&
+        data.shopId == shopId &&
+        isBoundedString(data.shopId, 1, 128) &&
+        data.ownerUid == uid &&
+        isBoundedString(data.ownerUid, 1, 128) &&
+        data.kind is string &&
+        data.kind in [
+          'DEPARTMENT', 'WAREHOUSE', 'PRODUCTION_AREA', 'STORAGE_LOCATION',
+          'ROLE', 'EMPLOYEE', 'CUSTOM_FIELD', 'SUPPLIER'
+        ] &&
+        isBoundedString(data.code, 0, 64) &&
+        isBoundedString(data.name, 1, 160) &&
+        isBoundedString(data.parentId, 0, 128) &&
+        isBoundedString(data.detailsJson, 0, 4000) &&
+        data.isActive is bool &&
+        data.isSample is bool &&
+        isEpochMillis(data.createdAt) &&
+        isEpochMillis(data.updatedAt) &&
+        data.updatedAt >= data.createdAt;
+    }
+
+    function isValidErpInventoryItem(data, uid, shopId, itemId) {
+      return hasExactFields(data, [
+          'id', 'shopId', 'ownerUid', 'code', 'name', 'itemType', 'unit',
+          'barcode', 'qrCode', 'warehouseId', 'warehouseName', 'locationName',
+          'batchNumber', 'serialNumber', 'expiryDate', 'currentStock',
+          'minStock', 'maxStock', 'unitCostCents', 'customValuesJson',
+          'isArchived', 'isSample', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == itemId &&
+        isBoundedString(data.id, 1, 128) &&
+        data.shopId == shopId &&
+        isBoundedString(data.shopId, 1, 128) &&
+        data.ownerUid == uid &&
+        isBoundedString(data.ownerUid, 1, 128) &&
+        isBoundedString(data.code, 0, 64) &&
+        isBoundedString(data.name, 1, 200) &&
+        isBoundedString(data.itemType, 1, 64) &&
+        isBoundedString(data.unit, 1, 32) &&
+        isBoundedString(data.barcode, 0, 128) &&
+        isBoundedString(data.qrCode, 0, 256) &&
+        isBoundedString(data.warehouseId, 0, 128) &&
+        isBoundedString(data.warehouseName, 0, 160) &&
+        isBoundedString(data.locationName, 0, 160) &&
+        isBoundedString(data.batchNumber, 0, 100) &&
+        isBoundedString(data.serialNumber, 0, 100) &&
+        isBoundedString(data.expiryDate, 0, 32) &&
+        isBoundedNumber(data.currentStock, -1000000000, 1000000000) &&
+        isNonNegNumber(data.minStock, 1000000000) &&
+        isNonNegNumber(data.maxStock, 1000000000) &&
+        isNonNegCents(data.unitCostCents) &&
+        isBoundedString(data.customValuesJson, 0, 4000) &&
+        data.isArchived is bool &&
+        data.isSample is bool &&
+        isEpochMillis(data.createdAt) &&
+        isEpochMillis(data.updatedAt) &&
+        data.updatedAt >= data.createdAt;
+    }
+
+    function isValidErpStockTxn(data, uid, shopId, txnId) {
+      return hasExactFields(data, [
+          'id', 'shopId', 'ownerUid', 'itemId', 'itemName',
+          'warehouseId', 'warehouseName', 'txnType', 'qtyDelta',
+          'balanceAfter', 'unit', 'unitCostCents', 'jobOrderId',
+          'jobNumber', 'batchNumber', 'txnDate', 'actorName',
+          'notes', 'createdAt'
+        ]) &&
+        data.id == txnId &&
+        isBoundedString(data.id, 1, 128) &&
+        data.shopId == shopId &&
+        isBoundedString(data.shopId, 1, 128) &&
+        data.ownerUid == uid &&
+        isBoundedString(data.ownerUid, 1, 128) &&
+        isBoundedString(data.itemId, 1, 128) &&
+        isBoundedString(data.itemName, 1, 200) &&
+        isBoundedString(data.warehouseId, 0, 128) &&
+        isBoundedString(data.warehouseName, 0, 160) &&
+        data.txnType is string &&
+        data.txnType in ['RECEIVE', 'ISSUE', 'RETURN', 'TRANSFER', 'ADJUSTMENT'] &&
+        isBoundedNumber(data.qtyDelta, -1000000000, 1000000000) &&
+        isBoundedNumber(data.balanceAfter, -1000000000, 1000000000) &&
+        isBoundedString(data.unit, 1, 32) &&
+        isNonNegCents(data.unitCostCents) &&
+        isBoundedString(data.jobOrderId, 0, 128) &&
+        isBoundedString(data.jobNumber, 0, 64) &&
+        isBoundedString(data.batchNumber, 0, 100) &&
+        isBoundedString(data.txnDate, 0, 32) &&
+        isBoundedString(data.actorName, 0, 120) &&
+        isBoundedString(data.notes, 0, 500) &&
+        isEpochMillis(data.createdAt);
+    }
+
+    function isValidErpJobOrder(data, uid, shopId, jobId) {
+      return hasExactFields(data, [
+          'id', 'shopId', 'ownerUid', 'jobNumber', 'orderType',
+          'customerOrRef', 'departmentName', 'productionAreaName',
+          'supervisorName', 'batchOrBlendNo', 'batchOrBlendName',
+          'description', 'plannedQty', 'unit', 'allowancePercent',
+          'priority', 'startDate', 'expectedDate', 'completedDate',
+          'status', 'orderRevenueCents', 'labourCostCents',
+          'packagingCostCents', 'machineCostCents', 'electricityCostCents',
+          'otherCostCents', 'notes', 'customValuesJson', 'isSample',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id == jobId &&
+        isBoundedString(data.id, 1, 128) &&
+        data.shopId == shopId &&
+        isBoundedString(data.shopId, 1, 128) &&
+        data.ownerUid == uid &&
+        isBoundedString(data.ownerUid, 1, 128) &&
+        isBoundedString(data.jobNumber, 1, 64) &&
+        isBoundedString(data.orderType, 1, 80) &&
+        isBoundedString(data.customerOrRef, 0, 160) &&
+        isBoundedString(data.departmentName, 0, 120) &&
+        isBoundedString(data.productionAreaName, 0, 120) &&
+        isBoundedString(data.supervisorName, 0, 120) &&
+        isBoundedString(data.batchOrBlendNo, 0, 100) &&
+        isBoundedString(data.batchOrBlendName, 0, 160) &&
+        isBoundedString(data.description, 0, 500) &&
+        isNonNegNumber(data.plannedQty, 1000000000) &&
+        isBoundedString(data.unit, 1, 32) &&
+        isNonNegNumber(data.allowancePercent, 100) &&
+        data.priority is string &&
+        data.priority in ['LOW', 'NORMAL', 'HIGH', 'URGENT'] &&
+        isBoundedString(data.startDate, 0, 32) &&
+        isBoundedString(data.expectedDate, 0, 32) &&
+        isBoundedString(data.completedDate, 0, 32) &&
+        data.status is string &&
+        data.status in ['OPEN', 'REQUESTED', 'RECEIVED', 'IN_PRODUCTION', 'COMPLETED', 'PCN_CLOSED'] &&
+        isNonNegCents(data.orderRevenueCents) &&
+        isNonNegCents(data.labourCostCents) &&
+        isNonNegCents(data.packagingCostCents) &&
+        isNonNegCents(data.machineCostCents) &&
+        isNonNegCents(data.electricityCostCents) &&
+        isNonNegCents(data.otherCostCents) &&
+        isBoundedString(data.notes, 0, 1000) &&
+        isBoundedString(data.customValuesJson, 0, 4000) &&
+        data.isSample is bool &&
+        isEpochMillis(data.createdAt) &&
+        isEpochMillis(data.updatedAt) &&
+        data.updatedAt >= data.createdAt;
+    }
+
+    function isValidErpJobLine(data, uid, shopId, lineId) {
+      return hasExactFields(data, [
+          'id', 'shopId', 'ownerUid', 'jobOrderId', 'jobNumber',
+          'lineCategory', 'stage', 'itemId', 'itemName', 'batchRef',
+          'warehouseId', 'warehouseName', 'unit', 'eventDate',
+          'plannedQty', 'qty', 'allowancePercent', 'sweepingLossQty',
+          'processLossQty', 'sampleQty', 'damagedQty', 'returnQty',
+          'approvedQty', 'rejectedQty', 'unitCostCents', 'checkedOk',
+          'approvalStatus', 'performedBy', 'receivedBy', 'remarks',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id == lineId &&
+        isBoundedString(data.id, 1, 128) &&
+        data.shopId == shopId &&
+        isBoundedString(data.shopId, 1, 128) &&
+        data.ownerUid == uid &&
+        isBoundedString(data.ownerUid, 1, 128) &&
+        isBoundedString(data.jobOrderId, 0, 128) &&
+        isBoundedString(data.jobNumber, 0, 64) &&
+        data.lineCategory is string &&
+        data.lineCategory in [
+          'MATERIAL', 'BATCH_INPUT', 'PRODUCTION_OUTPUT',
+          'QUALITY_CHECK', 'PURCHASE_ORDER'
+        ] &&
+        data.stage is string &&
+        data.stage in [
+          'REQUESTED', 'RECEIVED', 'ISSUED', 'EXTRA_REQUEST',
+          'WASTAGE_LOG', 'RETURN_TO_WAREHOUSE', 'QC_INSPECTION',
+          'PRODUCTION_RUN', 'PO_ORDER'
+        ] &&
+        isBoundedString(data.itemId, 0, 128) &&
+        isBoundedString(data.itemName, 1, 200) &&
+        isBoundedString(data.batchRef, 0, 120) &&
+        isBoundedString(data.warehouseId, 0, 128) &&
+        isBoundedString(data.warehouseName, 0, 160) &&
+        isBoundedString(data.unit, 1, 32) &&
+        isBoundedString(data.eventDate, 1, 32) &&
+        isNonNegNumber(data.plannedQty, 1000000000) &&
+        isNonNegNumber(data.qty, 1000000000) &&
+        isNonNegNumber(data.allowancePercent, 100) &&
+        isNonNegNumber(data.sweepingLossQty, 1000000000) &&
+        isNonNegNumber(data.processLossQty, 1000000000) &&
+        isNonNegNumber(data.sampleQty, 1000000000) &&
+        isNonNegNumber(data.damagedQty, 1000000000) &&
+        isNonNegNumber(data.returnQty, 1000000000) &&
+        isNonNegNumber(data.approvedQty, 1000000000) &&
+        isNonNegNumber(data.rejectedQty, 1000000000) &&
+        isNonNegCents(data.unitCostCents) &&
+        data.checkedOk is bool &&
+        data.approvalStatus is string &&
+        data.approvalStatus in ['PENDING', 'APPROVED', 'REJECTED'] &&
+        isBoundedString(data.performedBy, 0, 120) &&
+        isBoundedString(data.receivedBy, 0, 120) &&
+        isBoundedString(data.remarks, 0, 1000) &&
+        isEpochMillis(data.createdAt) &&
+        isEpochMillis(data.updatedAt) &&
+        data.updatedAt >= data.createdAt;
+    }
+
     function isValidRegisteredShop(data, uid) {
       // Uses single `hasOnly(28)` + `size() >= 26` + unconditional dereference of all
       // 26 required fields (including `'expiresAt' in data`) and direct inline type/size
@@ -1482,6 +1831,56 @@ service cloud.firestore {
           isValidErpAuditLog(request.resource.data, uid, shopId, logId);
         // Strictly append-only ERP audit trail.
         allow update, delete: if false;
+      }
+
+      // --- Manufacturing ERP Operational Subcollections ---
+
+      match /erpSetupRecords/{recordId} {
+        allow read: if isShopOwner(uid);
+        allow create: if isShopOwner(uid) &&
+          isValidErpSetupRecord(request.resource.data, uid, shopId, recordId);
+        allow update: if isShopOwner(uid) &&
+          areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid', 'createdAt']) &&
+          isValidErpSetupRecord(request.resource.data, uid, shopId, recordId);
+        allow delete: if isShopOwner(uid);
+      }
+
+      match /erpInventoryItems/{itemId} {
+        allow read: if isShopOwner(uid);
+        allow create: if isShopOwner(uid) &&
+          isValidErpInventoryItem(request.resource.data, uid, shopId, itemId);
+        allow update: if isShopOwner(uid) &&
+          areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid', 'createdAt']) &&
+          isValidErpInventoryItem(request.resource.data, uid, shopId, itemId);
+        allow delete: if isShopOwner(uid);
+      }
+
+      match /erpStockTxns/{txnId} {
+        allow read: if isShopOwner(uid);
+        allow create: if isShopOwner(uid) &&
+          isValidErpStockTxn(request.resource.data, uid, shopId, txnId);
+        // Strictly append-only stock ledger.
+        allow update, delete: if false;
+      }
+
+      match /erpJobOrders/{jobId} {
+        allow read: if isShopOwner(uid);
+        allow create: if isShopOwner(uid) &&
+          isValidErpJobOrder(request.resource.data, uid, shopId, jobId);
+        allow update: if isShopOwner(uid) &&
+          areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid', 'createdAt']) &&
+          isValidErpJobOrder(request.resource.data, uid, shopId, jobId);
+        allow delete: if isShopOwner(uid);
+      }
+
+      match /erpJobLines/{lineId} {
+        allow read: if isShopOwner(uid);
+        allow create: if isShopOwner(uid) &&
+          isValidErpJobLine(request.resource.data, uid, shopId, lineId);
+        allow update: if isShopOwner(uid) &&
+          areImmutableFieldsUnchanged(['id', 'shopId', 'ownerUid', 'createdAt']) &&
+          isValidErpJobLine(request.resource.data, uid, shopId, lineId);
+        allow delete: if isShopOwner(uid);
       }
     }
 

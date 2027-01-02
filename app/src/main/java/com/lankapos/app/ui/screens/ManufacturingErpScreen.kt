@@ -77,6 +77,12 @@ fun ManufacturingErpRootScreen(
     menus: List<ErpMenuEntity>,
     modules: List<ErpModuleEntity>,
     auditLogs: List<ErpAuditLogEntity>,
+    setupRecords: List<ErpSetupRecordEntity>,
+    inventoryItems: List<ErpInventoryItemEntity>,
+    stockTxns: List<ErpStockTxnEntity>,
+    jobOrders: List<ErpJobOrderEntity>,
+    jobLines: List<ErpJobLineEntity>,
+    opsCallbacks: ErpOpsCallbacks,
     onSwitchSection: (Int) -> Unit,
     onSaveMenu: (
         existing: ErpMenuEntity?,
@@ -381,20 +387,27 @@ fun ManufacturingErpRootScreen(
                         }
 
                         if (isModEnabled && selectedMenu.moduleKey == "dashboard") {
+                            val activeJobsCount = jobOrders.count { it.status != "PCN_CLOSED" }
+                            val activeItemsCount = inventoryItems.count { !it.isArchived }
+                            val lowStockCount = inventoryItems.count { !it.isArchived && it.minStock > 0.0 && it.currentStock <= it.minStock }
+                            val pendingReqsCount = jobLines.count { it.approvalStatus == "PENDING" }
+                            val redVarianceCount = jobOrders.count { j ->
+                                ErpVarianceCalculator.compute(j, jobLines.filter { it.jobOrderId == j.id }).statusColor == "RED"
+                            }
                             item {
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                     ErpMetricCard(
-                                        title = "CUSTOM MENUS",
-                                        value = "${activeNavMenus.count { !it.isSample }}",
-                                        subtitle = if (hasSampleMenus) "+ 1 removable sample" else "Clean navigation",
+                                        title = "ACTIVE JOBS",
+                                        value = "$activeJobsCount",
+                                        subtitle = "${jobOrders.size} total orders",
                                         accent = BrandBlue,
                                         modifier = Modifier.weight(1f)
                                     )
                                     ErpMetricCard(
-                                        title = "ACTIVE MODULES",
-                                        value = "$enabledModulesCount/${ErpModuleCatalog.ALL_MODULES.size}",
-                                        subtitle = "Configurable",
-                                        accent = EmeraldPay,
+                                        title = "INVENTORY",
+                                        value = "$activeItemsCount",
+                                        subtitle = if (lowStockCount > 0) "$lowStockCount low stock" else "In stock",
+                                        accent = if (lowStockCount > 0) RoseDanger else EmeraldPay,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -402,19 +415,48 @@ fun ManufacturingErpRootScreen(
                             item {
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                     ErpMetricCard(
-                                        title = "AUDIT EVENTS",
-                                        value = "${auditLogs.size}",
-                                        subtitle = "Append-only trail",
-                                        accent = MaterialTheme.colorScheme.onSurface,
+                                        title = "PENDING REQS",
+                                        value = "$pendingReqsCount",
+                                        subtitle = "Awaiting approval",
+                                        accent = if (pendingReqsCount > 0) AmberWarn else MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.weight(1f)
                                     )
                                     ErpMetricCard(
-                                        title = "ISOLATION",
-                                        value = "Strict",
-                                        subtitle = "Tenant-scoped DB",
-                                        accent = EmeraldPay,
+                                        title = "VARIANCE",
+                                        value = "$redVarianceCount",
+                                        subtitle = if (redVarianceCount > 0) "Over allowance (RED)" else "Within limit (GREEN)",
+                                        accent = if (redVarianceCount > 0) RoseDanger else EmeraldPay,
                                         modifier = Modifier.weight(1f)
                                     )
+                                }
+                            }
+                            item {
+                                PosCard(modifier = Modifier.fillMaxWidth()) {
+                                    Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("Quick Start Modules", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            items(
+                                                listOf(
+                                                    "job_orders" to "Job Orders",
+                                                    "inventory" to "Inventory",
+                                                    "material_requests" to "Requests",
+                                                    "quality_control" to "QC",
+                                                    "suppliers" to "Suppliers",
+                                                    "costing" to "Costing",
+                                                    "settings" to "Setup",
+                                                    "reports" to "Reports"
+                                                )
+                                            ) { (mk, label) ->
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        val existing = activeNavMenus.firstOrNull { it.moduleKey == mk }
+                                                        if (existing != null) selectedMenuId = existing.id else openAddMenu(mk)
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                                ) { Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             item {
@@ -452,24 +494,17 @@ fun ManufacturingErpRootScreen(
                             }
                         } else if (isModEnabled) {
                             item {
-                                PosCard(modifier = Modifier.fillMaxWidth()) {
-                                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text("Module: ${modMeta.defaultName} (${modMeta.category})", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                                        Text(modMeta.description, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Surface(
-                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text(
-                                                "Milestone 1 Foundation Ready: This menu is tenant-isolated, role-scoped, and audit-logged. Full operational forms for ${modMeta.defaultName} activate in Milestone ${modMeta.milestone}.",
-                                                fontSize = 12.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.padding(12.dp)
-                                            )
-                                        }
-                                    }
-                                }
+                                ManufacturingErpLiveModuleBody(
+                                    shop = shop,
+                                    moduleKey = selectedMenu.moduleKey,
+                                    settings = settings,
+                                    setupRecords = setupRecords,
+                                    items = inventoryItems,
+                                    stockTxns = stockTxns,
+                                    jobOrders = jobOrders,
+                                    jobLines = jobLines,
+                                    ops = opsCallbacks
+                                )
                             }
                         }
                     }

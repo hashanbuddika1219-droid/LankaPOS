@@ -386,6 +386,24 @@ private fun ZelvoRoot(vm: MainViewModel) {
                     val erpMenus by vm.erpMenus.collectAsStateWithLifecycle()
                     val erpModules by vm.erpModules.collectAsStateWithLifecycle()
                     val erpAuditLogs by vm.erpAuditLogs.collectAsStateWithLifecycle()
+                    val erpSetupRecords by vm.erpSetupRecords.collectAsStateWithLifecycle()
+                    val erpInventoryItems by vm.erpInventoryItems.collectAsStateWithLifecycle()
+                    val erpStockTxns by vm.erpStockTxns.collectAsStateWithLifecycle()
+                    val erpJobOrders by vm.erpJobOrders.collectAsStateWithLifecycle()
+                    val erpJobLines by vm.erpJobLines.collectAsStateWithLifecycle()
+                    val erpOpsCallbacks = remember(vm) {
+                        ErpOpsCallbacks(
+                            onSaveSetupRecord = vm::saveErpSetupRecord,
+                            onDeleteSetupRecord = vm::deleteErpSetupRecord,
+                            onSaveInventoryItem = vm::saveErpInventoryItem,
+                            onRecordStockTxn = vm::recordErpStockTxn,
+                            onSaveJobOrder = vm::saveErpJobOrder,
+                            onSaveJobCosts = vm::saveErpJobCosts,
+                            onRecordJobLine = vm::recordErpJobLine,
+                            onApproveOrRejectLine = vm::approveOrRejectErpLine,
+                            onUpdateWorkflowSettings = vm::updateErpWorkflowSettings
+                        )
+                    }
                     LaunchedEffect(curShop.id, currentUser?.uid) {
                         vm.ensureErpInitializedForActiveShop()
                     }
@@ -396,6 +414,12 @@ private fun ZelvoRoot(vm: MainViewModel) {
                         menus = erpMenus,
                         modules = erpModules,
                         auditLogs = erpAuditLogs,
+                        setupRecords = erpSetupRecords,
+                        inventoryItems = erpInventoryItems,
+                        stockTxns = erpStockTxns,
+                        jobOrders = erpJobOrders,
+                        jobLines = erpJobLines,
+                        opsCallbacks = erpOpsCallbacks,
                         onSwitchSection = { tab = it },
                         onSaveMenu = vm::saveErpMenu,
                         onReorderMenus = vm::reorderErpMenus,

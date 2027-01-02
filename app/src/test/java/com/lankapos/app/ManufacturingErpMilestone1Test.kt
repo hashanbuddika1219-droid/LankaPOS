@@ -87,4 +87,55 @@ class ManufacturingErpMilestone1Test {
         assertFalse(restored.isArchived)
         assertTrue(restored.isActive)
     }
+
+    @Test
+    fun varianceCalculatorMarksWithinAllowanceGreenAndExcessRedAndSeparatesPnl() {
+        val job = com.lankapos.app.data.local.ErpJobOrderEntity(
+            id = "job_1",
+            shopId = "shop_a",
+            jobNumber = "HPJO 390",
+            orderType = "Company Order",
+            plannedQty = 1000.0,
+            unit = "pcs",
+            allowancePercent = 2.0,
+            orderRevenueCents = 250_000_00L,
+            labourCostCents = 20_000_00L
+        )
+        // Scenario 1: Issued 1020 (exact 2% allowance) -> GREEN
+        val withinLines = listOf(
+            com.lankapos.app.data.local.ErpJobLineEntity(
+                id = "l1", shopId = "shop_a", jobOrderId = "job_1", jobNumber = "HPJO 390",
+                lineCategory = "MATERIAL", stage = "ISSUED", itemName = "Filter Paper",
+                eventDate = "2027-01-02", qty = 1020.0, unitCostCents = 100_00L
+            )
+        )
+        val greenRes = com.lankapos.app.data.local.ErpVarianceCalculator.compute(job, withinLines)
+        assertEquals("GREEN", greenRes.statusColor)
+        assertEquals("WITHIN_ALLOWANCE", greenRes.indicatorLabel)
+        assertEquals(2.0, greenRes.extraUsedPercent, 0.01)
+        assertEquals(102_000_00L, greenRes.materialCostCents)
+        assertEquals(122_000_00L, greenRes.totalCostCents)
+        assertEquals(128_000_00L, greenRes.profitOrLossCents)
+
+        // Scenario 2: Extra 50 issued (total 1070 = +7% > 2%) -> RED
+        val excessLines = withinLines + com.lankapos.app.data.local.ErpJobLineEntity(
+            id = "l2", shopId = "shop_a", jobOrderId = "job_1", jobNumber = "HPJO 390",
+            lineCategory = "MATERIAL", stage = "EXTRA_REQUEST", itemName = "Filter Paper",
+            eventDate = "2027-01-02", qty = 50.0, unitCostCents = 100_00L
+        )
+        val redRes = com.lankapos.app.data.local.ErpVarianceCalculator.compute(job, excessLines)
+        assertEquals("RED", redRes.statusColor)
+        assertEquals("EXCESS_USAGE", redRes.indicatorLabel)
+        assertEquals(7.0, redRes.extraUsedPercent, 0.01)
+
+        // Scenario 3: Balance 55 returned to warehouse (net 1015 = +1.5% <= 2%) -> GREEN again!
+        val returnedLines = excessLines + com.lankapos.app.data.local.ErpJobLineEntity(
+            id = "l3", shopId = "shop_a", jobOrderId = "job_1", jobNumber = "HPJO 390",
+            lineCategory = "MATERIAL", stage = "RETURN_TO_WAREHOUSE", itemName = "Filter Paper",
+            eventDate = "2027-01-02", returnQty = 55.0, unitCostCents = 100_00L
+        )
+        val backToGreen = com.lankapos.app.data.local.ErpVarianceCalculator.compute(job, returnedLines)
+        assertEquals("GREEN", backToGreen.statusColor)
+        assertEquals(1.5, backToGreen.extraUsedPercent, 0.01)
+    }
 }

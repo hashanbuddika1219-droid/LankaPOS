@@ -68,6 +68,22 @@ import {
   updateErpMenu,
 } from '../erpService';
 import { formatDateTime } from '../utils';
+import {
+  computeJobVarianceSummary,
+  type ErpInventoryItemDoc,
+  type ErpJobLineDoc,
+  type ErpJobOrderDoc,
+  type ErpSetupRecordDoc,
+  type ErpStockTxnDoc,
+} from '../erpOpsTypes';
+import {
+  subscribeErpInventoryItems,
+  subscribeErpJobLines,
+  subscribeErpJobOrders,
+  subscribeErpSetupRecords,
+  subscribeErpStockTxns,
+} from '../erpOpsService';
+import { ManufacturingErpModuleRenderer } from './ManufacturingErpModules';
 
 interface Props {
   uid: string;
@@ -135,6 +151,11 @@ export const ManufacturingErpWorkspace: React.FC<Props> = ({
   const [menus, setMenus] = useState<ErpMenuDoc[]>([]);
   const [modules, setModules] = useState<ErpModuleDoc[]>([]);
   const [auditLogs, setAuditLogs] = useState<ErpAuditLogDoc[]>([]);
+  const [setupRecords, setSetupRecords] = useState<ErpSetupRecordDoc[]>([]);
+  const [inventoryItems, setInventoryItems] = useState<ErpInventoryItemDoc[]>([]);
+  const [stockTxns, setStockTxns] = useState<ErpStockTxnDoc[]>([]);
+  const [jobOrders, setJobOrders] = useState<ErpJobOrderDoc[]>([]);
+  const [jobLines, setJobLines] = useState<ErpJobLineDoc[]>([]);
   const [loading, setLoading] = useState(true);
   const [initError, setInitError] = useState<string | null>(null);
 
@@ -193,6 +214,11 @@ export const ManufacturingErpWorkspace: React.FC<Props> = ({
     });
     const unsubModules = subscribeErpModules(uid, shop.id, setModules);
     const unsubLogs = subscribeErpAuditLogs(uid, shop.id, setAuditLogs);
+    const unsubSetup = subscribeErpSetupRecords(uid, shop.id, setSetupRecords);
+    const unsubItems = subscribeErpInventoryItems(uid, shop.id, setInventoryItems);
+    const unsubTxns = subscribeErpStockTxns(uid, shop.id, setStockTxns);
+    const unsubJobs = subscribeErpJobOrders(uid, shop.id, setJobOrders);
+    const unsubJobLines = subscribeErpJobLines(uid, shop.id, setJobLines);
 
     return () => {
       cancelled = true;
@@ -200,6 +226,11 @@ export const ManufacturingErpWorkspace: React.FC<Props> = ({
       unsubMenus();
       unsubModules();
       unsubLogs();
+      unsubSetup();
+      unsubItems();
+      unsubTxns();
+      unsubJobs();
+      unsubJobLines();
     };
   }, [uid, shop.id]);
 
@@ -1405,108 +1436,147 @@ export const ManufacturingErpWorkspace: React.FC<Props> = ({
                           </button>
                         </div>
                       ) : selectedMenu.moduleKey === 'dashboard' ? (
-                        /* Live Zero-Fake-Data Dashboard */
-                        <div className="col" style={{ gap: 14 }}>
-                          <div
-                            style={{
-                              display: 'grid',
-                              gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
-                              gap: 12,
-                            }}
-                          >
-                            <div className="card">
-                              <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-subtle)' }}>ACTIVE CUSTOM MENUS</div>
-                              <div className="tnum" style={{ fontSize: 28, fontWeight: 900, color: '#2563eb', marginTop: 4 }}>
-                                {activeNavMenus.filter((m) => !m.isSample).length}
-                              </div>
-                              <div style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>
-                                {hasSampleMenus ? '+ 1 removable sample menu' : 'Clean production navigation'}
-                              </div>
-                            </div>
-                            <div className="card">
-                              <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-subtle)' }}>ENABLED ERP MODULES</div>
-                              <div className="tnum" style={{ fontSize: 28, fontWeight: 900, color: '#059669', marginTop: 4 }}>
-                                {enabledModulesCount} / {ERP_MODULE_CATALOG.length}
-                              </div>
-                              <div style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>Configurable without code</div>
-                            </div>
-                            <div className="card">
-                              <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-subtle)' }}>AUDIT EVENTS LOGGED</div>
-                              <div className="tnum" style={{ fontSize: 28, fontWeight: 900, marginTop: 4 }}>
-                                {auditLogs.length}
-                              </div>
-                              <div style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>Immutable append-only trail</div>
-                            </div>
-                            <div className="card">
-                              <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-subtle)' }}>TENANT SECURITY</div>
-                              <div style={{ fontSize: 20, fontWeight: 900, color: '#059669', marginTop: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-                                <CheckCircle2 size={20} /> Strict Isolation
-                              </div>
-                              <div style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>Firestore rules verified</div>
-                            </div>
-                          </div>
-
-                          <div className="card col" style={{ gap: 10 }}>
-                            <div className="row-between">
-                              <div style={{ fontWeight: 800, fontSize: 14.5 }}>Recent Tenant Activity</div>
-                              <button className="btn btn-outline btn-sm" onClick={() => setSystemView('audit_logs')}>
-                                View Full Audit Trail
-                              </button>
-                            </div>
-                            {auditLogs.slice(0, 5).map((log) => (
+                        /* Live Zero-Fake-Data Enterprise Dashboard */
+                        (() => {
+                          const activeItems = inventoryItems.filter((i) => !i.isArchived);
+                          const lowStockCount = activeItems.filter((i) => i.minStock > 0 && i.currentStock <= i.minStock).length;
+                          const activeJobs = jobOrders.filter((j) => j.status !== 'PCN_CLOSED');
+                          const pendingReqs = jobLines.filter((l) => l.approvalStatus === 'PENDING').length;
+                          const redVarianceJobs = jobOrders.filter(
+                            (j) => computeJobVarianceSummary(j, jobLines.filter((l) => l.jobOrderId === j.id)).statusColor === 'RED'
+                          ).length;
+                          const warehouseCount = setupRecords.filter((r) => r.kind === 'WAREHOUSE' && r.isActive).length;
+                          return (
+                            <div className="col" style={{ gap: 14 }}>
                               <div
-                                key={log.id}
-                                className="row-between"
                                 style={{
-                                  padding: '8px 10px',
-                                  borderRadius: 8,
-                                  background: 'var(--bg-soft, #f8fafc)',
-                                  gap: 8,
-                                  flexWrap: 'wrap',
+                                  display: 'grid',
+                                  gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
+                                  gap: 12,
                                 }}
                               >
-                                <div style={{ fontSize: 12.5 }}>
-                                  <strong style={{ color: '#2563eb' }}>{log.action}</strong> — {log.summary}
+                                <div className="card">
+                                  <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-subtle)' }}>ACTIVE JOB ORDERS</div>
+                                  <div className="tnum" style={{ fontSize: 28, fontWeight: 900, color: '#2563eb', marginTop: 4 }}>
+                                    {activeJobs.length}
+                                  </div>
+                                  <div style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>
+                                    {jobOrders.length} total • {jobOrders.filter((j) => j.status === 'PCN_CLOSED').length} PCN Closed
+                                  </div>
                                 </div>
-                                <span style={{ fontSize: 11, color: 'var(--text-subtle)' }}>
-                                  {formatDateTime(log.createdAt)}
-                                </span>
+                                <div className="card">
+                                  <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-subtle)' }}>INVENTORY ITEMS</div>
+                                  <div className="tnum" style={{ fontSize: 28, fontWeight: 900, color: '#059669', marginTop: 4 }}>
+                                    {activeItems.length}
+                                  </div>
+                                  <div style={{ fontSize: 11.5, color: lowStockCount > 0 ? '#dc2626' : 'var(--text-subtle)', fontWeight: lowStockCount > 0 ? 700 : 400 }}>
+                                    {lowStockCount > 0 ? `${lowStockCount} Low Stock Alert(s)` : `${warehouseCount} Warehouses`}
+                                  </div>
+                                </div>
+                                <div className="card">
+                                  <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-subtle)' }}>PENDING REQUESTS</div>
+                                  <div className="tnum" style={{ fontSize: 28, fontWeight: 900, color: pendingReqs > 0 ? '#d97706' : undefined, marginTop: 4 }}>
+                                    {pendingReqs}
+                                  </div>
+                                  <div style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>Material / Extra approvals</div>
+                                </div>
+                                <div className="card" style={redVarianceJobs > 0 ? { borderColor: '#fca5a5', background: '#fef2f2' } : undefined}>
+                                  <div style={{ fontSize: 11, fontWeight: 700, color: redVarianceJobs > 0 ? '#dc2626' : 'var(--text-subtle)' }}>VARIANCE ALERTS</div>
+                                  <div className="tnum" style={{ fontSize: 28, fontWeight: 900, color: redVarianceJobs > 0 ? '#dc2626' : '#059669', marginTop: 4 }}>
+                                    {redVarianceJobs}
+                                  </div>
+                                  <div style={{ fontSize: 11.5, color: redVarianceJobs > 0 ? '#b91c1c' : 'var(--text-subtle)' }}>
+                                    {redVarianceJobs > 0 ? 'Job(s) over allowance (RED)' : 'All jobs within allowance (GREEN)'}
+                                  </div>
+                                </div>
                               </div>
-                            ))}
-                          </div>
-                        </div>
+
+                              {/* Quick Launchers into Real Working Modules */}
+                              <div className="card col" style={{ gap: 10 }}>
+                                <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+                                  <div style={{ fontWeight: 800, fontSize: 14.5 }}>Quick Start Workflows</div>
+                                  <span style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>
+                                    {enabledModulesCount}/{ERP_MODULE_CATALOG.length} modules active • {auditLogs.length} audit events
+                                  </span>
+                                </div>
+                                <div className="chip-bar">
+                                  {(
+                                    [
+                                      ['job_orders', 'Job Orders & Variance'],
+                                      ['inventory', 'Inventory & Warehouses'],
+                                      ['material_requests', 'Material Requests'],
+                                      ['quality_control', 'Quality Control'],
+                                      ['suppliers', 'Suppliers & Purchases'],
+                                      ['costing', 'Cost Management'],
+                                      ['settings', 'Company Setup & Custom Fields'],
+                                      ['reports', 'Reports & Export'],
+                                    ] as [ErpModuleKey, string][]
+                                  ).map(([mk, label]) => (
+                                    <button
+                                      key={mk}
+                                      type="button"
+                                      className="btn btn-outline btn-sm"
+                                      onClick={() => {
+                                        const existingMenu = activeNavMenus.find((m) => m.moduleKey === mk);
+                                        if (existingMenu) {
+                                          setSelectedMenuId(existingMenu.id);
+                                        } else {
+                                          openCreateMenuModal(mk);
+                                        }
+                                      }}
+                                    >
+                                      {label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              <div className="card col" style={{ gap: 10 }}>
+                                <div className="row-between">
+                                  <div style={{ fontWeight: 800, fontSize: 14.5 }}>Recent Tenant Activity</div>
+                                  <button className="btn btn-outline btn-sm" onClick={() => setSystemView('audit_logs')}>
+                                    View Full Audit Trail
+                                  </button>
+                                </div>
+                                {auditLogs.slice(0, 6).map((log) => (
+                                  <div
+                                    key={log.id}
+                                    className="row-between"
+                                    style={{
+                                      padding: '8px 10px',
+                                      borderRadius: 8,
+                                      background: 'var(--bg-soft, #f8fafc)',
+                                      gap: 8,
+                                      flexWrap: 'wrap',
+                                    }}
+                                  >
+                                    <div style={{ fontSize: 12.5 }}>
+                                      <strong style={{ color: '#2563eb' }}>{log.action}</strong> — {log.summary}
+                                    </div>
+                                    <span style={{ fontSize: 11, color: 'var(--text-subtle)' }}>
+                                      {formatDateTime(log.createdAt)}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })()
                       ) : (
-                        /* Live Linked Module Workspace Card (Ready for Milestones 2-7 operational forms) */
-                        <div className="card col" style={{ gap: 12, padding: 24 }}>
-                          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                            <span className="badge badge-blue">Module Active: {modMeta.defaultName}</span>
-                            <span className="badge">Category: {modMeta.category}</span>
-                            <span className="badge">Target Milestone: M{modMeta.milestone}</span>
-                          </div>
-                          <div style={{ fontSize: 14, color: 'var(--text-muted)', lineHeight: 1.55 }}>
-                            {modMeta.description}
-                          </div>
-                          <div
-                            style={{
-                              padding: 14,
-                              borderRadius: 10,
-                              background: 'var(--bg-soft, #f8fafc)',
-                              border: '1px solid var(--border)',
-                              fontSize: 12.5,
-                              color: 'var(--text-muted)',
-                            }}
-                          >
-                            <strong>Milestone 1 Foundation Ready:</strong> This dynamic menu is live, role-scoped ({selectedMenu.allowedRoleIds.length} roles), tenant-isolated, and audit-logged. Full operational data entry for <strong>{modMeta.defaultName}</strong> activates in <strong>Milestone {modMeta.milestone}</strong> while keeping your menu structure and permissions intact.
-                          </div>
-                          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                            <button className="btn btn-outline btn-sm" onClick={() => setSystemView('menu_manager')}>
-                              <Sliders size={14} /> Manage Menus
-                            </button>
-                            <button className="btn btn-outline btn-sm" onClick={() => setSystemView('module_manager')}>
-                              <Boxes size={14} /> Configure Modules
-                            </button>
-                          </div>
-                        </div>
+                        /* REAL WORKING OPERATIONAL ERP MODULE */
+                        <ManufacturingErpModuleRenderer
+                          uid={uid}
+                          shop={shop}
+                          moduleKey={selectedMenu.moduleKey}
+                          settings={settings}
+                          setupRecords={setupRecords}
+                          items={inventoryItems}
+                          stockTxns={stockTxns}
+                          jobOrders={jobOrders}
+                          jobLines={jobLines}
+                          actor={actor}
+                          onNotify={onNotify}
+                        />
                       )}
                     </>
                   );

@@ -29,6 +29,7 @@ import com.lankapos.app.core.PinCrypto
 import com.lankapos.app.core.PinLockoutPolicy
 import com.lankapos.app.core.TuitionHelpers
 import com.lankapos.app.data.CartLine
+import com.lankapos.app.data.ErpOpsRepository
 import com.lankapos.app.data.ErpRepository
 import com.lankapos.app.data.cloud.CloudSyncState
 import com.lankapos.app.data.cloud.FirebaseBootstrap
@@ -193,6 +194,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val sync = app.syncEngine
     private val registry = app.registryManager
     private val erpRepo = ErpRepository(app, db)
+    private val erpOpsRepo = ErpOpsRepository(app, db)
 
     private val checkoutGuard = AtomicBoolean(false)
     private var autoSyncJob: Job? = null
@@ -3330,7 +3332,135 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun ensureErpInitializedForActiveShop() {
         val shop = activeShop.value ?: return
         viewModelScope.launch {
-            runCatching { erpRepo.ensureInitialized(shop, erpActorName()) }
+            runCatching {
+                erpRepo.ensureInitialized(shop, erpActorName())
+                erpOpsRepo.pullAllOpsFromCloud(shop.id)
+            }
+        }
+    }
+
+    val erpSetupRecords: StateFlow<List<ErpSetupRecordEntity>> = activeShopId
+        .flatMapLatest { erpOpsRepo.observeSetupRecords(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val erpInventoryItems: StateFlow<List<ErpInventoryItemEntity>> = activeShopId
+        .flatMapLatest { erpOpsRepo.observeInventoryItems(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val erpStockTxns: StateFlow<List<ErpStockTxnEntity>> = activeShopId
+        .flatMapLatest { erpOpsRepo.observeStockTxns(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val erpJobOrders: StateFlow<List<ErpJobOrderEntity>> = activeShopId
+        .flatMapLatest { erpOpsRepo.observeJobOrders(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val erpJobLines: StateFlow<List<ErpJobLineEntity>> = activeShopId
+        .flatMapLatest { erpOpsRepo.observeJobLines(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    fun saveErpSetupRecord(kind: String, code: String, name: String, detailsJson: String) {
+        val shopId = activeShopId.value
+        viewModelScope.launch {
+            runCatching { erpOpsRepo.saveSetupRecord(shopId, kind, code, name, detailsJson, erpActorName()) }
+                .onSuccess { notify("Saved ${kind.lowercase().replace("_", " ")} \"${it.name}\"") }
+                .onFailure { notify(it.message ?: "Unable to save record") }
+        }
+    }
+
+    fun deleteErpSetupRecord(rec: ErpSetupRecordEntity) {
+        viewModelScope.launch {
+            runCatching { erpOpsRepo.deleteSetupRecord(rec, erpActorName()) }
+                .onSuccess { notify("Deleted \"${rec.name}\"") }
+                .onFailure { notify(it.message ?: "Unable to delete record") }
+        }
+    }
+
+    fun saveErpInventoryItem(
+        name: String, code: String, itemType: String, unit: String,
+        warehouseId: String, warehouseName: String, batchNumber: String,
+        openingStock: Double, minStock: Double, unitCostCents: Long
+    ) {
+        val shopId = activeShopId.value
+        viewModelScope.launch {
+            runCatching {
+                erpOpsRepo.saveInventoryItem(shopId, name, code, itemType, unit, warehouseId, warehouseName, batchNumber, openingStock, minStock, unitCostCents, erpActorName())
+            }.onSuccess { notify("Added \"${it.name}\" ✓") }
+                .onFailure { notify(it.message ?: "Unable to save item") }
+        }
+    }
+
+    fun recordErpStockTxn(itemId: String, txnType: String, qtyDelta: Double, txnDate: String, jobNumber: String, notes: String) {
+        val shopId = activeShopId.value
+        val allowNeg = erpSettings.value?.allowNegativeStock ?: false
+        viewModelScope.launch {
+            runCatching { erpOpsRepo.recordAtomicStockTxn(shopId, itemId, txnType, qtyDelta, txnDate, "", jobNumber, notes, allowNeg, erpActorName()) }
+                .onSuccess { notify("Atomic $txnType recorded (Bal: ${Money.formatQty(it.balanceAfter)}) ✓") }
+                .onFailure { notify(it.message ?: "Stock transaction rejected") }
+        }
+    }
+
+    fun saveErpJobOrder(
+        existing: ErpJobOrderEntity?, jobNumber: String, orderType: String, plannedQty: Double,
+        unit: String, allowancePercent: Double, batchOrBlendNo: String, batchOrBlendName: String,
+        productionAreaName: String, startDate: String, status: String
+    ) {
+        val shopId = activeShopId.value
+        viewModelScope.launch {
+            runCatching {
+                erpOpsRepo.saveJobOrder(shopId, existing, jobNumber, orderType, plannedQty, unit, allowancePercent, batchOrBlendNo, batchOrBlendName, productionAreaName, startDate, status, erpActorName())
+            }.onSuccess { notify("Job #${it.jobNumber} (${it.status.replace("_", " ")}) saved ✓") }
+                .onFailure { notify(it.message ?: "Unable to save job order") }
+        }
+    }
+
+    fun saveErpJobCosts(
+        job: ErpJobOrderEntity, revenueCents: Long, labourCents: Long, packagingCents: Long,
+        machineCents: Long, electricityCents: Long, otherCents: Long
+    ) {
+        viewModelScope.launch {
+            runCatching { erpOpsRepo.saveJobCosts(job, revenueCents, labourCents, packagingCents, machineCents, electricityCents, otherCents, erpActorName()) }
+                .onSuccess { notify("Cost sheet updated for #${job.jobNumber} ✓") }
+                .onFailure { notify(it.message ?: "Unable to save costs") }
+        }
+    }
+
+    fun recordErpJobLine(
+        jobOrderId: String, jobNumber: String, lineCategory: String, stage: String,
+        itemId: String, itemName: String, batchRef: String, warehouseName: String, unit: String,
+        eventDate: String, qty: Double, sweepingLossQty: Double, processLossQty: Double,
+        sampleQty: Double, damagedQty: Double, returnQty: Double, approvedQty: Double,
+        rejectedQty: Double, unitCostCents: Long, checkedOk: Boolean, remarks: String, syncStock: Boolean
+    ) {
+        val shopId = activeShopId.value
+        val allowNeg = erpSettings.value?.allowNegativeStock ?: false
+        viewModelScope.launch {
+            runCatching {
+                erpOpsRepo.recordJobLine(
+                    shopId, jobOrderId, jobNumber, lineCategory, stage, itemId, itemName, batchRef,
+                    warehouseName, unit, eventDate, qty, sweepingLossQty, processLossQty, sampleQty,
+                    damagedQty, returnQty, approvedQty, rejectedQty, unitCostCents, checkedOk, remarks,
+                    syncStock, allowNeg, erpActorName()
+                )
+            }.onSuccess { notify("Recorded ${stage.replace("_", " ")} ✓") }
+                .onFailure { notify(it.message ?: "Unable to save movement") }
+        }
+    }
+
+    fun approveOrRejectErpLine(line: ErpJobLineEntity, status: String) {
+        viewModelScope.launch {
+            runCatching { erpOpsRepo.approveOrRejectLine(line, status, erpActorName()) }
+                .onSuccess { notify("Marked $status ✓") }
+                .onFailure { notify(it.message ?: "Unable to update approval") }
+        }
+    }
+
+    fun updateErpWorkflowSettings(orderTypesCsv: String, stagesCsv: String, unitsCsv: String, allowNegativeStock: Boolean) {
+        val shopId = activeShopId.value
+        viewModelScope.launch {
+            runCatching { erpOpsRepo.updateSettingsWorkflow(shopId, orderTypesCsv, stagesCsv, unitsCsv, allowNegativeStock, erpActorName()) }
+                .onSuccess { notify("Workflow policies saved ✓") }
+                .onFailure { notify(it.message ?: "Unable to save policies") }
         }
     }
 
