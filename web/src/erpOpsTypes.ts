@@ -10,7 +10,9 @@ export type ErpSetupKind =
   | 'CUSTOMER'
   | 'MACHINE'
   | 'BOM'
-  | 'QC_CHECKLIST';
+  | 'QC_CHECKLIST'
+  | 'ITEM_CATEGORY'
+  | 'TOOL_TOGGLE';
 
 export interface ErpSetupRecordDoc {
   id: string;

@@ -17,8 +17,8 @@ android {
         applicationId = "com.lankapos.app"
         minSdk = 24
         targetSdk = 37
-        versionCode = 51
-        versionName = "1.19.0-erp6"
+        versionCode = 52
+        versionName = "1.19.0-erp7"
         buildConfigField("String", "PUBLIC_APP_VERSION", "\"1.18.10\"")
 
         val gsFile = file("google-services.json")

@@ -8,13 +8,13 @@
   "notes": "v1.18.10: Stable BILLQIVA POS release for all retail and service shops (100% zero data loss).",
   "adminRelease": {
     "app": "ZELVO",
-    "version": "1.19.0-erp6",
-    "versionCode": 51,
+    "version": "1.19.0-erp7",
+    "versionCode": 52,
     "adminOnly": true,
     "targetBusinessModes": ["MANUFACTURING_ERP"],
-    "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.19.0-erp6/ZELVO.apk",
-    "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.19.0-erp6/ZELVO.apk",
-    "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.19.0-erp6",
-    "notes": "v1.19.0-erp6 (Admin & Manufacturing ERP): Complete 14-Section Enterprise Manufacturing ERP Redesign (Dashboard with 12 KPIs, Orders with 11 statuses & Closing Checklist, Inventory 7 categories, Materials, Production & Configurable BOM, Quality Control, Warehouse, 6-Stage Purchasing, Suppliers, Customers, Employees & 9 Roles, Finance & Costing, 7 Separate Report Categories A–G with styled .xlsx Excel [frozen headers, auto-filters, =SUM() formulas, currency format, Executive Summary sheet] & PDF). Regular shops remain undisturbed on green v1.18.10."
+    "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.19.0-erp7/ZELVO.apk",
+    "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.19.0-erp7/ZELVO.apk",
+    "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.19.0-erp7",
+    "notes": "v1.19.0-erp7 (Admin & Manufacturing ERP): Calm, zero-clutter customizable workspace — 3-step Home, Customize Workspace switch sheet (turn ON only extra tools your company needs), Stock organized into customizable Item Category tabs (+ Category, Search, 1-tap Stock In/Out), calm 3-tab Order workspace (1. Materials / 2. Output / 3. Summary & Excel), and Enterprise .xlsx/PDF exports. Regular shops remain green on v1.18.10."
   }
 }

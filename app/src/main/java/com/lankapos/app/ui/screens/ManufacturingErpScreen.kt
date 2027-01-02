@@ -306,112 +306,97 @@ fun ManufacturingErpRootScreen(
             }
 
             manageOverlay == null && section == 0 -> {
-                // ==================== SIMPLE STEP-BY-STEP HOME DASHBOARD ====================
-                val activeJobs = remember(jobOrders) { jobOrders.filter { it.status != "PCN_CLOSED" } }
+                // ==================== ULTRA-CLEAN CUSTOMIZABLE HOME ====================
+                val activeJobs = remember(jobOrders) { jobOrders.filter { !ErpVarianceCalculator.isOrderClosed(it.status) } }
                 val activeItemsCount = remember(inventoryItems) { inventoryItems.count { !it.isArchived } }
                 val lowStockCount = remember(inventoryItems) { inventoryItems.count { !it.isArchived && it.minStock > 0.0 && it.currentStock <= it.minStock } }
                 val redVarianceCount = remember(jobOrders, jobLines) {
                     jobOrders.count { j -> ErpVarianceCalculator.compute(j, jobLines.filter { it.jobOrderId == j.id }).statusColor == "RED" }
                 }
-                val extraCustomMenus = remember(activeNavMenus) {
-                    activeNavMenus.filter { !it.isSample && it.moduleKey != "dashboard" }
+                val totalAlerts = lowStockCount + redVarianceCount
+
+                // Extra tools turned ON by this company (saved in erpSetupRecords kind="TOOL_TOGGLE" — all OFF by default for a clean screen!)
+                val enabledToolKeys = remember(setupRecords) {
+                    setupRecords.filter { it.kind == "TOOL_TOGGLE" && it.isActive }.map { it.code }.toSet()
                 }
-                var showExtraMenusCard by remember { mutableStateOf(extraCustomMenus.isNotEmpty()) }
+                val allOptionalTools = remember {
+                    listOf(
+                        Triple("production", "Production & BOM", "Track output, machines & material recipes"),
+                        Triple("quality_control", "Quality Control", "Incoming, in-process & finished QC checks"),
+                        Triple("purchases", "Purchasing", "Purchase requests, POs & supplier invoices"),
+                        Triple("suppliers", "Suppliers", "Supplier directory & purchase history"),
+                        Triple("customers", "Customers", "Customer directory linked to orders"),
+                        Triple("employees", "Employees", "Departments, staff & roles"),
+                        Triple("costing", "Costs & Profit", "Labour, overheads & order profit/loss")
+                    )
+                }
+                val visibleTools = remember(enabledToolKeys) { allOptionalTools.filter { it.first in enabledToolKeys } }
+                var showCustomizeDialog by remember { mutableStateOf(false) }
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    // Clean 2x2 Summary Tiles
+                    // 1. Clean 3-Number Status Strip
                     item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            ErpMetricCard(
+                                title = "OPEN ORDERS",
+                                value = "${activeJobs.size}",
+                                subtitle = "${jobOrders.size} total",
+                                accent = BrandBlue,
+                                onClick = { onSwitchSection(1) },
+                                modifier = Modifier.weight(1f)
+                            )
                             ErpMetricCard(
                                 title = "STOCK ITEMS",
                                 value = "$activeItemsCount",
-                                subtitle = if (lowStockCount > 0) "$lowStockCount low stock" else "Materials & products",
+                                subtitle = if (lowStockCount > 0) "$lowStockCount low" else "Healthy",
                                 accent = if (lowStockCount > 0) RoseDanger else EmeraldPay,
                                 onClick = { onSwitchSection(2) },
                                 modifier = Modifier.weight(1f)
                             )
                             ErpMetricCard(
-                                title = "ACTIVE JOBS",
-                                value = "${activeJobs.size}",
-                                subtitle = "${jobOrders.size} total jobs",
-                                accent = BrandBlue,
-                                onClick = { onSwitchSection(1) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                    item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            ErpMetricCard(
-                                title = "MATERIAL STATUS",
-                                value = if (redVarianceCount > 0) "$redVarianceCount Over" else "All OK",
-                                subtitle = if (redVarianceCount > 0) "Over allowance (RED)" else "Within limit (GREEN)",
-                                accent = if (redVarianceCount > 0) RoseDanger else EmeraldPay,
-                                onClick = { onSwitchSection(3) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            ErpMetricCard(
-                                title = "EXCEL / PDF",
-                                value = "7 Reports",
-                                subtitle = "Tap to view & export",
-                                accent = Color(0xFF0F766E),
+                                title = "ALERTS",
+                                value = if (totalAlerts > 0) "$totalAlerts" else "OK",
+                                subtitle = if (totalAlerts > 0) "Check now" else "No issues",
+                                accent = if (totalAlerts > 0) RoseDanger else EmeraldPay,
                                 onClick = { onSwitchSection(3) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
                     }
 
-                    // Crystal-Clear 1 → 4 Step-by-Step Workflow Guide
+                    // 2. Simple 3-Step Daily Workspace (Impossible to get confused!)
                     item {
                         PosCard(modifier = Modifier.fillMaxWidth()) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text(
-                                    "How to Work (Follow Steps 1 → 4)",
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                            Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("Daily Work — 3 Simple Steps", fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold)
                                 ErpGuideStepRow(
                                     stepNumber = "1",
-                                    title = "Add Stock & Materials",
-                                    subtitle = "Add raw materials, packaging or products with unit (kg, pcs, L, box)",
+                                    title = "Stock & Item Categories",
+                                    subtitle = "Keep Raw Materials, Packaging, Finished Goods (or your own categories) neatly separated",
                                     done = activeItemsCount > 0,
-                                    badge = if (activeItemsCount > 0) "$activeItemsCount added" else "Start here",
+                                    badge = if (activeItemsCount > 0) "$activeItemsCount items" else "Open Stock",
                                     accent = EmeraldPay,
                                     onClick = { onSwitchSection(2) }
                                 )
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
                                 ErpGuideStepRow(
                                     stepNumber = "2",
-                                    title = "Create a Job Order",
-                                    subtitle = "Enter Job No, planned quantity, unit & allowed extra %",
+                                    title = "Orders & Daily Entries",
+                                    subtitle = "Create an Order → Give Materials → Record Finished Output → Close",
                                     done = jobOrders.isNotEmpty(),
-                                    badge = if (jobOrders.isNotEmpty()) "${jobOrders.size} jobs" else "Next",
+                                    badge = if (jobOrders.isNotEmpty()) "${activeJobs.size} open" else "New Order",
                                     accent = BrandBlue,
                                     onClick = { onSwitchSection(1) }
                                 )
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
                                 ErpGuideStepRow(
                                     stepNumber = "3",
-                                    title = "Issue, Loss, Return & Output",
-                                    subtitle = "Open any Job and tap Steps 1→5 to record daily material work",
-                                    done = jobLines.isNotEmpty(),
-                                    badge = if (jobLines.isNotEmpty()) "${jobLines.size} entries" else "Open Job",
-                                    accent = Color(0xFF7C3AED),
-                                    onClick = { onSwitchSection(1) }
-                                )
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-                                ErpGuideStepRow(
-                                    stepNumber = "4",
-                                    title = "Download Excel (.xlsx) & PDF Reports",
-                                    subtitle = "View all 7 categories (Orders to Finance) & export Enterprise Excel (.xlsx)",
+                                    title = "Excel (.xlsx) & PDF Reports",
+                                    subtitle = "Download clean Excel or PDF reports for Orders, Stock, Wastage & Costs",
                                     done = false,
                                     badge = "Excel / PDF",
                                     accent = Color(0xFF0F766E),
@@ -421,19 +406,41 @@ fun ManufacturingErpRootScreen(
                         }
                     }
 
-                    // Active Jobs Quick Access
-                    if (activeJobs.isNotEmpty()) {
+                    // 3. Open Orders (Tap any order to work immediately)
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Active Orders (${activeJobs.size})", fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
+                            TextButton(onClick = { onSwitchSection(1) }) { Text("All Orders →") }
+                        }
+                    }
+                    if (activeJobs.isEmpty()) {
                         item {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Open Jobs (${activeJobs.size}) — Tap to work", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
-                                TextButton(onClick = { onSwitchSection(1) }) { Text("All Jobs") }
+                            PosCard(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(18.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text("No open orders yet", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    Text(
+                                        "Start by adding your stock items in Step 1, or create your first production order right away.",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Button(onClick = { onSwitchSection(1) }, shape = RoundedCornerShape(10.dp)) {
+                                        Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Create First Order", fontWeight = FontWeight.Bold)
+                                    }
+                                }
                             }
                         }
-                        items(activeJobs.take(4), key = { it.id }) { j ->
+                    } else {
+                        items(activeJobs.take(5), key = { it.id }) { j ->
                             val v = ErpVarianceCalculator.compute(j, jobLines.filter { it.jobOrderId == j.id })
                             val isRed = v.statusColor == "RED"
                             PosCard(onClick = { onSwitchSection(1) }, modifier = Modifier.fillMaxWidth()) {
@@ -443,9 +450,9 @@ fun ManufacturingErpRootScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("Job #${j.jobNumber} • ${j.orderType}", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                                        Text("Order #${j.jobNumber}", fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
                                         Text(
-                                            "Planned: ${com.lankapos.app.core.Money.formatQty(j.plannedQty)} ${j.unit} • Used: ${com.lankapos.app.core.Money.formatQty(v.netConsumedQty)} ${j.unit}",
+                                            "${j.orderType} • Planned ${com.lankapos.app.core.Money.formatQty(j.plannedQty)} ${j.unit} • Used ${com.lankapos.app.core.Money.formatQty(v.netConsumedQty)}",
                                             fontSize = 12.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -455,11 +462,11 @@ fun ManufacturingErpRootScreen(
                                         shape = RoundedCornerShape(999.dp)
                                     ) {
                                         Text(
-                                            if (isRed) "OVER +${v.extraUsedPercent}%" else "OK ${v.extraUsedPercent}%",
+                                            if (isRed) "OVER +${v.extraUsedPercent}%" else "OK",
                                             color = Color.White,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.ExtraBold,
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                         )
                                     }
                                 }
@@ -467,106 +474,105 @@ fun ManufacturingErpRootScreen(
                         }
                     }
 
-                    // Quick Access to All Enterprise Sections (Production/BOM, QC, Purchasing, Suppliers, Customers, Employees, Finance)
-                    item {
-                        PosCard(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("All ERP Modules (Tap to open)", fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold)
+                    // 4. Company-Enabled Extra Tools (ONLY shows tools the owner actually switched ON!)
+                    if (visibleTools.isNotEmpty()) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("My Extra Tools", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(
-                                        listOf(
-                                            "production" to "Production & BOM",
-                                            "quality_control" to "Quality Control",
-                                            "purchases" to "Purchasing",
-                                            "suppliers" to "Suppliers",
-                                            "customers" to "Customers",
-                                            "employees" to "Employees",
-                                            "costing" to "Finance & Cost",
-                                            "setup" to "Settings"
-                                        )
-                                    ) { sec ->
+                                    items(visibleTools) { tool ->
                                         OutlinedButton(
-                                            onClick = { manageOverlay = sec.first },
+                                            onClick = { manageOverlay = tool.first },
                                             shape = RoundedCornerShape(10.dp),
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                        ) { Text(sec.second, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                        ) { Text(tool.second, fontSize = 12.5.sp, fontWeight = FontWeight.Bold) }
                                     }
                                 }
                             }
                         }
                     }
 
-                    // Collapsible Optional Extra Menus (keeps Home clean while preserving + ADD MENU)
+                    // 5. Single Clean "Customize My Workspace" Button
                     item {
-                        PosCard(modifier = Modifier.fillMaxWidth()) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().clickable { showExtraMenusCard = !showExtraMenusCard },
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("Custom Extra Menus (${extraCustomMenus.size})", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-                                        Text("Optional: Quality Check, Suppliers, Purchases, Costing", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Button(
-                                        onClick = { openAddMenu() },
-                                        shape = RoundedCornerShape(9.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White)
-                                    ) {
-                                        Icon(Icons.Default.Add, null, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(3.dp))
-                                        Text("+ ADD MENU", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold)
-                                    }
-                                }
-                                if (showExtraMenusCard && extraCustomMenus.isNotEmpty()) {
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        item {
-                                            PosChip("Overview", selectedMenuId == null, { selectedMenuId = null })
-                                        }
-                                        items(extraCustomMenus, key = { it.id }) { m ->
-                                            PosChip(
-                                                label = m.name,
-                                                selected = selectedMenuId == m.id,
-                                                onClick = {
-                                                    when (m.moduleKey) {
-                                                        "job_orders" -> onSwitchSection(1)
-                                                        "inventory", "warehouses", "materials", "products" -> onSwitchSection(2)
-                                                        "reports" -> onSwitchSection(3)
-                                                        else -> selectedMenuId = if (selectedMenuId == m.id) null else m.id
-                                                    }
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                        OutlinedButton(
+                            onClick = { showCustomizeDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().height(46.dp)
+                        ) {
+                            Icon(Icons.Default.Tune, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Customize Workspace (${visibleTools.size} extra tool${if (visibleTools.size == 1) "" else "s"} on)",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
                         }
                     }
+                }
 
-                    // Render selected custom extra menu if chosen
-                    if (selectedMenu != null && selectedMenu.moduleKey != "dashboard") {
-                        val isModEnabled = moduleEnabledMap[selectedMenu.moduleKey] ?: true
-                        if (isModEnabled) {
-                            item {
-                                ManufacturingErpLiveModuleBody(
-                                    shop = shop,
-                                    moduleKey = selectedMenu.moduleKey,
-                                    settings = settings,
-                                    setupRecords = setupRecords,
-                                    items = inventoryItems,
-                                    stockTxns = stockTxns,
-                                    jobOrders = jobOrders,
-                                    jobLines = jobLines,
-                                    ops = opsCallbacks
-                                )
+                // Clean Customize Workspace Dialog (Turn ON/OFF extra tools per company)
+                if (showCustomizeDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showCustomizeDialog = false },
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        title = {
+                            Column {
+                                Text("Customize Your Workspace", fontWeight = FontWeight.ExtraBold)
+                                Text("Switch ON only the extra tools your company needs.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                        },
+                        text = {
+                            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                allOptionalTools.forEach { (key, title, desc) ->
+                                    val existing = setupRecords.firstOrNull { it.kind == "TOOL_TOGGLE" && it.code == key }
+                                    val isOn = existing?.isActive == true
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                if (isOn && existing != null) {
+                                                    opsCallbacks.onDeleteSetupRecord(existing)
+                                                } else {
+                                                    opsCallbacks.onSaveSetupRecord("TOOL_TOGGLE", key, title, "{}")
+                                                }
+                                            }
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                            Text(title, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                            Text(desc, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Switch(
+                                            checked = isOn,
+                                            onCheckedChange = { checked ->
+                                                if (!checked && existing != null) {
+                                                    opsCallbacks.onDeleteSetupRecord(existing)
+                                                } else if (checked) {
+                                                    opsCallbacks.onSaveSetupRecord("TOOL_TOGGLE", key, title, "{}")
+                                                }
+                                            }
+                                        )
+                                    }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                                    OutlinedButton(
+                                        onClick = { showCustomizeDialog = false; openAddMenu() },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("+ Custom Menu", fontSize = 12.sp) }
+                                    OutlinedButton(
+                                        onClick = { showCustomizeDialog = false; manageOverlay = "setup" },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Company Setup", fontSize = 12.sp) }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            Button(onClick = { showCustomizeDialog = false }) { Text("Done", fontWeight = FontWeight.Bold) }
                         }
-                    }
+                    )
                 }
             }
 

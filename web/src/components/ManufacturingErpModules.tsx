@@ -1392,6 +1392,18 @@ const InventoryAndWarehouseModule: React.FC<ErpModuleViewProps> = ({
 }) => {
   const cur = settings?.currency || shop.currency || 'LKR';
   const warehouses = useMemo(() => setupRecords.filter((r) => r.kind === 'WAREHOUSE'), [setupRecords]);
+  const customCategories = useMemo(
+    () => setupRecords.filter((r) => r.kind === 'ITEM_CATEGORY' && r.isActive).map((r) => r.name.trim()).filter(Boolean),
+    [setupRecords]
+  );
+  const categories = useMemo(() => {
+    const set = new Set<string>(['Raw Material', 'Packaging Material', 'Finished Product']);
+    customCategories.forEach((c) => set.add(c));
+    items.filter((i) => !i.isArchived && i.itemType).forEach((i) => set.add(i.itemType.trim()));
+    return Array.from(set);
+  }, [customCategories, items]);
+  const [showAddCat, setShowAddCat] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState(
     moduleKey === 'materials' ? 'Raw Material' : moduleKey === 'products' ? 'Finished Product' : 'ALL'
@@ -1537,14 +1549,55 @@ const InventoryAndWarehouseModule: React.FC<ErpModuleViewProps> = ({
             Atomic Receive / Issue / Return / Adjustment ledger with negative-stock protection ({settings?.allowNegativeStock ? 'Negative allowed' : 'Negative blocked'}).
           </div>
         </div>
-        <div className="row" style={{ gap: 8 }}>
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn-outline btn-sm" onClick={() => setShowAddCat((v) => !v)}>
+            + Category
+          </button>
           <button type="button" className="btn btn-outline btn-sm" onClick={() => setShowAddWh((v) => !v)}>
             + Warehouse
           </button>
           <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowAddItem((v) => !v)}>
-            <Plus size={14} /> Add Inventory Item
+            <Plus size={14} /> Add Item
           </button>
         </div>
+      </div>
+
+      {showAddCat && (
+        <form
+          className="card row"
+          style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const clean = newCatName.trim();
+            if (!clean) return;
+            await saveErpSetupRecord(uid, shop.id, null, { kind: 'ITEM_CATEGORY', code: clean.slice(0, 10).toUpperCase(), name: clean, detailsJson: '{}' }, actor);
+            setTypeFilter(clean);
+            setItemType(clean);
+            setNewCatName('');
+            setShowAddCat(false);
+            onNotify(`Added stock category "${clean}"`);
+          }}
+        >
+          <input className="input" style={{ flex: '1 1 220px' }} required placeholder="New category name (e.g. Spare Parts, Labels, Chemicals, Fabrics)..." value={newCatName} onChange={(e) => setNewCatName(e.target.value)} />
+          <button type="submit" className="btn btn-primary btn-sm">Add Category</button>
+          <button type="button" className="btn btn-outline btn-sm" onClick={() => setShowAddCat(false)}>Cancel</button>
+        </form>
+      )}
+
+      {/* Clean Customizable Category Tabs */}
+      <div className="chip-bar">
+        <button type="button" className={typeFilter === 'ALL' ? 'btn btn-primary btn-sm' : 'btn btn-outline btn-sm'} onClick={() => setTypeFilter('ALL')}>
+          All ({items.filter((i) => !i.isArchived).length})
+        </button>
+        {categories.map((c) => {
+          const cnt = items.filter((i) => !i.isArchived && i.itemType === c).length;
+          const lbl = c === 'Raw Material' ? 'Raw Materials' : c === 'Packaging Material' ? 'Packaging' : c === 'Finished Product' ? 'Finished Goods' : c;
+          return (
+            <button key={c} type="button" className={typeFilter === c ? 'btn btn-primary btn-sm' : 'btn btn-outline btn-sm'} onClick={() => { setTypeFilter(c); setItemType(c); }}>
+              {lbl} ({cnt})
+            </button>
+          );
+        })}
       </div>
 
       {showAddWh && (
@@ -1575,7 +1628,7 @@ const InventoryAndWarehouseModule: React.FC<ErpModuleViewProps> = ({
             <input className="input" required placeholder="Item Name *" value={name} onChange={(e) => setName(e.target.value)} />
             <input className="input" placeholder="Item Code / Barcode (Auto)" value={code} onChange={(e) => setCode(e.target.value)} />
             <select className="input" value={itemType} onChange={(e) => setItemType(e.target.value)}>
-              {ERP_INVENTORY_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+              {Array.from(new Set([...categories, ...ERP_INVENTORY_TYPES])).map((t) => <option key={t} value={t}>{t}</option>)}
             </select>
             <UnitSelect value={unit} onChange={setUnit} companyUnits={settings?.measurementUnits} />
             <select className="input" value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
