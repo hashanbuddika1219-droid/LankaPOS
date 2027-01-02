@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -119,9 +120,16 @@ fun ManufacturingErpRootScreen(
     val enabledModulesCount = remember(moduleEnabledMap) { moduleEnabledMap.values.count { it } }
 
     var selectedMenuId by remember { mutableStateOf<String?>(null) }
+    var manageOverlay by remember { mutableStateOf<String?>(null) } // null | "menus" | "modules" | "setup" | "audit"
+    var showManageDropdown by remember { mutableStateOf(false) }
+
+    // Clear manage overlay whenever user taps a bottom tab
+    LaunchedEffect(section) {
+        manageOverlay = null
+    }
     LaunchedEffect(activeNavMenus) {
-        if (selectedMenuId == null || activeNavMenus.none { it.id == selectedMenuId }) {
-            selectedMenuId = activeNavMenus.firstOrNull()?.id
+        if (selectedMenuId != null && activeNavMenus.none { it.id == selectedMenuId }) {
+            selectedMenuId = null
         }
     }
     val selectedMenu = activeNavMenus.firstOrNull { it.id == selectedMenuId }
@@ -129,14 +137,14 @@ fun ManufacturingErpRootScreen(
     // Add / Edit Menu Modal State
     var showMenuDialog by remember { mutableStateOf(false) }
     var editingMenu by remember { mutableStateOf<ErpMenuEntity?>(null) }
-    var presetModuleKey by remember { mutableStateOf("dashboard") }
+    var presetModuleKey by remember { mutableStateOf("quality_control") }
     var presetParentId by remember { mutableStateOf("") }
 
     // Confirmation Dialog States
     var deleteConfirmTarget by remember { mutableStateOf<Pair<ErpMenuEntity, Boolean>?>(null) }
     var confirmClearSample by remember { mutableStateOf(false) }
 
-    fun openAddMenu(modKey: String = "dashboard", parentId: String = "") {
+    fun openAddMenu(modKey: String = "quality_control", parentId: String = "") {
         editingMenu = null
         presetModuleKey = modKey
         presetParentId = parentId
@@ -155,7 +163,7 @@ fun ManufacturingErpRootScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Enterprise Top Header
+        // Clean Minimal Top Header
         Surface(
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 0.dp
@@ -164,7 +172,7 @@ fun ManufacturingErpRootScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -173,17 +181,29 @@ fun ManufacturingErpRootScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .background(BrandBlueSoft, RoundedCornerShape(10.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.Factory, null, tint = BrandBlue, modifier = Modifier.size(20.dp))
+                        if (manageOverlay != null) {
+                            IconButton(onClick = { manageOverlay = null }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = BrandBlue)
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .background(BrandBlueSoft, RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Factory, null, tint = BrandBlue, modifier = Modifier.size(19.dp))
+                            }
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = shop.name,
+                                text = when (manageOverlay) {
+                                    "menus" -> "Menu Manager"
+                                    "modules" -> "Modules ($enabledModulesCount/${ErpModuleCatalog.ALL_MODULES.size})"
+                                    "setup" -> "Company Setup & Fields"
+                                    "audit" -> "Activity Log"
+                                    else -> shop.name
+                                },
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
@@ -191,7 +211,13 @@ fun ManufacturingErpRootScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Manufacturing ERP • ${settings?.currency ?: shop.currency} • Isolated Tenant",
+                                text = when {
+                                    manageOverlay != null -> shop.name
+                                    section == 1 -> "Job Orders & Production"
+                                    section == 2 -> "Stock & Warehouses"
+                                    section == 3 -> "Reports & Summary"
+                                    else -> "Manufacturing ERP • ${settings?.currency ?: shop.currency}"
+                                },
                                 fontSize = 11.5.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -199,15 +225,43 @@ fun ManufacturingErpRootScreen(
                             )
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (hasSampleMenus) {
-                            OutlinedButton(
-                                onClick = { confirmClearSample = true },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.6f))
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box {
+                            IconButton(onClick = { showManageDropdown = true }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Default.Settings, "Manage ERP", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            DropdownMenu(
+                                expanded = showManageDropdown,
+                                onDismissRequest = { showManageDropdown = false }
                             ) {
-                                Text("Clear Sample", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = AmberWarn)
+                                DropdownMenuItem(
+                                    text = { Text("Company Setup & Custom Fields", fontWeight = FontWeight.SemiBold) },
+                                    leadingIcon = { Icon(Icons.Default.Business, null, modifier = Modifier.size(18.dp)) },
+                                    onClick = { showManageDropdown = false; manageOverlay = "setup" }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Menu Manager (${liveMenus.size})", fontWeight = FontWeight.SemiBold) },
+                                    leadingIcon = { Icon(Icons.Default.Tune, null, modifier = Modifier.size(18.dp)) },
+                                    onClick = { showManageDropdown = false; manageOverlay = "menus" }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Modules ($enabledModulesCount/19)", fontWeight = FontWeight.SemiBold) },
+                                    leadingIcon = { Icon(Icons.Default.Widgets, null, modifier = Modifier.size(18.dp)) },
+                                    onClick = { showManageDropdown = false; manageOverlay = "modules" }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Activity Log", fontWeight = FontWeight.SemiBold) },
+                                    leadingIcon = { Icon(Icons.Default.History, null, modifier = Modifier.size(18.dp)) },
+                                    onClick = { showManageDropdown = false; manageOverlay = "audit" }
+                                )
+                                if (hasSampleMenus) {
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text("Clear Sample Menu", color = AmberWarn, fontWeight = FontWeight.Bold) },
+                                        leadingIcon = { Icon(Icons.Default.DeleteSweep, null, tint = AmberWarn, modifier = Modifier.size(18.dp)) },
+                                        onClick = { showManageDropdown = false; confirmClearSample = true }
+                                    )
+                                }
                             }
                         }
                         IconButton(onClick = onOpenBusinessProfiles, modifier = Modifier.size(36.dp)) {
@@ -219,61 +273,161 @@ fun ManufacturingErpRootScreen(
             }
         }
 
-        // Section Content
-        when (section) {
-            0 -> {
-                // ==================== ERP WORKSPACE (SINGLE + ADD MENU + DYNAMIC NAVIGATION) ====================
+        // Route either Manage Overlay OR Clean Daily Tabs (0=Home, 1=Jobs, 2=Stock, 3=Reports)
+        when {
+            manageOverlay == "setup" -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // ONE primary + ADD MENU button + clean dynamic navigation strip
+                    item {
+                        ManufacturingErpLiveModuleBody(
+                            shop = shop,
+                            moduleKey = "settings",
+                            settings = settings,
+                            setupRecords = setupRecords,
+                            items = inventoryItems,
+                            stockTxns = stockTxns,
+                            jobOrders = jobOrders,
+                            jobLines = jobLines,
+                            ops = opsCallbacks
+                        )
+                    }
+                }
+            }
+
+            manageOverlay == null && section == 0 -> {
+                // ==================== SIMPLE CLEAN HOME DASHBOARD ====================
+                val activeJobs = remember(jobOrders) { jobOrders.filter { it.status != "PCN_CLOSED" } }
+                val activeItemsCount = remember(inventoryItems) { inventoryItems.count { !it.isArchived } }
+                val lowStockCount = remember(inventoryItems) { inventoryItems.count { !it.isArchived && it.minStock > 0.0 && it.currentStock <= it.minStock } }
+                val redVarianceCount = remember(jobOrders, jobLines) {
+                    jobOrders.count { j -> ErpVarianceCalculator.compute(j, jobLines.filter { it.jobOrderId == j.id }).statusColor == "RED" }
+                }
+                val extraCustomMenus = remember(activeNavMenus) {
+                    activeNavMenus.filter { !it.isSample && it.moduleKey != "dashboard" }
+                }
+
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Clean 2x2 Actionable Summary Tiles
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            ErpMetricCard(
+                                title = "ACTIVE JOBS",
+                                value = "${activeJobs.size}",
+                                subtitle = "${jobOrders.size} total • Tap to open",
+                                accent = BrandBlue,
+                                onClick = { onSwitchSection(1) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ErpMetricCard(
+                                title = "STOCK ITEMS",
+                                value = "$activeItemsCount",
+                                subtitle = if (lowStockCount > 0) "$lowStockCount low stock" else "All stocked",
+                                accent = if (lowStockCount > 0) RoseDanger else EmeraldPay,
+                                onClick = { onSwitchSection(2) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            ErpMetricCard(
+                                title = "VARIANCE STATUS",
+                                value = if (redVarianceCount > 0) "$redVarianceCount Over" else "All OK",
+                                subtitle = if (redVarianceCount > 0) "Needs review (RED)" else "Within limit (GREEN)",
+                                accent = if (redVarianceCount > 0) RoseDanger else EmeraldPay,
+                                onClick = { onSwitchSection(3) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ErpMetricCard(
+                                title = "REPORTS",
+                                value = "4 Views",
+                                subtitle = "Jobs • Stock • Loss • Cost",
+                                accent = BrandBlue,
+                                onClick = { onSwitchSection(3) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    // Primary 1-Tap Quick Actions
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = { onSwitchSection(1) },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
+                                modifier = Modifier.weight(1f).height(46.dp)
+                            ) {
+                                Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Job Orders", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { onSwitchSection(2) },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).height(46.dp)
+                            ) {
+                                Icon(Icons.Default.Inventory2, null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Stock & Stores", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                            }
+                        }
+                    }
+
+                    // Clean Custom Menus Bar (ONE + ADD MENU button)
                     item {
                         PosCard(modifier = Modifier.fillMaxWidth()) {
                             Column(
-                                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text(
-                                        "Company Navigation (${activeNavMenus.size})",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                    Text("Extra Menus", fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold)
                                     Button(
                                         onClick = { openAddMenu() },
-                                        shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                        shape = RoundedCornerShape(9.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White)
                                     ) {
-                                        Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Default.Add, null, modifier = Modifier.size(15.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("+ ADD MENU", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
+                                        Text("+ ADD MENU", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
                                     }
                                 }
-
-                                if (activeNavMenus.isEmpty()) {
+                                if (extraCustomMenus.isEmpty()) {
                                     Text(
-                                        "Clean workspace active. Tap + ADD MENU to create custom company menus linked to any of the 19 universal ERP modules.",
-                                        fontSize = 12.5.sp,
+                                        "Add optional menus like Quality Control, Suppliers, or Costing whenever your company needs them.",
+                                        fontSize = 12.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 } else {
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        items(activeNavMenus, key = { it.id }) { m ->
-                                            val isSelected = selectedMenu?.id == m.id
-                                            val prefix = if (m.parentMenuId.isNotBlank()) "↳ " else ""
-                                            val tag = if (m.isSample) " (SAMPLE)" else ""
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        item {
+                                            PosChip("Overview", selectedMenuId == null, { selectedMenuId = null })
+                                        }
+                                        items(extraCustomMenus, key = { it.id }) { m ->
                                             PosChip(
-                                                label = "$prefix${m.name}$tag",
-                                                selected = isSelected,
-                                                onClick = { selectedMenuId = m.id }
+                                                label = m.name,
+                                                selected = selectedMenuId == m.id,
+                                                onClick = {
+                                                    when (m.moduleKey) {
+                                                        "job_orders" -> onSwitchSection(1)
+                                                        "inventory", "warehouses", "materials", "products" -> onSwitchSection(2)
+                                                        "reports" -> onSwitchSection(3)
+                                                        else -> selectedMenuId = if (selectedMenuId == m.id) null else m.id
+                                                    }
+                                                }
                                             )
                                         }
                                     }
@@ -282,217 +436,10 @@ fun ManufacturingErpRootScreen(
                         }
                     }
 
-                    if (selectedMenu == null) {
-                        item {
-                            PosCard(modifier = Modifier.fillMaxWidth()) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth().padding(24.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(Icons.Default.Factory, null, tint = BrandBlue, modifier = Modifier.size(40.dp))
-                                    Text("Clean Manufacturing ERP Workspace", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
-                                    Text(
-                                        "Zero forced factory categories and zero fake numbers. Configure menus and activate only the modules your company uses.",
-                                        fontSize = 13.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedButton(onClick = { onSwitchSection(2) }) { Text("Browse 19 Modules") }
-                                        OutlinedButton(onClick = { onSwitchSection(1) }) { Text("Menu Manager") }
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        val modMeta = ErpModuleCatalog.metaFor(selectedMenu.moduleKey)
+                    // If user picked a custom extra menu (e.g. QC, Suppliers, Costing, Setup), render it right here
+                    if (selectedMenu != null && selectedMenu.moduleKey != "dashboard") {
                         val isModEnabled = moduleEnabledMap[selectedMenu.moduleKey] ?: true
-                        item {
-                            PosCard(modifier = Modifier.fillMaxWidth()) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(38.dp)
-                                                    .background(BrandBlueSoft, RoundedCornerShape(10.dp)),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(erpIconVector(selectedMenu.icon), null, tint = BrandBlue, modifier = Modifier.size(20.dp))
-                                            }
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                    Text(
-                                                        selectedMenu.name,
-                                                        fontSize = 16.sp,
-                                                        fontWeight = FontWeight.ExtraBold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    if (selectedMenu.isSample) {
-                                                        Surface(color = AmberBg, shape = RoundedCornerShape(999.dp)) {
-                                                            Text(
-                                                                "SAMPLE",
-                                                                color = AmberWarn,
-                                                                fontSize = 10.sp,
-                                                                fontWeight = FontWeight.ExtraBold,
-                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                                Text(
-                                                    selectedMenu.description.ifBlank { modMeta.description },
-                                                    fontSize = 12.sp,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                        IconButton(onClick = { openEditMenu(selectedMenu) }) {
-                                            Icon(Icons.Default.Edit, "Edit Menu", tint = BrandBlue)
-                                        }
-                                    }
-
-                                    if (!isModEnabled) {
-                                        Surface(color = AmberBg, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth().padding(10.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                Text(
-                                                    "Module \"${modMeta.defaultName}\" is disabled. Existing data is safe.",
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = AmberWarn,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                TextButton(onClick = { onSwitchSection(2) }) { Text("Enable") }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if (isModEnabled && selectedMenu.moduleKey == "dashboard") {
-                            val activeJobsCount = jobOrders.count { it.status != "PCN_CLOSED" }
-                            val activeItemsCount = inventoryItems.count { !it.isArchived }
-                            val lowStockCount = inventoryItems.count { !it.isArchived && it.minStock > 0.0 && it.currentStock <= it.minStock }
-                            val pendingReqsCount = jobLines.count { it.approvalStatus == "PENDING" }
-                            val redVarianceCount = jobOrders.count { j ->
-                                ErpVarianceCalculator.compute(j, jobLines.filter { it.jobOrderId == j.id }).statusColor == "RED"
-                            }
-                            item {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                    ErpMetricCard(
-                                        title = "ACTIVE JOBS",
-                                        value = "$activeJobsCount",
-                                        subtitle = "${jobOrders.size} total orders",
-                                        accent = BrandBlue,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    ErpMetricCard(
-                                        title = "INVENTORY",
-                                        value = "$activeItemsCount",
-                                        subtitle = if (lowStockCount > 0) "$lowStockCount low stock" else "In stock",
-                                        accent = if (lowStockCount > 0) RoseDanger else EmeraldPay,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                            }
-                            item {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                    ErpMetricCard(
-                                        title = "PENDING REQS",
-                                        value = "$pendingReqsCount",
-                                        subtitle = "Awaiting approval",
-                                        accent = if (pendingReqsCount > 0) AmberWarn else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    ErpMetricCard(
-                                        title = "VARIANCE",
-                                        value = "$redVarianceCount",
-                                        subtitle = if (redVarianceCount > 0) "Over allowance (RED)" else "Within limit (GREEN)",
-                                        accent = if (redVarianceCount > 0) RoseDanger else EmeraldPay,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                            }
-                            item {
-                                PosCard(modifier = Modifier.fillMaxWidth()) {
-                                    Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text("Quick Start Modules", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            items(
-                                                listOf(
-                                                    "job_orders" to "Job Orders",
-                                                    "inventory" to "Inventory",
-                                                    "material_requests" to "Requests",
-                                                    "quality_control" to "QC",
-                                                    "suppliers" to "Suppliers",
-                                                    "costing" to "Costing",
-                                                    "settings" to "Setup",
-                                                    "reports" to "Reports"
-                                                )
-                                            ) { (mk, label) ->
-                                                OutlinedButton(
-                                                    onClick = {
-                                                        val existing = activeNavMenus.firstOrNull { it.moduleKey == mk }
-                                                        if (existing != null) selectedMenuId = existing.id else openAddMenu(mk)
-                                                    },
-                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                                ) { Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            item {
-                                PosCard(modifier = Modifier.fillMaxWidth()) {
-                                    Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text("Recent Tenant Activity", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
-                                            TextButton(onClick = { onSwitchSection(3) }) { Text("All Logs") }
-                                        }
-                                        if (auditLogs.isEmpty()) {
-                                            Text("No activity logged yet.", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        } else {
-                                            auditLogs.take(5).forEach { log ->
-                                                Surface(
-                                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    modifier = Modifier.fillMaxWidth()
-                                                ) {
-                                                    Column(modifier = Modifier.padding(10.dp)) {
-                                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                                            Text(log.action, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = BrandBlue)
-                                                            Text(formatErpTimestamp(log.createdAt), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                        }
-                                                        Text(log.summary, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurface)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        } else if (isModEnabled) {
+                        if (isModEnabled) {
                             item {
                                 ManufacturingErpLiveModuleBody(
                                     shop = shop,
@@ -507,11 +454,124 @@ fun ManufacturingErpRootScreen(
                                 )
                             }
                         }
+                    } else if (activeJobs.isNotEmpty()) {
+                        // Show clean preview of active jobs
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Active Jobs (${activeJobs.size})", fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
+                                TextButton(onClick = { onSwitchSection(1) }) { Text("View All") }
+                            }
+                        }
+                        items(activeJobs.take(4), key = { it.id }) { j ->
+                            val v = ErpVarianceCalculator.compute(j, jobLines.filter { it.jobOrderId == j.id })
+                            val isRed = v.statusColor == "RED"
+                            PosCard(modifier = Modifier.fillMaxWidth().clickable { onSwitchSection(1) }) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("#${j.jobNumber} • ${j.orderType}", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                                        Text(
+                                            "Planned: ${com.lankapos.app.core.Money.formatQty(j.plannedQty)} ${j.unit} • Used: ${com.lankapos.app.core.Money.formatQty(v.netConsumedQty)} ${j.unit}",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Surface(
+                                        color = if (isRed) RoseDanger else EmeraldPay,
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        Text(
+                                            if (isRed) "OVER ${v.extraUsedPercent}%" else "OK ${v.extraUsedPercent}%",
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            1 -> {
+            manageOverlay == null && section == 1 -> {
+                // ==================== DIRECT JOB ORDERS TAB ====================
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        ManufacturingErpLiveModuleBody(
+                            shop = shop,
+                            moduleKey = "job_orders",
+                            settings = settings,
+                            setupRecords = setupRecords,
+                            items = inventoryItems,
+                            stockTxns = stockTxns,
+                            jobOrders = jobOrders,
+                            jobLines = jobLines,
+                            ops = opsCallbacks
+                        )
+                    }
+                }
+            }
+
+            manageOverlay == null && section == 2 -> {
+                // ==================== DIRECT STOCK & WAREHOUSES TAB ====================
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        ManufacturingErpLiveModuleBody(
+                            shop = shop,
+                            moduleKey = "inventory",
+                            settings = settings,
+                            setupRecords = setupRecords,
+                            items = inventoryItems,
+                            stockTxns = stockTxns,
+                            jobOrders = jobOrders,
+                            jobLines = jobLines,
+                            ops = opsCallbacks
+                        )
+                    }
+                }
+            }
+
+            manageOverlay == null && section == 3 -> {
+                // ==================== DIRECT 4-TAB VISUAL REPORTS ====================
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        ManufacturingErpLiveModuleBody(
+                            shop = shop,
+                            moduleKey = "reports",
+                            settings = settings,
+                            setupRecords = setupRecords,
+                            items = inventoryItems,
+                            stockTxns = stockTxns,
+                            jobOrders = jobOrders,
+                            jobLines = jobLines,
+                            ops = opsCallbacks
+                        )
+                    }
+                }
+            }
+
+            manageOverlay == "menus" -> {
                 // ==================== DYNAMIC MENU MANAGER (ALL 10 ACTIONS + RESTORE) ====================
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -525,15 +585,15 @@ fun ManufacturingErpRootScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Dynamic Menu Manager", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("Dynamic Menu Manager", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                                 Text(
-                                    "Rename, reorder, create submenus, assign roles, archive & restore without deleting data.",
+                                    "Add, rename, reorder, hide, or restore company menus.",
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            if (!hasSampleMenus && liveMenus.isEmpty()) {
-                                OutlinedButton(onClick = onAddOptionalSampleMenu) { Text("Add Sample") }
+                            Button(onClick = { openAddMenu() }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                                Text("+ ADD MENU", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -665,7 +725,7 @@ fun ManufacturingErpRootScreen(
                 }
             }
 
-            2 -> {
+            manageOverlay == "modules" -> {
                 // ==================== DYNAMIC MODULE SWITCHER (19 CAPABILITIES) ====================
                 var searchMod by remember { mutableStateOf("") }
                 val filtered = remember(searchMod) {
@@ -804,15 +864,43 @@ fun ManufacturingErpRootScreen(
             )
         }
 
+        var showAdvanced by remember(edit?.id) { mutableStateOf(edit != null) }
+
         AlertDialog(
             onDismissRequest = { showMenuDialog = false },
             containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text(if (edit == null) "Add New Menu" else "Edit Menu", fontWeight = FontWeight.ExtraBold) },
+            title = { Text(if (edit == null) "Add Menu" else "Edit Menu", fontWeight = FontWeight.ExtraBold) },
             text = {
                 Column(
                     modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (edit == null) {
+                        Text("Quick Pick", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(
+                                listOf(
+                                    "quality_control" to "Quality Check",
+                                    "suppliers" to "Suppliers",
+                                    "purchases" to "Purchases",
+                                    "costing" to "Costing",
+                                    "employees" to "Staff",
+                                    "settings" to "Setup"
+                                )
+                            ) { (mk, lbl) ->
+                                PosChip(
+                                    label = lbl,
+                                    selected = modInput == mk,
+                                    onClick = {
+                                        modInput = mk
+                                        val mMeta = ErpModuleCatalog.metaFor(mk)
+                                        iconInput = mMeta.defaultIcon
+                                        nameInput = lbl
+                                    }
+                                )
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = nameInput,
                         onValueChange = { nameInput = it },
@@ -822,7 +910,7 @@ fun ManufacturingErpRootScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     PosDropdownField(
-                        label = "Target Module",
+                        label = "Module Function",
                         selectedLabel = ErpModuleCatalog.metaFor(modInput).defaultName,
                         options = ErpModuleCatalog.ALL_MODULES.map { PosDropdownOption(it.key, it.defaultName) },
                         onSelect = { opt ->
@@ -835,53 +923,65 @@ fun ManufacturingErpRootScreen(
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    PosDropdownField(
-                        label = "Menu Icon",
-                        selectedLabel = ErpModuleCatalog.ICON_OPTIONS.firstOrNull { it.first == iconInput }?.second ?: iconInput,
-                        options = ErpModuleCatalog.ICON_OPTIONS.map { PosDropdownOption(it.first, it.second) },
-                        onSelect = { iconInput = it.value },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    PosDropdownField(
-                        label = "Parent Menu (Optional Submenu)",
-                        selectedLabel = liveMenus.firstOrNull { it.id == parentInput }?.name ?: "None (Top-Level Menu)",
-                        options = listOf(PosDropdownOption("", "None (Top-Level Menu)")) +
-                            liveMenus.filter { edit == null || it.id != edit.id }.map { PosDropdownOption(it.id, it.name) },
-                        onSelect = { parentInput = it.value },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = orderInput,
-                        onValueChange = { orderInput = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Display Order") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = descInput,
-                        onValueChange = { descInput = it },
-                        label = { Text("Description (Optional)") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text("Role Access (${selectedRoles.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(ErpModuleCatalog.DEFAULT_ROLES) { (rid, rlabel) ->
-                            val isSel = rid in selectedRoles
-                            PosChip(
-                                label = rlabel,
-                                selected = isSel,
-                                onClick = {
-                                    selectedRoles = if (isSel) selectedRoles - rid else selectedRoles + rid
-                                }
-                            )
-                        }
+                    TextButton(
+                        onClick = { showAdvanced = !showAdvanced },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            if (showAdvanced) "Hide Optional Settings" else "+ More Options (Icon, Submenu, Roles)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Checkbox(checked = activeInput, onCheckedChange = { activeInput = it })
-                        Text("Active in Navigation", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    if (showAdvanced) {
+                        PosDropdownField(
+                            label = "Menu Icon",
+                            selectedLabel = ErpModuleCatalog.ICON_OPTIONS.firstOrNull { it.first == iconInput }?.second ?: iconInput,
+                            options = ErpModuleCatalog.ICON_OPTIONS.map { PosDropdownOption(it.first, it.second) },
+                            onSelect = { iconInput = it.value },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        PosDropdownField(
+                            label = "Parent Menu (Optional Submenu)",
+                            selectedLabel = liveMenus.firstOrNull { it.id == parentInput }?.name ?: "None (Top-Level Menu)",
+                            options = listOf(PosDropdownOption("", "None (Top-Level Menu)")) +
+                                liveMenus.filter { edit == null || it.id != edit.id }.map { PosDropdownOption(it.id, it.name) },
+                            onSelect = { parentInput = it.value },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = orderInput,
+                            onValueChange = { orderInput = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("Display Order") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = descInput,
+                            onValueChange = { descInput = it },
+                            label = { Text("Description (Optional)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text("Role Access (${selectedRoles.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(ErpModuleCatalog.DEFAULT_ROLES) { (rid, rlabel) ->
+                                val isSel = rid in selectedRoles
+                                PosChip(
+                                    label = rlabel,
+                                    selected = isSel,
+                                    onClick = {
+                                        selectedRoles = if (isSel) selectedRoles - rid else selectedRoles + rid
+                                    }
+                                )
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Checkbox(checked = activeInput, onCheckedChange = { activeInput = it })
+                            Text("Active in Navigation", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             },
@@ -902,7 +1002,7 @@ fun ManufacturingErpRootScreen(
                         )
                         showMenuDialog = false
                     }
-                ) { Text(if (edit == null) "Create Menu" else "Save Changes", fontWeight = FontWeight.Bold) }
+                ) { Text(if (edit == null) "Add Menu" else "Save Changes", fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(onClick = { showMenuDialog = false }) { Text("Cancel") }
@@ -942,9 +1042,9 @@ fun ManufacturingErpRootScreen(
         AlertDialog(
             onDismissRequest = { confirmClearSample = false },
             containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text("Remove All SAMPLE / DEMO Items?", fontWeight = FontWeight.ExtraBold) },
+            title = { Text("Remove Sample Menu?", fontWeight = FontWeight.ExtraBold) },
             text = {
-                Text("Deletes only demonstration menu items tagged SAMPLE / DEMO so you start with a completely clean workspace. Real menus and business records are never affected.")
+                Text("Deletes only the sample demonstration menu. Your real menus and records are never affected.")
             },
             confirmButton = {
                 Button(
@@ -953,7 +1053,7 @@ fun ManufacturingErpRootScreen(
                         onClearSampleMenus()
                         confirmClearSample = false
                     }
-                ) { Text("Clear Sample Data", fontWeight = FontWeight.Bold) }
+                ) { Text("Remove Sample", fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(onClick = { confirmClearSample = false }) { Text("Cancel") }
@@ -968,12 +1068,14 @@ private fun ErpMetricCard(
     value: String,
     subtitle: String,
     accent: Color,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    PosCard(modifier = modifier) {
+    val cardMod = if (onClick != null) modifier.clickable { onClick() } else modifier
+    PosCard(modifier = cardMod) {
         Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = accent)
+            Text(value, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

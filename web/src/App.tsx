@@ -1880,62 +1880,68 @@ export function App() {
 
                 {/* 3-Column Categorized Hub Grid on Desktop (1 col mobile, 2 cols tablet, 3 cols wide desktop) */}
                 <div className="more-hub-grid">
-                  {/* GROUP 1: Operations & Reports */}
-                  <div className="hub-group">
-                    <div className="hub-section-title">Operations &amp; Reports</div>
-                    <button className="hub-row" onClick={() => setMoreView('bills')}>
-                      <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Receipt size={18} /></span>
-                      <span style={{ flex: 1 }}>Bills &amp; Returns ({sales.length})</span>
-                      <ChevronRight size={17} color="var(--text-subtle)" />
-                    </button>
-                    <button className="hub-row" onClick={() => setMoreView('suppliers')}>
-                      <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Truck size={18} /></span>
-                      <span style={{ flex: 1 }}>Suppliers &amp; Purchases ({suppliers.filter((x) => !x.isDeleted).length})</span>
-                      <ChevronRight size={17} color="var(--text-subtle)" />
-                    </button>
-                    <button className="hub-row" onClick={() => setMoreView('drawer')}>
-                      <span className="hub-icon-box" style={{ background: 'var(--emerald-bg)', color: 'var(--emerald)' }}><Wallet size={18} /></span>
-                      <span style={{ flex: 1 }}>Cash Drawer &amp; Expenses ({expenses.length})</span>
-                      <ChevronRight size={17} color="var(--text-subtle)" />
-                    </button>
-                    <button className="hub-row" onClick={() => setMoreView('reports')}>
-                      <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><BarChart3 size={18} /></span>
-                      <span style={{ flex: 1 }}>Category Reports (Chart / PDF / Excel)</span>
-                      <ChevronRight size={17} color="var(--text-subtle)" />
-                    </button>
-                  </div>
+                  {/* GROUP 1: Operations & Reports (Hidden in Manufacturing ERP mode which has its own ERP workspace & reports) */}
+                  {!isManufacturingErpMode && (
+                    <div className="hub-group">
+                      <div className="hub-section-title">Operations &amp; Reports</div>
+                      <button className="hub-row" onClick={() => setMoreView('bills')}>
+                        <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Receipt size={18} /></span>
+                        <span style={{ flex: 1 }}>Bills &amp; Returns ({sales.length})</span>
+                        <ChevronRight size={17} color="var(--text-subtle)" />
+                      </button>
+                      <button className="hub-row" onClick={() => setMoreView('suppliers')}>
+                        <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Truck size={18} /></span>
+                        <span style={{ flex: 1 }}>Suppliers &amp; Purchases ({suppliers.filter((x) => !x.isDeleted).length})</span>
+                        <ChevronRight size={17} color="var(--text-subtle)" />
+                      </button>
+                      <button className="hub-row" onClick={() => setMoreView('drawer')}>
+                        <span className="hub-icon-box" style={{ background: 'var(--emerald-bg)', color: 'var(--emerald)' }}><Wallet size={18} /></span>
+                        <span style={{ flex: 1 }}>Cash Drawer &amp; Expenses ({expenses.length})</span>
+                        <ChevronRight size={17} color="var(--text-subtle)" />
+                      </button>
+                      <button className="hub-row" onClick={() => setMoreView('reports')}>
+                        <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><BarChart3 size={18} /></span>
+                        <span style={{ flex: 1 }}>Category Reports (Chart / PDF / Excel)</span>
+                        <ChevronRight size={17} color="var(--text-subtle)" />
+                      </button>
+                    </div>
+                  )}
 
                   {/* GROUP 2: Hardware, Printing, Stock & Team */}
                   <div className="hub-group">
-                    <div className="hub-section-title">Hardware, Stock &amp; Team</div>
-                    <button className="hub-row" onClick={() => setMoreView('printer')}>
-                      <span className="hub-icon-box" style={{ background: 'var(--amber-bg)', color: 'var(--amber)' }}><Printer size={18} /></span>
-                      <span style={{ flex: 1 }}>
-                        Thermal Printer Setup &amp; Search
-                        <div style={{ fontSize: 11.5, color: 'var(--text-subtle)', fontWeight: 500 }}>Bluetooth BLE • USB • iOS AirPrint • 1-Tap Bill/Label</div>
-                      </span>
-                      <ChevronRight size={17} color="var(--text-subtle)" />
-                    </button>
-                    <button className="hub-row" onClick={() => setMoreView('receipt_design')}>
-                      <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Palette size={18} /></span>
-                      <span style={{ flex: 1 }}>Receipt &amp; Logo Customizer</span>
-                      <ChevronRight size={17} color="var(--text-subtle)" />
-                    </button>
-                    <button className="hub-row" onClick={() => setTab('barcodes')}>
-                      <span className="hub-icon-box" style={{ background: 'var(--emerald-bg)', color: 'var(--emerald)' }}><QrCode size={18} /></span>
-                      <span style={{ flex: 1 }}>{s.barcodeStudio}</span>
-                      <ChevronRight size={17} color="var(--text-subtle)" />
-                    </button>
-                    <button className="hub-row" onClick={() => setMoreView('branches')}>
-                      <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Store size={18} /></span>
-                      <span style={{ flex: 1 }}>Branches &amp; Stock Transfers ({branches.length})</span>
-                      <ChevronRight size={17} color="var(--text-subtle)" />
-                    </button>
-                    <button className="hub-row" onClick={() => setMoreView('batches')}>
-                      <span className="hub-icon-box" style={{ background: 'var(--amber-bg)', color: 'var(--amber)' }}><Calendar size={18} /></span>
-                      <span style={{ flex: 1 }}>Batches &amp; Expiry ({batches.length})</span>
-                      <ChevronRight size={17} color="var(--text-subtle)" />
-                    </button>
+                    <div className="hub-section-title">{isManufacturingErpMode ? 'Company & Team' : 'Hardware, Stock & Team'}</div>
+                    {!isManufacturingErpMode && (
+                      <>
+                        <button className="hub-row" onClick={() => setMoreView('printer')}>
+                          <span className="hub-icon-box" style={{ background: 'var(--amber-bg)', color: 'var(--amber)' }}><Printer size={18} /></span>
+                          <span style={{ flex: 1 }}>
+                            Thermal Printer Setup &amp; Search
+                            <div style={{ fontSize: 11.5, color: 'var(--text-subtle)', fontWeight: 500 }}>Bluetooth BLE • USB • iOS AirPrint • 1-Tap Bill/Label</div>
+                          </span>
+                          <ChevronRight size={17} color="var(--text-subtle)" />
+                        </button>
+                        <button className="hub-row" onClick={() => setMoreView('receipt_design')}>
+                          <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Palette size={18} /></span>
+                          <span style={{ flex: 1 }}>Receipt &amp; Logo Customizer</span>
+                          <ChevronRight size={17} color="var(--text-subtle)" />
+                        </button>
+                        <button className="hub-row" onClick={() => setTab('barcodes')}>
+                          <span className="hub-icon-box" style={{ background: 'var(--emerald-bg)', color: 'var(--emerald)' }}><QrCode size={18} /></span>
+                          <span style={{ flex: 1 }}>{s.barcodeStudio}</span>
+                          <ChevronRight size={17} color="var(--text-subtle)" />
+                        </button>
+                        <button className="hub-row" onClick={() => setMoreView('branches')}>
+                          <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><Store size={18} /></span>
+                          <span style={{ flex: 1 }}>Branches &amp; Stock Transfers ({branches.length})</span>
+                          <ChevronRight size={17} color="var(--text-subtle)" />
+                        </button>
+                        <button className="hub-row" onClick={() => setMoreView('batches')}>
+                          <span className="hub-icon-box" style={{ background: 'var(--amber-bg)', color: 'var(--amber)' }}><Calendar size={18} /></span>
+                          <span style={{ flex: 1 }}>Batches &amp; Expiry ({batches.length})</span>
+                          <ChevronRight size={17} color="var(--text-subtle)" />
+                        </button>
+                      </>
+                    )}
                     <button className="hub-row" onClick={() => setMoreView('staff')}>
                       <span className="hub-icon-box" style={{ background: 'var(--blue-soft)', color: 'var(--blue)' }}><UserCheck size={18} /></span>
                       <span style={{ flex: 1 }}>Staff Roles &amp; Audit Logs ({staff.length})</span>

@@ -135,6 +135,61 @@ fun ManufacturingErpLiveModuleBody(
     }
 }
 
+
+private val ERP_QUICK_STAGES = listOf(
+    "ISSUED" to "Issue Material",
+    "REQUESTED" to "Request",
+    "RECEIVED" to "Receive OK",
+    "EXTRA_REQUEST" to "Extra Need",
+    "WASTAGE_LOG" to "Log Loss",
+    "RETURN_TO_WAREHOUSE" to "Return Stock",
+    "PRODUCTION_RUN" to "Output"
+)
+
+private fun erpStageLabel(stage: String): String = when (stage) {
+    "REQUESTED" -> "Request"
+    "RECEIVED" -> "Receive & Check"
+    "ISSUED" -> "Issue Material"
+    "EXTRA_REQUEST" -> "Extra Request"
+    "WASTAGE_LOG" -> "Loss & Samples"
+    "RETURN_TO_WAREHOUSE" -> "Return Stock"
+    "PRODUCTION_RUN" -> "Production Output"
+    "QC_INSPECTION" -> "Quality Check"
+    "PO_ORDER" -> "Purchase Order"
+    else -> stage.replace("_", " ")
+}
+
+private fun erpStageColor(stage: String): Color = when (stage) {
+    "ISSUED" -> BrandBlue
+    "RECEIVED" -> EmeraldPay
+    "RETURN_TO_WAREHOUSE" -> Color(0xFF0D9488)
+    "EXTRA_REQUEST" -> RoseDanger
+    "WASTAGE_LOG" -> AmberWarn
+    "PRODUCTION_RUN" -> Color(0xFF7C3AED)
+    else -> Color(0xFF475569)
+}
+
+@Composable
+private fun ErpStatBox(label: String, value: String, modifier: Modifier = Modifier, valueColor: Color = Color.Unspecified) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+        shape = RoundedCornerShape(10.dp),
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+            Text(label, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Text(
+                value,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (valueColor == Color.Unspecified) MaterialTheme.colorScheme.onSurface else valueColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
 @Composable
 private fun ErpJobOrdersAndroidView(
     cur: String,
@@ -148,7 +203,7 @@ private fun ErpJobOrdersAndroidView(
 ) {
     var selectedJobId by remember { mutableStateOf<String?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
-    var showLineDialog by remember { mutableStateOf(false) }
+    var activeStage by remember { mutableStateOf<String?>(null) }
     var showCostDialog by remember { mutableStateOf(false) }
     var statusFilter by remember { mutableStateOf("ALL") }
 
@@ -156,11 +211,11 @@ private fun ErpJobOrdersAndroidView(
     val warehouses = remember(setupRecords) { setupRecords.filter { it.kind == "WAREHOUSE" && it.isActive } }
     val orderTypes = remember(settings) {
         val list = settings?.orderTypesCsv?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() }.orEmpty()
-        (list + listOf("Company Order", "Contract Packing", "Customer Order", "Internal Order")).distinct()
+        (list + listOf("Customer Order", "Internal Order", "Company Order", "Contract Packing")).distinct()
     }
 
     if (selectedJob != null) {
-        val lines = remember(jobLines, selectedJob.id) { jobLines.filter { it.jobOrderId == selectedJob.id } }
+        val lines = remember(jobLines, selectedJob.id) { jobLines.filter { it.jobOrderId == selectedJob.id }.sortedByDescending { it.createdAt } }
         val summary = remember(selectedJob, lines) { ErpVarianceCalculator.compute(selectedJob, lines) }
         val isClosed = selectedJob.status == "PCN_CLOSED"
         val bannerBg = when (summary.statusColor) {
@@ -185,7 +240,7 @@ private fun ErpJobOrdersAndroidView(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(onClick = { showCostDialog = true }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
-                        Text("Cost / P&L", fontSize = 12.sp)
+                        Text("Costs & Profit", fontSize = 12.sp)
                     }
                     if (!isClosed) {
                         Button(
@@ -198,68 +253,106 @@ private fun ErpJobOrdersAndroidView(
                             },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F172A), contentColor = Color.White)
-                        ) { Text("PCN Close", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        ) { Text("Close Job", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                     }
                 }
             }
 
-            // Order-Wise GREEN / RED Variance Banner
+            // Compact GREEN / RED Job Summary
             Surface(
                 color = bannerBg,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, bannerInk.copy(alpha = 0.4f)),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, bannerInk.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Job #${selectedJob.jobNumber} • ${selectedJob.orderType}", fontWeight = FontWeight.ExtraBold, fontSize = 15.5.sp, color = bannerInk)
-                        Text(selectedJob.status.replace("_", " "), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = bannerInk)
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Job #${selectedJob.jobNumber}", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface)
+                            Text(
+                                listOf(selectedJob.orderType, selectedJob.batchOrBlendNo.takeIf { it.isNotBlank() }?.let { "Batch $it" }, selectedJob.startDate.takeIf { it.isNotBlank() })
+                                    .filterNotNull().joinToString(" • "),
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(color = bannerInk, shape = RoundedCornerShape(50)) {
+                            Text(
+                                when (summary.statusColor) {
+                                    "RED" -> "OVER +${summary.extraUsedPercent}%"
+                                    "GREEN" -> if (summary.indicatorLabel == "SAVINGS") "SAVED ${summary.extraUsedPercent}%" else "OK ${summary.extraUsedPercent}%"
+                                    else -> if (isClosed) "CLOSED" else "OPEN"
+                                },
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
-                    Text(
-                        when (summary.statusColor) {
-                            "RED" -> "EXCESS USAGE (+${summary.extraUsedPercent}%) — RED ALERT (Over ${summary.allowancePercent}% allowance)"
-                            "GREEN" -> if (summary.indicatorLabel == "SAVINGS") "MATERIAL SAVINGS (${summary.extraUsedPercent}%) — GREEN" else "WITHIN ${summary.allowancePercent}% ALLOWANCE (${summary.extraUsedPercent}%) — GREEN"
-                            else -> "Ship/Planned: ${Money.formatQty(summary.baseQty)} ${selectedJob.unit} • Allowance: ${summary.allowancePercent}%"
-                        },
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = bannerInk
-                    )
-                    Text(
-                        "Issued: ${Money.formatQty(summary.issuedQty)} • Extra: ${Money.formatQty(summary.extraRequestedQty)} • Loss/Samples: ${Money.formatQty(summary.totalWastageAndSamplesQty)} • Return: ${Money.formatQty(summary.returnedToWarehouseQty)} • Net: ${Money.formatQty(summary.netConsumedQty)}",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    if (selectedJob.batchOrBlendNo.isNotBlank()) {
-                        Text("Batch / Blend: ${selectedJob.batchOrBlendNo} ${selectedJob.batchOrBlendName}", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        ErpStatBox("Planned", "${Money.formatQty(summary.baseQty)} ${selectedJob.unit}", Modifier.weight(1f))
+                        ErpStatBox("Issued", Money.formatQty(summary.issuedQty + summary.extraRequestedQty), Modifier.weight(1f))
+                        ErpStatBox("Returned", Money.formatQty(summary.returnedToWarehouseQty), Modifier.weight(1f))
+                        ErpStatBox("Net Used", Money.formatQty(summary.netConsumedQty), Modifier.weight(1f), bannerInk)
                     }
-                    Text(
-                        "Total Cost: ${Money.format(summary.totalCostCents, cur)}" +
-                            (summary.profitOrLossCents?.let { pnl -> "  •  ${if (pnl >= 0) "Profit" else "Loss"}: ${Money.format(kotlin.math.abs(pnl), cur)}" } ?: ""),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BrandBlue
-                    )
+                    if (summary.baseQty > 0.0) {
+                        val limit = summary.baseQty * (1.0 + summary.allowancePercent / 100.0)
+                        val ratio = if (limit > 0.0) (summary.netConsumedQty / limit).toFloat().coerceIn(0f, 1f) else 0f
+                        LinearProgressIndicator(
+                            progress = { ratio },
+                            color = bannerInk,
+                            trackColor = bannerInk.copy(alpha = 0.15f),
+                            modifier = Modifier.fillMaxWidth().height(8.dp)
+                        )
+                        Text(
+                            "Allowed up to ${Money.formatQty(limit)} ${selectedJob.unit} (${summary.allowancePercent}% allowance)" +
+                                if (summary.totalWastageAndSamplesQty > 0.0) " • Loss/Samples: ${Money.formatQty(summary.totalWastageAndSamplesQty)}" else "",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (summary.totalCostCents > 0L || summary.profitOrLossCents != null) {
+                        Text(
+                            "Cost: ${Money.format(summary.totalCostCents, cur)}" +
+                                (summary.profitOrLossCents?.let { pnl -> "  •  ${if (pnl >= 0) "Profit" else "Loss"}: ${Money.format(kotlin.math.abs(pnl), cur)}" } ?: ""),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = BrandBlue
+                        )
+                    }
                 }
             }
 
             if (!isClosed) {
-                Button(
-                    onClick = { showLineDialog = true },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Record Request / Receive / Issue / Extra / Loss / Return", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                Text("Quick Entry", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    items(ERP_QUICK_STAGES) { qs ->
+                        if (qs.first == "ISSUED") {
+                            Button(
+                                onClick = { activeStage = qs.first },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            ) { Text("+ ${qs.second}", fontWeight = FontWeight.ExtraBold, fontSize = 12.5.sp) }
+                        } else {
+                            OutlinedButton(
+                                onClick = { activeStage = qs.first },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, erpStageColor(qs.first).copy(alpha = 0.6f)),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                            ) { Text("+ ${qs.second}", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = erpStageColor(qs.first)) }
+                        }
+                    }
                 }
             }
 
-            Text("Dated Movements (${lines.size})", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+            Text("History (${lines.size})", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
             if (lines.isEmpty()) {
                 PosCard(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        "No entries yet. Tap the button above to record 01/ Request, 02/ Receive & Check, 03/ Issue, 04/ Extra, 05/ Loss & Samples, or 06/ Return Balance.",
+                        "No entries yet. Use Quick Entry above — e.g. tap \"+ Issue Material\" when you give material to production.",
                         fontSize = 12.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(14.dp)
@@ -267,28 +360,44 @@ private fun ErpJobOrdersAndroidView(
                 }
             } else {
                 lines.forEach { l ->
+                    val tagColor = erpStageColor(l.stage)
                     PosCard(
                         borderColor = if (l.stage == "EXTRA_REQUEST") RoseDanger else null,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("${l.stage.replace("_", " ")} • ${l.eventDate}", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = BrandBlue)
-                                Text(l.approvalStatus, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = if (l.approvalStatus == "APPROVED") EmeraldPay else AmberWarn)
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Surface(color = tagColor.copy(alpha = 0.12f), shape = RoundedCornerShape(50)) {
+                                    Text(erpStageLabel(l.stage), fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, color = tagColor, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                                }
+                                Text(
+                                    if (l.approvalStatus == "APPROVED") l.eventDate else "${l.eventDate} • ${l.approvalStatus}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (l.approvalStatus == "REJECTED") RoseDanger else if (l.approvalStatus == "PENDING") AmberWarn else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            Text(l.itemName, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(l.itemName, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val mainQty = when {
+                                    l.returnQty > 0.0 -> l.returnQty
+                                    l.qty > 0.0 -> l.qty
+                                    else -> l.sweepingLossQty + l.processLossQty + l.sampleQty + l.damagedQty
+                                }
+                                if (mainQty > 0.0) Text("${Money.formatQty(mainQty)} ${l.unit}", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = tagColor)
+                            }
                             val detail = buildString {
-                                if (l.qty > 0.0) append("Qty: ${Money.formatQty(l.qty)} ${l.unit}  ")
-                                if (l.returnQty > 0.0) append("Return: ${Money.formatQty(l.returnQty)} ${l.unit}  ")
-                                if (l.sweepingLossQty > 0.0) append("Sweeping: ${Money.formatQty(l.sweepingLossQty)}  ")
-                                if (l.processLossQty > 0.0) append("Fluff/Loss: ${Money.formatQty(l.processLossQty)}  ")
+                                if (l.sweepingLossQty > 0.0) append("Floor: ${Money.formatQty(l.sweepingLossQty)}  ")
+                                if (l.processLossQty > 0.0) append("Process: ${Money.formatQty(l.processLossQty)}  ")
                                 if (l.sampleQty > 0.0) append("Sample: ${Money.formatQty(l.sampleQty)}  ")
-                                if (l.warehouseName.isNotBlank()) append("WH: ${l.warehouseName}  ")
+                                if (l.damagedQty > 0.0) append("Damaged: ${Money.formatQty(l.damagedQty)}  ")
+                                if (l.rejectedQty > 0.0) append("Rejected: ${Money.formatQty(l.rejectedQty)}  ")
+                                if (l.warehouseName.isNotBlank()) append("${l.warehouseName}  ")
                                 if (l.checkedOk && l.stage == "RECEIVED") append("Checked ✓  ")
                                 if (l.remarks.isNotBlank()) append(l.remarks)
                             }
                             if (detail.isNotBlank()) {
-                                Text(detail, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(detail.trim(), fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             if (l.approvalStatus == "PENDING") {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -302,66 +411,51 @@ private fun ErpJobOrdersAndroidView(
             }
         }
 
-        // Record Dated Step Dialog
-        if (showLineDialog) {
-            val stages = listOf(
-                "REQUESTED" to "01/ Request Materials",
-                "RECEIVED" to "02/ Receive & Check",
-                "ISSUED" to "03/ Issue to Production",
-                "EXTRA_REQUEST" to "04/ Extra Request (Damage/Extra)",
-                "WASTAGE_LOG" to "05/ Floor, Fluff & Sample Loss",
-                "RETURN_TO_WAREHOUSE" to "06/ Return Balance to Warehouse",
-                "PRODUCTION_RUN" to "07/ Production Output"
-            )
-            var stage by remember { mutableStateOf(when (moduleKey) {
-                "material_receiving" -> "RECEIVED"
-                "material_issuing" -> "ISSUED"
-                "material_returns" -> "RETURN_TO_WAREHOUSE"
-                "wastage" -> "WASTAGE_LOG"
-                "production" -> "PRODUCTION_RUN"
-                else -> "REQUESTED"
-            }) }
-            var category by remember { mutableStateOf("MATERIAL") }
-            var pickedItemId by remember { mutableStateOf("") }
-            var itemName by remember { mutableStateOf("") }
-            var lineUnit by remember { mutableStateOf(selectedJob.unit.ifBlank { "kg" }) }
-            var whName by remember { mutableStateOf(warehouses.firstOrNull()?.name.orEmpty()) }
-            var eventDate by remember { mutableStateOf(todayDateIso()) }
-            var qtyTxt by remember { mutableStateOf("") }
-            var sweepingTxt by remember { mutableStateOf("") }
-            var processTxt by remember { mutableStateOf("") }
-            var sampleTxt by remember { mutableStateOf("") }
-            var damagedTxt by remember { mutableStateOf("") }
-            var returnTxt by remember { mutableStateOf("") }
-            var costTxt by remember { mutableStateOf("") }
-            var checkedOk by remember { mutableStateOf(true) }
-            var syncStock by remember { mutableStateOf(true) }
-            var remarks by remember { mutableStateOf("") }
+        // Focused Quick Entry Dialog (only fields needed for the chosen step)
+        val stageNow = activeStage
+        if (stageNow != null) {
+            var pickedItemId by remember(stageNow) { mutableStateOf("") }
+            var itemName by remember(stageNow) { mutableStateOf(if (stageNow == "PRODUCTION_RUN") selectedJob.batchOrBlendName.ifBlank { "Job #${selectedJob.jobNumber} Output" } else "") }
+            var lineUnit by remember(stageNow) { mutableStateOf(selectedJob.unit.ifBlank { "pcs" }) }
+            var whName by remember(stageNow) { mutableStateOf(warehouses.firstOrNull()?.name.orEmpty()) }
+            var eventDate by remember(stageNow) { mutableStateOf(todayDateIso()) }
+            var qtyTxt by remember(stageNow) { mutableStateOf("") }
+            var rejectedTxt by remember(stageNow) { mutableStateOf("") }
+            var sweepingTxt by remember(stageNow) { mutableStateOf("") }
+            var processTxt by remember(stageNow) { mutableStateOf("") }
+            var sampleTxt by remember(stageNow) { mutableStateOf("") }
+            var damagedTxt by remember(stageNow) { mutableStateOf("") }
+            var costTxt by remember(stageNow) { mutableStateOf("") }
+            var checkedOk by remember(stageNow) { mutableStateOf(true) }
+            var syncStock by remember(stageNow) { mutableStateOf(true) }
+            var remarks by remember(stageNow) { mutableStateOf("") }
+            var showMore by remember(stageNow) { mutableStateOf(false) }
+
+            val isLoss = stageNow == "WASTAGE_LOG"
+            val isReturn = stageNow == "RETURN_TO_WAREHOUSE"
+            val isOutput = stageNow == "PRODUCTION_RUN"
+            val lossTotal = (sweepingTxt.toDoubleOrNull() ?: 0.0) + (processTxt.toDoubleOrNull() ?: 0.0) +
+                (sampleTxt.toDoubleOrNull() ?: 0.0) + (damagedTxt.toDoubleOrNull() ?: 0.0)
+            val mainQty = qtyTxt.toDoubleOrNull() ?: 0.0
+            val canSave = itemName.isNotBlank() && (if (isLoss) lossTotal > 0.0 else mainQty > 0.0)
+            val decimalKb = KeyboardOptions(keyboardType = KeyboardType.Decimal)
 
             AlertDialog(
-                onDismissRequest = { showLineDialog = false },
+                onDismissRequest = { activeStage = null },
                 containerColor = MaterialTheme.colorScheme.surface,
-                title = { Text("Job #${selectedJob.jobNumber} — Log Step", fontWeight = FontWeight.ExtraBold) },
+                title = {
+                    Column {
+                        Text(erpStageLabel(stageNow), fontWeight = FontWeight.ExtraBold, color = erpStageColor(stageNow))
+                        Text("Job #${selectedJob.jobNumber}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
                 text = {
                     Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PosDropdownField(
-                            label = "Workflow Step",
-                            selectedLabel = stages.firstOrNull { it.first == stage }?.second ?: stage,
-                            options = stages.map { PosDropdownOption(it.first, it.second) },
-                            onSelect = { stage = it.value },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        if (stage != "PRODUCTION_RUN") {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                PosChip("Materials", category == "MATERIAL", { category = "MATERIAL" }, modifier = Modifier.weight(1f))
-                                PosChip("Batch / Blend", category == "BATCH_INPUT", { category = "BATCH_INPUT" }, modifier = Modifier.weight(1f))
-                            }
-                        }
-                        if (items.isNotEmpty()) {
+                        if (items.isNotEmpty() && !isOutput) {
                             PosDropdownField(
-                                label = "Inventory Item (Optional)",
-                                selectedLabel = items.firstOrNull { it.id == pickedItemId }?.name ?: "Custom / Unlisted",
-                                options = listOf(PosDropdownOption("", "Custom / Unlisted")) + items.map { PosDropdownOption(it.id, "${it.name} (${Money.formatQty(it.currentStock)} ${it.unit})") },
+                                label = "Pick from Stock",
+                                selectedLabel = items.firstOrNull { it.id == pickedItemId }?.name ?: "Type a name below",
+                                options = listOf(PosDropdownOption("", "Type a name below")) + items.map { PosDropdownOption(it.id, "${it.name} (${Money.formatQty(it.currentStock)} ${it.unit})") },
                                 onSelect = { opt ->
                                     pickedItemId = opt.value
                                     items.firstOrNull { it.id == opt.value }?.let { itm ->
@@ -374,63 +468,84 @@ private fun ErpJobOrdersAndroidView(
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
-                        OutlinedTextField(value = itemName, onValueChange = { itemName = it }, label = { Text("Material / Item Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = eventDate, onValueChange = { eventDate = it }, label = { Text("Date (YYYY-MM-DD) *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = whName, onValueChange = { whName = it }, label = { Text("Warehouse (e.g. P-03 Warehouse)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        ErpUnitDropdown(
-                            value = lineUnit,
-                            onValueChange = { lineUnit = it },
-                            companyUnitsCsv = settings?.measurementUnitsCsv,
-                            label = "Unit (pcs, kg, g, L, box...)",
+                        OutlinedTextField(
+                            value = itemName,
+                            onValueChange = { itemName = it },
+                            label = { Text(if (isOutput) "Product Name *" else "Material Name *") },
+                            singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        if (stage != "WASTAGE_LOG" && stage != "RETURN_TO_WAREHOUSE") {
-                            OutlinedTextField(value = qtyTxt, onValueChange = { qtyTxt = it }, label = { Text("Quantity ($lineUnit) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        if (isLoss) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedTextField(value = sweepingTxt, onValueChange = { sweepingTxt = it }, label = { Text("Floor Loss") }, keyboardOptions = decimalKb, singleLine = true, modifier = Modifier.weight(1f))
+                                OutlinedTextField(value = processTxt, onValueChange = { processTxt = it }, label = { Text("Process Loss") }, keyboardOptions = decimalKb, singleLine = true, modifier = Modifier.weight(1f))
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedTextField(value = sampleTxt, onValueChange = { sampleTxt = it }, label = { Text("Samples") }, keyboardOptions = decimalKb, singleLine = true, modifier = Modifier.weight(1f))
+                                OutlinedTextField(value = damagedTxt, onValueChange = { damagedTxt = it }, label = { Text("Damaged") }, keyboardOptions = decimalKb, singleLine = true, modifier = Modifier.weight(1f))
+                            }
+                            ErpUnitDropdown(value = lineUnit, onValueChange = { lineUnit = it }, companyUnitsCsv = settings?.measurementUnitsCsv, modifier = Modifier.fillMaxWidth())
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = qtyTxt,
+                                    onValueChange = { qtyTxt = it },
+                                    label = { Text(if (isReturn) "Return Qty *" else if (isOutput) "Good Qty *" else "Quantity *") },
+                                    keyboardOptions = decimalKb,
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1.2f)
+                                )
+                                ErpUnitDropdown(value = lineUnit, onValueChange = { lineUnit = it }, companyUnitsCsv = settings?.measurementUnitsCsv, modifier = Modifier.weight(1f))
+                            }
+                            if (isOutput) {
+                                OutlinedTextField(value = rejectedTxt, onValueChange = { rejectedTxt = it }, label = { Text("Rejected Qty (optional)") }, keyboardOptions = decimalKb, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            }
                         }
-                        if (stage == "RETURN_TO_WAREHOUSE") {
-                            OutlinedTextField(value = returnTxt, onValueChange = { returnTxt = it }, label = { Text("Return Balance Qty ($lineUnit) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-                        }
-                        if (stage == "WASTAGE_LOG") {
-                            OutlinedTextField(value = sweepingTxt, onValueChange = { sweepingTxt = it }, label = { Text("Floor / Sweeping Loss ($lineUnit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-                            OutlinedTextField(value = processTxt, onValueChange = { processTxt = it }, label = { Text("Process / Fluff / Trim Loss ($lineUnit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-                            OutlinedTextField(value = sampleTxt, onValueChange = { sampleTxt = it }, label = { Text("Sample Qty ($lineUnit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-                            OutlinedTextField(value = damagedTxt, onValueChange = { damagedTxt = it }, label = { Text("Damaged Qty ($lineUnit)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-                        }
-                        OutlinedTextField(value = costTxt, onValueChange = { costTxt = it }, label = { Text("Unit Cost ($cur)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = remarks, onValueChange = { remarks = it }, label = { Text("Remarks / Reason") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        if (stage == "RECEIVED") {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(value = eventDate, onValueChange = { eventDate = it }, label = { Text("Date (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        if (stageNow == "RECEIVED") {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { checkedOk = !checkedOk }) {
                                 Checkbox(checked = checkedOk, onCheckedChange = { checkedOk = it })
-                                Text("Materials Checked OK ✓", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Checked OK ✓", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                         if (pickedItemId.isNotBlank()) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { syncStock = !syncStock }) {
                                 Checkbox(checked = syncStock, onCheckedChange = { syncStock = it })
-                                Text("Auto-Update Warehouse Stock", fontSize = 13.sp)
+                                Text("Update stock automatically", fontSize = 13.sp)
                             }
+                        }
+                        TextButton(onClick = { showMore = !showMore }, contentPadding = PaddingValues(0.dp)) {
+                            Text(if (showMore) "− Hide extra details" else "+ Warehouse, Cost & Note", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        if (showMore) {
+                            OutlinedTextField(value = whName, onValueChange = { whName = it }, label = { Text("Warehouse / Store") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = costTxt, onValueChange = { costTxt = it }, label = { Text("Unit Cost ($cur)") }, keyboardOptions = decimalKb, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = remarks, onValueChange = { remarks = it }, label = { Text("Note / Reason") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         }
                     }
                 },
                 confirmButton = {
                     Button(
-                        enabled = itemName.isNotBlank(),
+                        enabled = canSave,
                         onClick = {
                             ops.onRecordJobLine(
                                 selectedJob.id, selectedJob.jobNumber,
-                                if (stage == "PRODUCTION_RUN") "PRODUCTION_OUTPUT" else category,
-                                stage, pickedItemId, itemName, selectedJob.batchOrBlendNo, whName,
-                                lineUnit, eventDate, qtyTxt.toDoubleOrNull() ?: 0.0,
+                                if (isOutput) "PRODUCTION_OUTPUT" else "MATERIAL",
+                                stageNow, pickedItemId, itemName.trim(), selectedJob.batchOrBlendNo, whName,
+                                lineUnit, eventDate.ifBlank { todayDateIso() },
+                                if (isReturn || isLoss) 0.0 else mainQty,
                                 sweepingTxt.toDoubleOrNull() ?: 0.0, processTxt.toDoubleOrNull() ?: 0.0,
                                 sampleTxt.toDoubleOrNull() ?: 0.0, damagedTxt.toDoubleOrNull() ?: 0.0,
-                                returnTxt.toDoubleOrNull() ?: 0.0, 0.0, 0.0,
-                                Money.parseToCents(costTxt), checkedOk, remarks, syncStock
+                                if (isReturn) mainQty else 0.0,
+                                if (isOutput) mainQty else 0.0,
+                                if (isOutput) (rejectedTxt.toDoubleOrNull() ?: 0.0) else 0.0,
+                                Money.parseToCents(costTxt), checkedOk, remarks.trim(), syncStock
                             )
-                            showLineDialog = false
+                            activeStage = null
                         }
-                    ) { Text("Save Entry", fontWeight = FontWeight.Bold) }
+                    ) { Text("Save", fontWeight = FontWeight.Bold) }
                 },
-                dismissButton = { TextButton(onClick = { showLineDialog = false }) { Text("Cancel") } }
+                dismissButton = { TextButton(onClick = { activeStage = null }) { Text("Cancel") } }
             )
         }
 
@@ -536,7 +651,7 @@ private fun ErpJobOrdersAndroidView(
 
     if (showCreateDialog) {
         var jobNo by remember { mutableStateOf("") }
-        var oType by remember { mutableStateOf(orderTypes.firstOrNull() ?: "Company Order") }
+        var oType by remember { mutableStateOf(orderTypes.firstOrNull() ?: "Customer Order") }
         var qty by remember { mutableStateOf("") }
         var u by remember { mutableStateOf("pcs") }
         var allow by remember { mutableStateOf("2") }
@@ -544,13 +659,14 @@ private fun ErpJobOrdersAndroidView(
         var bName by remember { mutableStateOf("") }
         var area by remember { mutableStateOf("") }
         var sDate by remember { mutableStateOf(todayDateIso()) }
+        var showMore by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
             containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text("Create Job Order", fontWeight = FontWeight.ExtraBold) },
+            title = { Text("New Job Order", fontWeight = FontWeight.ExtraBold) },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = jobNo, onValueChange = { jobNo = it }, label = { Text("Job Number (e.g. HPJO 390, auto if blank)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = jobNo, onValueChange = { jobNo = it }, label = { Text("Job No (auto if blank)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     PosDropdownField(
                         label = "Order Type",
                         selectedLabel = oType,
@@ -559,8 +675,8 @@ private fun ErpJobOrdersAndroidView(
                         onSelect = { oType = it.value },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = qty, onValueChange = { qty = it }, label = { Text("Ship / Planned Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1.1f))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(value = qty, onValueChange = { qty = it }, label = { Text("Planned Qty *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1.1f))
                         ErpUnitDropdown(
                             value = u,
                             onValueChange = { u = it },
@@ -573,9 +689,14 @@ private fun ErpJobOrdersAndroidView(
                         OutlinedTextField(value = allow, onValueChange = { allow = it }, label = { Text("Allowance %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
                         OutlinedTextField(value = sDate, onValueChange = { sDate = it }, label = { Text("Start Date") }, singleLine = true, modifier = Modifier.weight(1.2f))
                     }
-                    OutlinedTextField(value = bNo, onValueChange = { bNo = it }, label = { Text("Batch / Blend No (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = bName, onValueChange = { bName = it }, label = { Text("Batch / Blend Name (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = area, onValueChange = { area = it }, label = { Text("Production Unit / Area") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    TextButton(onClick = { showMore = !showMore }, contentPadding = PaddingValues(0.dp)) {
+                        Text(if (showMore) "− Hide extra options" else "+ Batch & Production Area (Optional)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                    if (showMore) {
+                        OutlinedTextField(value = bNo, onValueChange = { bNo = it }, label = { Text("Batch / Ref No") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = bName, onValueChange = { bName = it }, label = { Text("Product / Batch Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = area, onValueChange = { area = it }, label = { Text("Production Area / Line") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
                 }
             },
             confirmButton = {
@@ -665,49 +786,59 @@ private fun ErpInventoryAndroidView(
         var name by remember { mutableStateOf("") }
         var code by remember { mutableStateOf("") }
         var type by remember { mutableStateOf(if (moduleKey == "products") "Finished Product" else "Raw Material") }
-        var unit by remember { mutableStateOf("kg") }
+        var unit by remember { mutableStateOf("pcs") }
         var whName by remember { mutableStateOf(warehouses.firstOrNull()?.name.orEmpty()) }
         var batch by remember { mutableStateOf("") }
         var stock by remember { mutableStateOf("") }
         var minSt by remember { mutableStateOf("") }
         var cost by remember { mutableStateOf("") }
+        var showMore by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showAddItem = false },
-            title = { Text("Add Inventory Item", fontWeight = FontWeight.ExtraBold) },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Add Stock Item", fontWeight = FontWeight.ExtraBold) },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Item Name *") }, singleLine = true)
-                    OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Code / Barcode (Auto)") }, singleLine = true)
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Item Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     PosDropdownField(
-                        label = "Inventory Type",
+                        label = "Category",
                         selectedLabel = type,
                         options = listOf("Raw Material", "Packaging Material", "Semi-Finished Product", "Finished Product", "Consumable", "Custom").map { PosDropdownOption(it, it) },
-                        onSelect = { type = it.value }
+                        onSelect = { type = it.value },
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(value = stock, onValueChange = { stock = it }, label = { Text("Opening Stock") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1.1f))
                         ErpUnitDropdown(
                             value = unit,
                             onValueChange = { unit = it },
                             companyUnitsCsv = settings?.measurementUnitsCsv,
                             label = "Unit",
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(0.9f)
                         )
-                        OutlinedTextField(value = stock, onValueChange = { stock = it }, label = { Text("Opening Stock") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = minSt, onValueChange = { minSt = it }, label = { Text("Min Reorder") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = cost, onValueChange = { cost = it }, label = { Text("Cost ($cur)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { showMore = !showMore }, contentPadding = PaddingValues(0.dp)) {
+                        Text(if (showMore) "− Hide extra details" else "+ Min Level, Cost, Store & Code", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     }
-                    OutlinedTextField(value = whName, onValueChange = { whName = it }, label = { Text("Warehouse") }, singleLine = true)
-                    OutlinedTextField(value = batch, onValueChange = { batch = it }, label = { Text("Batch / Lot No") }, singleLine = true)
+                    if (showMore) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(value = minSt, onValueChange = { minSt = it }, label = { Text("Low Stock Alert") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = cost, onValueChange = { cost = it }, label = { Text("Unit Cost ($cur)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                        }
+                        OutlinedTextField(value = whName, onValueChange = { whName = it }, label = { Text("Warehouse / Store") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Code (Auto)") }, singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = batch, onValueChange = { batch = it }, label = { Text("Batch / Lot") }, singleLine = true, modifier = Modifier.weight(1f))
+                        }
+                    }
                 }
             },
             confirmButton = {
                 Button(enabled = name.isNotBlank(), onClick = {
                     val whId = warehouses.firstOrNull { it.name == whName }?.id.orEmpty()
-                    ops.onSaveInventoryItem(name, code, type, unit, whId, whName, batch, stock.toDoubleOrNull() ?: 0.0, minSt.toDoubleOrNull() ?: 0.0, Money.parseToCents(cost))
+                    ops.onSaveInventoryItem(name.trim(), code.trim(), type, unit, whId, whName.trim(), batch.trim(), stock.toDoubleOrNull() ?: 0.0, minSt.toDoubleOrNull() ?: 0.0, Money.parseToCents(cost))
                     showAddItem = false
-                }) { Text("Save Item") }
+                }) { Text("Save Item", fontWeight = FontWeight.Bold) }
             },
             dismissButton = { TextButton(onClick = { showAddItem = false }) { Text("Cancel") } }
         )
@@ -956,26 +1087,307 @@ private fun ErpSetupAndCustomFieldsAndroidView(
 }
 
 @Composable
-private fun ErpReportsAndroidView(cur: String, jobOrders: List<ErpJobOrderEntity>, jobLines: List<ErpJobLineEntity>, items: List<ErpInventoryItemEntity>) {
-    val redCount = remember(jobOrders, jobLines) { jobOrders.count { ErpVarianceCalculator.compute(it, jobLines.filter { l -> l.jobOrderId == it.id }).statusColor == "RED" } }
-    val lowStock = remember(items) { items.count { it.minStock > 0.0 && it.currentStock <= it.minStock } }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-        Text("ERP Reports & Variance Summary", fontWeight = FontWeight.ExtraBold, fontSize = 15.5.sp)
-        PosCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Total Jobs: ${jobOrders.size} • Over Allowance (RED): $redCount", fontWeight = FontWeight.Bold, color = if (redCount > 0) RoseDanger else EmeraldPay)
-                Text("Inventory Items: ${items.size} • Low Stock Alerts: $lowStock", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun ErpReportTile(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    sub: String? = null
+) {
+    Surface(
+        color = accent.copy(alpha = 0.09f),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Text(value, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!sub.isNullOrBlank()) {
+                Text(sub, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        jobOrders.forEach { j ->
-            val v = ErpVarianceCalculator.compute(j, jobLines.filter { it.jobOrderId == j.id })
-            PosCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("#${j.jobNumber} (${j.status.replace("_", " ")})", fontWeight = FontWeight.Bold)
-                        Text("${v.statusColor} (${v.extraUsedPercent}%)", fontWeight = FontWeight.ExtraBold, color = if (v.statusColor == "RED") RoseDanger else EmeraldPay)
+    }
+}
+
+@Composable
+private fun ErpReportsAndroidView(
+    cur: String,
+    jobOrders: List<ErpJobOrderEntity>,
+    jobLines: List<ErpJobLineEntity>,
+    items: List<ErpInventoryItemEntity>
+) {
+    var reportTab by remember { mutableStateOf("JOBS") } // JOBS | STOCK | LOSS | COST
+    var jobFilter by remember { mutableStateOf("ALL") } // ALL | RED | GREEN | CLOSED
+    var lowStockOnly by remember { mutableStateOf(false) }
+
+    val jobSummaries = remember(jobOrders, jobLines) {
+        jobOrders.map { j ->
+            val jLines = jobLines.filter { it.jobOrderId == j.id }
+            Triple(j, jLines, ErpVarianceCalculator.compute(j, jLines))
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        // 4 Separate Report Tabs
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            items(
+                listOf(
+                    "JOBS" to "Job Report",
+                    "STOCK" to "Stock Report",
+                    "LOSS" to "Loss & Wastage",
+                    "COST" to "Cost & Profit"
+                )
+            ) { tab ->
+                PosChip(tab.second, reportTab == tab.first, { reportTab = tab.first })
+            }
+        }
+
+        when (reportTab) {
+            "JOBS" -> {
+                val redCount = jobSummaries.count { it.third.statusColor == "RED" }
+                val greenCount = jobSummaries.count { it.third.statusColor == "GREEN" }
+                val closedCount = jobOrders.count { it.status == "PCN_CLOSED" }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    ErpReportTile("Total Jobs", "${jobOrders.size}", BrandBlue, Modifier.weight(1f), "$closedCount closed")
+                    ErpReportTile("On Target", "$greenCount", EmeraldPay, Modifier.weight(1f), "Within limit")
+                    ErpReportTile("Over Limit", "$redCount", if (redCount > 0) RoseDanger else EmeraldPay, Modifier.weight(1f), "Alert")
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf("ALL" to "All", "RED" to "Over Limit", "GREEN" to "On Target", "CLOSED" to "Closed")) { f ->
+                        PosChip(f.second, jobFilter == f.first, { jobFilter = f.first })
                     }
-                    Text("Net: ${Money.formatQty(v.netConsumedQty)} / ${Money.formatQty(v.baseQty)} ${j.unit} • Loss: ${Money.formatQty(v.totalWastageAndSamplesQty)} • Cost: ${Money.format(v.totalCostCents, cur)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val visibleJobs = jobSummaries.filter { (j, _, s) ->
+                    when (jobFilter) {
+                        "RED" -> s.statusColor == "RED"
+                        "GREEN" -> s.statusColor == "GREEN"
+                        "CLOSED" -> j.status == "PCN_CLOSED"
+                        else -> true
+                    }
+                }
+                if (visibleJobs.isEmpty()) {
+                    PosCard(modifier = Modifier.fillMaxWidth()) {
+                        Text("No jobs match this filter yet.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+                    }
+                } else {
+                    visibleJobs.forEach { (j, _, v) ->
+                        val ink = when (v.statusColor) {
+                            "RED" -> RoseDanger
+                            "GREEN" -> EmeraldPay
+                            else -> BrandBlue
+                        }
+                        val limit = v.baseQty * (1.0 + v.allowancePercent / 100.0)
+                        val ratio = if (limit > 0.0) (v.netConsumedQty / limit).toFloat().coerceIn(0f, 1f) else 0f
+                        PosCard(borderColor = if (v.statusColor == "RED") RoseDanger else null, modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Job #${j.jobNumber}", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                                        Text("${j.orderType} • ${j.status.replace("_", " ")} • ${j.startDate}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Surface(color = ink, shape = RoundedCornerShape(50)) {
+                                        Text(
+                                            when (v.statusColor) {
+                                                "RED" -> "OVER +${v.extraUsedPercent}%"
+                                                "GREEN" -> "OK ${v.extraUsedPercent}%"
+                                                else -> "OPEN"
+                                            },
+                                            color = Color.White,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                                if (v.baseQty > 0.0) {
+                                    LinearProgressIndicator(
+                                        progress = { ratio },
+                                        color = ink,
+                                        trackColor = ink.copy(alpha = 0.14f),
+                                        modifier = Modifier.fillMaxWidth().height(7.dp)
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                    ErpStatBox("Planned", "${Money.formatQty(v.baseQty)} ${j.unit}", Modifier.weight(1f))
+                                    ErpStatBox("Issued", Money.formatQty(v.issuedQty + v.extraRequestedQty), Modifier.weight(1f))
+                                    ErpStatBox("Return", Money.formatQty(v.returnedToWarehouseQty), Modifier.weight(1f))
+                                    ErpStatBox("Net Used", Money.formatQty(v.netConsumedQty), Modifier.weight(1f), ink)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            "STOCK" -> {
+                val lowItems = items.filter { it.minStock > 0.0 && it.currentStock <= it.minStock }
+                val totalValCents = items.sumOf { (it.currentStock * it.unitCostCents).toLong().coerceAtLeast(0L) }
+                val byWarehouse = items.groupBy { it.warehouseName.ifBlank { "General Store" } }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    ErpReportTile("Stock Items", "${items.size}", BrandBlue, Modifier.weight(1f), "${byWarehouse.size} stores")
+                    ErpReportTile("Low Stock", "${lowItems.size}", if (lowItems.isNotEmpty()) RoseDanger else EmeraldPay, Modifier.weight(1f), if (lowItems.isNotEmpty()) "Needs restock" else "All healthy")
+                }
+                ErpReportTile("Total Stock Value", Money.format(totalValCents, cur), Color(0xFF0F766E), Modifier.fillMaxWidth(), "Based on unit costs")
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PosChip("All Items (${items.size})", !lowStockOnly, { lowStockOnly = false })
+                    PosChip("Low Stock Only (${lowItems.size})", lowStockOnly, { lowStockOnly = true })
+                }
+                if (byWarehouse.size > 1 && !lowStockOnly) {
+                    PosCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("By Warehouse / Store", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                            byWarehouse.forEach { (wh, list) ->
+                                val whVal = list.sumOf { (it.currentStock * it.unitCostCents).toLong().coerceAtLeast(0L) }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("$wh (${list.size} items)", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(Money.format(whVal, cur), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
+                                }
+                            }
+                        }
+                    }
+                }
+                val visibleItems = if (lowStockOnly) lowItems else items
+                if (visibleItems.isEmpty()) {
+                    PosCard(modifier = Modifier.fillMaxWidth()) {
+                        Text(if (lowStockOnly) "No low-stock items right now." else "No stock items added yet.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+                    }
+                } else {
+                    visibleItems.forEach { itm ->
+                        val low = itm.minStock > 0.0 && itm.currentStock <= itm.minStock
+                        val ink = if (low) RoseDanger else EmeraldPay
+                        val itemVal = (itm.currentStock * itm.unitCostCents).toLong().coerceAtLeast(0L)
+                        PosCard(borderColor = if (low) RoseDanger else null, modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(itm.name, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                                        Text("${itm.itemType} • ${itm.warehouseName.ifBlank { "General Store" }}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text("${Money.formatQty(itm.currentStock)} ${itm.unit}", fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp, color = ink)
+                                        if (itemVal > 0L) Text(Money.format(itemVal, cur), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                                if (itm.minStock > 0.0) {
+                                    val ratio = (itm.currentStock / (itm.minStock * 2.0)).toFloat().coerceIn(0f, 1f)
+                                    LinearProgressIndicator(
+                                        progress = { ratio },
+                                        color = ink,
+                                        trackColor = ink.copy(alpha = 0.14f),
+                                        modifier = Modifier.fillMaxWidth().height(5.dp)
+                                    )
+                                    Text("Min reorder level: ${Money.formatQty(itm.minStock)} ${itm.unit}" + if (low) " • LOW STOCK" else "", fontSize = 11.sp, color = if (low) RoseDanger else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = if (low) FontWeight.Bold else FontWeight.Normal)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            "LOSS" -> {
+                val floorTotal = jobLines.sumOf { it.sweepingLossQty }
+                val processTotal = jobLines.sumOf { it.processLossQty }
+                val sampleTotal = jobLines.sumOf { it.sampleQty }
+                val damagedTotal = jobLines.sumOf { it.damagedQty }
+                val grandLoss = floorTotal + processTotal + sampleTotal + damagedTotal
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    ErpReportTile("Total Loss", Money.formatQty(grandLoss), if (grandLoss > 0.0) AmberWarn else EmeraldPay, Modifier.weight(1f), "All jobs")
+                    ErpReportTile("Floor Loss", Money.formatQty(floorTotal), Color(0xFFD97706), Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    ErpReportTile("Process Loss", Money.formatQty(processTotal), RoseDanger, Modifier.weight(1f))
+                    ErpReportTile("Samples & Dmg", Money.formatQty(sampleTotal + damagedTotal), Color(0xFF7C3AED), Modifier.weight(1f), "Sample ${Money.formatQty(sampleTotal)} • Dmg ${Money.formatQty(damagedTotal)}")
+                }
+                val jobsWithLoss = jobSummaries.filter { (_, lns, _) ->
+                    lns.any { (it.sweepingLossQty + it.processLossQty + it.sampleQty + it.damagedQty) > 0.0 }
+                }
+                if (jobsWithLoss.isEmpty()) {
+                    PosCard(modifier = Modifier.fillMaxWidth()) {
+                        Text("No wastage, samples, or damage recorded yet.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+                    }
+                } else {
+                    jobsWithLoss.forEach { (j, lns, _) ->
+                        val fl = lns.sumOf { it.sweepingLossQty }
+                        val pr = lns.sumOf { it.processLossQty }
+                        val sm = lns.sumOf { it.sampleQty }
+                        val dm = lns.sumOf { it.damagedQty }
+                        val tot = fl + pr + sm + dm
+                        val pct = if (j.plannedQty > 0.0) (tot / j.plannedQty) * 100.0 else 0.0
+                        PosCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Job #${j.jobNumber}", fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
+                                    Text("${Money.formatQty(tot)} ${j.unit} (${String.format(Locale.US, "%.1f", pct)}%)", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = AmberWarn)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                    ErpStatBox("Floor", Money.formatQty(fl), Modifier.weight(1f))
+                                    ErpStatBox("Process", Money.formatQty(pr), Modifier.weight(1f))
+                                    ErpStatBox("Samples", Money.formatQty(sm), Modifier.weight(1f))
+                                    ErpStatBox("Damaged", Money.formatQty(dm), Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            else -> { // COST & PROFIT
+                val totalCost = jobSummaries.sumOf { it.third.totalCostCents }
+                val totalRevenue = jobOrders.sumOf { it.orderRevenueCents }
+                val pricedJobs = jobSummaries.filter { it.first.orderRevenueCents > 0L }
+                val netPnl = pricedJobs.sumOf { it.first.orderRevenueCents - it.third.totalCostCents }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    ErpReportTile("Total Cost", Money.format(totalCost, cur), BrandBlue, Modifier.weight(1f), "${jobOrders.size} jobs")
+                    ErpReportTile("Total Revenue", Money.format(totalRevenue, cur), Color(0xFF0F766E), Modifier.weight(1f), "${pricedJobs.size} priced")
+                }
+                if (pricedJobs.isNotEmpty()) {
+                    ErpReportTile(
+                        if (netPnl >= 0L) "Total Net Profit" else "Total Net Loss",
+                        Money.format(kotlin.math.abs(netPnl), cur),
+                        if (netPnl >= 0L) EmeraldPay else RoseDanger,
+                        Modifier.fillMaxWidth(),
+                        "Calculated only on jobs with revenue entered"
+                    )
+                }
+                if (jobSummaries.isEmpty()) {
+                    PosCard(modifier = Modifier.fillMaxWidth()) {
+                        Text("No job cost records yet.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+                    }
+                } else {
+                    jobSummaries.forEach { (j, _, s) ->
+                        val overhead = j.labourCostCents + j.packagingCostCents + j.machineCostCents + j.electricityCostCents + j.otherCostCents
+                        PosCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Job #${j.jobNumber}", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                                    Text(Money.format(s.totalCostCents, cur), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = BrandBlue)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                    ErpStatBox("Material", Money.format(s.materialCostCents, cur), Modifier.weight(1f))
+                                    ErpStatBox("Overheads", Money.format(overhead, cur), Modifier.weight(1f))
+                                    ErpStatBox("Cost / ${j.unit}", Money.format(s.costPerUnitCents, cur), Modifier.weight(1f))
+                                }
+                                s.profitOrLossCents?.let { pnl ->
+                                    Surface(
+                                        color = if (pnl >= 0L) EmeraldBg else RoseBg,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("Revenue: ${Money.format(j.orderRevenueCents, cur)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                "${if (pnl >= 0L) "Profit" else "Loss"}: ${Money.format(kotlin.math.abs(pnl), cur)}",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (pnl >= 0L) EmeraldPay else RoseDanger
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -10,6 +10,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Assignment
+import androidx.compose.material.icons.automirrored.outlined.Assignment
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -293,10 +295,10 @@ private fun ZelvoRoot(vm: MainViewModel) {
         val terms = businessProfile.terminology
         val navItems = when {
             businessProfile.isManufacturingErpMode -> listOf(
-                Triple("ERP", Icons.Filled.Factory, Icons.Outlined.Factory),
-                Triple("Menus", Icons.Filled.Tune, Icons.Outlined.Tune),
-                Triple("Modules", Icons.Filled.Inventory2, Icons.Outlined.Inventory2),
-                Triple("Audit", Icons.Filled.History, Icons.Outlined.History),
+                Triple(s.navDashboard, Icons.Filled.Home, Icons.Outlined.Home),
+                Triple("Jobs", Icons.AutoMirrored.Filled.Assignment, Icons.AutoMirrored.Outlined.Assignment),
+                Triple("Stock", Icons.Filled.Inventory2, Icons.Outlined.Inventory2),
+                Triple("Reports", Icons.Filled.BarChart, Icons.Outlined.BarChart),
                 Triple(s.navMore, Icons.Filled.MoreHoriz, Icons.Outlined.MoreHoriz)
             )
             businessProfile.isCompanyAttendanceMode -> listOf(

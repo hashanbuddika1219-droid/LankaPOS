@@ -8,13 +8,13 @@
   "notes": "v1.18.11: Fast Bulk Quantity (1–100+ in 2 taps) & Per-Item Discount (% Off, LKR Total, or LKR/unit) directly from POS Catalog tiles & Active Order rows on Android & Web/Desktop (100% zero data loss).",
   "adminRelease": {
     "app": "ZELVO",
-    "version": "1.19.0-erp3",
-    "versionCode": 48,
+    "version": "1.19.0-erp4",
+    "versionCode": 49,
     "adminOnly": true,
     "targetBusinessModes": ["MANUFACTURING_ERP"],
-    "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.19.0-erp3/ZELVO.apk",
-    "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.19.0-erp3/ZELVO.apk",
-    "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.19.0-erp3",
-    "notes": "v1.19.0-erp3 (Admin & Manufacturing ERP): Added dropdown Measurement Unit pickers (pcs, kg, g, mg, ton, L, ml, m, cm, box, carton, pack, bag, roll, sheet, dozen, pallet + company custom units) across Job Orders, Dated Workflow Steps (01..07), Inventory Items, and Purchase Orders on both Android & Web (zero data loss)."
+    "apkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.19.0-erp4/ZELVO.apk",
+    "latestApkUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/download/v1.19.0-erp4/ZELVO.apk",
+    "releasePageUrl": "https://github.com/hashanbuddika1219-droid/LankaPOS/releases/tag/v1.19.0-erp4",
+    "notes": "v1.19.0-erp4 (Admin & Manufacturing ERP): Clean simplified ERP UI (Home / Jobs / Stock / Reports, 1-tap Quick Entry, POS clutter removed from More tab, collapsible setup/manage tools) + 4 separate visual Reports (Job Report, Stock Report, Loss & Wastage, Cost & Profit) with CSV/Excel & Print/PDF export (zero data loss)."
   }
 }

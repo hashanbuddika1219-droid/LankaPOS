@@ -318,6 +318,7 @@ const JobOrdersAndWorkflowModule: React.FC<ErpModuleViewProps> = ({
   const [lineCheckedOk, setLineCheckedOk] = useState(true);
   const [lineSyncStock, setLineSyncStock] = useState(true);
   const [lineRemarks, setLineRemarks] = useState('');
+  const [showLineMore, setShowLineMore] = useState(false);
   const [savingLine, setSavingLine] = useState(false);
 
   // Costing edit fields on selected job
@@ -750,20 +751,23 @@ const JobOrdersAndWorkflowModule: React.FC<ErpModuleViewProps> = ({
           </form>
         )}
 
-        {/* Step-by-Step Dated Entry Form */}
+        {/* Simplified Quick Entry Form */}
         {!isClosed && (
           <form className="card col" style={{ gap: 10 }} onSubmit={handleAddJobLine}>
-            <div style={{ fontWeight: 800, fontSize: 14.5 }}>Record Dated Material / Batch / Production Step</div>
+            <div className="row-between" style={{ flexWrap: 'wrap', gap: 6 }}>
+              <div style={{ fontWeight: 800, fontSize: 14.5 }}>Quick Entry</div>
+              <span style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>Pick an action, enter quantity &amp; save</span>
+            </div>
             <div className="chip-bar">
               {(
                 [
-                  ['REQUESTED', '01/ Request'],
-                  ['RECEIVED', '02/ Receive & Check'],
-                  ['ISSUED', '03/ Issue to Production'],
-                  ['EXTRA_REQUEST', '04/ Extra Request'],
-                  ['WASTAGE_LOG', '05/ Loss & Samples'],
-                  ['RETURN_TO_WAREHOUSE', '06/ Return Balance'],
-                  ['PRODUCTION_RUN', '07/ Production Output'],
+                  ['ISSUED', '+ Issue Material'],
+                  ['REQUESTED', '+ Request'],
+                  ['RECEIVED', '+ Receive OK'],
+                  ['EXTRA_REQUEST', '+ Extra Need'],
+                  ['WASTAGE_LOG', '+ Log Loss'],
+                  ['RETURN_TO_WAREHOUSE', '+ Return Stock'],
+                  ['PRODUCTION_RUN', '+ Output'],
                 ] as [ErpJobLineStage, string][]
               ).map(([st, lbl]) => (
                 <button
@@ -781,100 +785,57 @@ const JobOrdersAndWorkflowModule: React.FC<ErpModuleViewProps> = ({
               ))}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 10 }}>
-              <div>
-                <label className="label">Date (Important) *</label>
-                <input className="input" type="date" required value={lineDate} onChange={(e) => setLineDate(e.target.value)} />
-              </div>
-              {lineStage !== 'PRODUCTION_RUN' && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }}>
+              {lineStage !== 'PRODUCTION_RUN' && items.filter((i) => !i.isArchived).length > 0 && (
                 <div>
-                  <label className="label">Track Category</label>
-                  <select className="input" value={lineCat} onChange={(e) => setLineCat(e.target.value as ErpJobLineCategory)}>
-                    <option value="MATERIAL">Packaging / Materials</option>
-                    <option value="BATCH_INPUT">Raw Material / Batch / Blend Input</option>
+                  <label className="label">Pick from Stock</label>
+                  <select
+                    className="input"
+                    value={lineItemId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setLineItemId(id);
+                      const found = items.find((i) => i.id === id);
+                      if (found) {
+                        setLineItemName(found.name);
+                        setLineUnit(found.unit);
+                        setLineWarehouseId(found.warehouseId);
+                        setLineWarehouseName(found.warehouseName);
+                        setLineBatchRef(found.batchNumber);
+                        setLineUnitCost(found.unitCostCents ? formatPlain(found.unitCostCents) : '');
+                      }
+                    }}
+                  >
+                    <option value="">-- Type name manually --</option>
+                    {items.filter((i) => !i.isArchived).map((i) => (
+                      <option key={i.id} value={i.id}>
+                        {i.name} ({formatQty(i.currentStock)} {i.unit})
+                      </option>
+                    ))}
                   </select>
                 </div>
               )}
               <div>
-                <label className="label">Select Inventory Item (Optional)</label>
-                <select
-                  className="input"
-                  value={lineItemId}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    setLineItemId(id);
-                    const found = items.find((i) => i.id === id);
-                    if (found) {
-                      setLineItemName(found.name);
-                      setLineUnit(found.unit);
-                      setLineWarehouseId(found.warehouseId);
-                      setLineWarehouseName(found.warehouseName);
-                      setLineBatchRef(found.batchNumber);
-                      setLineUnitCost(found.unitCostCents ? formatPlain(found.unitCostCents) : '');
-                    }
-                  }}
-                >
-                  <option value="">-- Custom / Unlisted Item --</option>
-                  {items.filter((i) => !i.isArchived).map((i) => (
-                    <option key={i.id} value={i.id}>
-                      {i.name} ({formatQty(i.currentStock)} {i.unit})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="label">Material / Item Name *</label>
+                <label className="label">{lineStage === 'PRODUCTION_RUN' ? 'Product Name *' : 'Material Name *'}</label>
                 <input
                   className="input"
                   required
-                  placeholder="e.g. Filter Paper / Batch Input / Carton..."
+                  placeholder={lineStage === 'PRODUCTION_RUN' ? 'Finished product...' : 'Material name...'}
                   value={lineItemName}
                   onChange={(e) => setLineItemName(e.target.value)}
                 />
               </div>
-              <div>
-                <label className="label">Warehouse</label>
-                {warehouses.length > 0 ? (
-                  <select
-                    className="input"
-                    value={lineWarehouseId}
-                    onChange={(e) => {
-                      const wid = e.target.value;
-                      setLineWarehouseId(wid);
-                      setLineWarehouseName(warehouses.find((w) => w.id === wid)?.name || '');
-                    }}
-                  >
-                    <option value="">-- Select Warehouse --</option>
-                    {warehouses.map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {w.code ? `${w.code} - ${w.name}` : w.name}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    className="input"
-                    placeholder="e.g. P-03 Warehouse"
-                    value={lineWarehouseName}
-                    onChange={(e) => setLineWarehouseName(e.target.value)}
-                  />
-                )}
-              </div>
-              <div>
-                <label className="label">Batch / Blend Ref</label>
-                <input className="input" placeholder="e.g. 5354/2026" value={lineBatchRef} onChange={(e) => setLineBatchRef(e.target.value)} />
-              </div>
 
               {lineStage !== 'WASTAGE_LOG' && lineStage !== 'RETURN_TO_WAREHOUSE' && (
                 <div>
-                  <label className="label">Quantity ({lineUnit}) *</label>
+                  <label className="label">{lineStage === 'PRODUCTION_RUN' ? `Good Qty (${lineUnit}) *` : `Quantity (${lineUnit}) *`}</label>
                   <input className="input tnum" type="number" step="0.001" required placeholder="0" value={lineQty} onChange={(e) => setLineQty(e.target.value)} />
                 </div>
               )}
 
               {lineStage === 'RETURN_TO_WAREHOUSE' && (
                 <div>
-                  <label className="label">Balance Return Qty ({lineUnit}) *</label>
+                  <label className="label">Return Qty ({lineUnit}) *</label>
                   <input className="input tnum" type="number" step="0.001" required placeholder="0" value={lineReturn} onChange={(e) => setLineReturn(e.target.value)} />
                 </div>
               )}
@@ -882,19 +843,19 @@ const JobOrdersAndWorkflowModule: React.FC<ErpModuleViewProps> = ({
               {lineStage === 'WASTAGE_LOG' && (
                 <>
                   <div>
-                    <label className="label">Floor / Sweeping Loss</label>
+                    <label className="label">Floor Loss ({lineUnit})</label>
                     <input className="input tnum" type="number" step="0.001" value={lineSweeping} onChange={(e) => setLineSweeping(e.target.value)} />
                   </div>
                   <div>
-                    <label className="label">Process / Fluff / Trim Loss</label>
+                    <label className="label">Process Loss ({lineUnit})</label>
                     <input className="input tnum" type="number" step="0.001" value={lineProcessLoss} onChange={(e) => setLineProcessLoss(e.target.value)} />
                   </div>
                   <div>
-                    <label className="label">Sample Qty</label>
+                    <label className="label">Samples ({lineUnit})</label>
                     <input className="input tnum" type="number" step="0.001" value={lineSample} onChange={(e) => setLineSample(e.target.value)} />
                   </div>
                   <div>
-                    <label className="label">Damaged Qty</label>
+                    <label className="label">Damaged ({lineUnit})</label>
                     <input className="input tnum" type="number" step="0.001" value={lineDamaged} onChange={(e) => setLineDamaged(e.target.value)} />
                   </div>
                 </>
@@ -902,7 +863,7 @@ const JobOrdersAndWorkflowModule: React.FC<ErpModuleViewProps> = ({
 
               {lineStage === 'PRODUCTION_RUN' && (
                 <div>
-                  <label className="label">Rejected Output Qty</label>
+                  <label className="label">Rejected Qty</label>
                   <input className="input tnum" type="number" step="0.001" value={lineRejected} onChange={(e) => setLineRejected(e.target.value)} />
                 </div>
               )}
@@ -912,36 +873,79 @@ const JobOrdersAndWorkflowModule: React.FC<ErpModuleViewProps> = ({
                 <UnitSelect value={lineUnit} onChange={setLineUnit} companyUnits={settings?.measurementUnits} />
               </div>
               <div>
-                <label className="label">Allowance % (0% / 2%)</label>
-                <input className="input tnum" type="number" step="0.1" value={lineAllowance} onChange={(e) => setLineAllowance(e.target.value)} />
-              </div>
-              <div>
-                <label className="label">Unit Cost ({cur})</label>
-                <input className="input tnum" type="number" step="0.01" value={lineUnitCost} onChange={(e) => setLineUnitCost(e.target.value)} placeholder="Optional" />
-              </div>
-              <div>
-                <label className="label">Remarks / Damage Reason</label>
-                <input className="input" placeholder="Notes..." value={lineRemarks} onChange={(e) => setLineRemarks(e.target.value)} />
+                <label className="label">Date *</label>
+                <input className="input" type="date" required value={lineDate} onChange={(e) => setLineDate(e.target.value)} />
               </div>
             </div>
+
+            <div>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                style={{ fontSize: 12 }}
+                onClick={() => setShowLineMore((v) => !v)}
+              >
+                {showLineMore ? '− Hide extra details' : '+ Warehouse, Cost, Batch & Note'}
+              </button>
+            </div>
+
+            {showLineMore && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }}>
+                <div>
+                  <label className="label">Warehouse / Store</label>
+                  {warehouses.length > 0 ? (
+                    <select
+                      className="input"
+                      value={lineWarehouseId}
+                      onChange={(e) => {
+                        const wid = e.target.value;
+                        setLineWarehouseId(wid);
+                        setLineWarehouseName(warehouses.find((w) => w.id === wid)?.name || '');
+                      }}
+                    >
+                      <option value="">-- Select Store --</option>
+                      {warehouses.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.code ? `${w.code} - ${w.name}` : w.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input className="input" placeholder="Warehouse name" value={lineWarehouseName} onChange={(e) => setLineWarehouseName(e.target.value)} />
+                  )}
+                </div>
+                <div>
+                  <label className="label">Unit Cost ({cur})</label>
+                  <input className="input tnum" type="number" step="0.01" value={lineUnitCost} onChange={(e) => setLineUnitCost(e.target.value)} placeholder="Optional" />
+                </div>
+                <div>
+                  <label className="label">Batch / Ref</label>
+                  <input className="input" placeholder="Optional" value={lineBatchRef} onChange={(e) => setLineBatchRef(e.target.value)} />
+                </div>
+                <div>
+                  <label className="label">Note / Reason</label>
+                  <input className="input" placeholder="Optional" value={lineRemarks} onChange={(e) => setLineRemarks(e.target.value)} />
+                </div>
+              </div>
+            )}
 
             <div className="row-between" style={{ flexWrap: 'wrap', gap: 10 }}>
               <div className="row" style={{ gap: 14, flexWrap: 'wrap' }}>
                 {lineStage === 'RECEIVED' && (
                   <label className="row" style={{ gap: 6, fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
                     <input type="checkbox" checked={lineCheckedOk} onChange={(e) => setLineCheckedOk(e.target.checked)} />
-                    Materials Checked OK ✓
+                    Checked OK ✓
                   </label>
                 )}
                 {lineItemId && (
                   <label className="row" style={{ gap: 6, fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
                     <input type="checkbox" checked={lineSyncStock} onChange={(e) => setLineSyncStock(e.target.checked)} />
-                    Auto-update Warehouse Stock (Atomic)
+                    Auto-update stock
                   </label>
                 )}
               </div>
               <button type="submit" className="btn btn-primary" disabled={savingLine}>
-                <Plus size={15} /> {savingLine ? 'Saving...' : `Record ${lineStage.replace(/_/g, ' ')}`}
+                <Plus size={15} /> {savingLine ? 'Saving...' : 'Save Entry'}
               </button>
             </div>
           </form>
@@ -2068,8 +2072,11 @@ const CompanySetupAndCustomFieldsModule: React.FC<ErpModuleViewProps> = ({
 
 const ReportsAndExportModule: React.FC<ErpModuleViewProps> = ({ shop, settings, jobOrders, jobLines, items }) => {
   const cur = settings?.currency || shop.currency || 'LKR';
+  const [reportTab, setReportTab] = useState<'JOBS' | 'STOCK' | 'LOSS' | 'COST'>('JOBS');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [jobFilter, setJobFilter] = useState<'ALL' | 'RED' | 'GREEN' | 'CLOSED'>('ALL');
+  const [lowStockOnly, setLowStockOnly] = useState(false);
 
   const filteredJobs = useMemo(
     () =>
@@ -2081,99 +2088,439 @@ const ReportsAndExportModule: React.FC<ErpModuleViewProps> = ({ shop, settings, 
     [jobOrders, fromDate, toDate]
   );
 
+  const jobRows = useMemo(
+    () =>
+      filteredJobs.map((j) => {
+        const lines = jobLines.filter((l) => l.jobOrderId === j.id);
+        return { job: j, lines, summary: computeJobVarianceSummary(j, lines) };
+      }),
+    [filteredJobs, jobLines]
+  );
+
+  const activeItems = useMemo(() => items.filter((i) => !i.isArchived), [items]);
+
   const exportJobsCsv = () => {
-    const headers = [
-      'Job Number', 'Order Type', 'Status', 'Start Date', 'Batch/Blend',
-      'Ship/Planned Qty', 'Allowance %', 'Issued', 'Extra Requested',
-      'Floor/Sweeping Loss', 'Process/Fluff Loss', 'Sample Qty', 'Returned to WH',
-      'Net Consumed', 'Extra Used %', 'Variance Status', `Total Cost (${cur})`,
-    ];
-    const rows = filteredJobs.map((j) => {
-      const v = computeJobVarianceSummary(j, jobLines.filter((l) => l.jobOrderId === j.id));
-      return [
-        j.jobNumber, j.orderType, j.status, j.startDate, j.batchOrBlendNo,
-        v.baseQty, v.allowancePercent, v.issuedQty, v.extraRequestedQty,
-        v.sweepingLossQty, v.processLossQty, v.sampleQty, v.returnedToWarehouseQty,
-        v.netConsumedQty, `${v.extraUsedPercent}%`, v.statusColor, formatPlain(v.totalCostCents),
-      ];
-    });
-    downloadCsvFile(`BILLQIVA_ERP_Jobs_Report_${todayIsoDate()}.csv`, headers, rows);
+    const headers = ['Job No', 'Order Type', 'Status', 'Start Date', 'Planned Qty', 'Unit', 'Allowance %', 'Issued', 'Extra', 'Returned', 'Net Used', 'Variance %', 'Status Color'];
+    const rows = jobRows.map(({ job: j, summary: v }) => [
+      j.jobNumber, j.orderType, j.status, j.startDate, v.baseQty, j.unit, v.allowancePercent,
+      v.issuedQty, v.extraRequestedQty, v.returnedToWarehouseQty, v.netConsumedQty, `${v.extraUsedPercent}%`, v.statusColor,
+    ]);
+    downloadCsvFile(`BILLQIVA_Job_Report_${todayIsoDate()}.csv`, headers, rows);
   };
 
-  const exportInventoryCsv = () => {
-    const headers = ['Code', 'Name', 'Type', 'Warehouse', 'Batch', 'Current Stock', 'Unit', 'Min Stock', `Unit Cost (${cur})`];
-    const rows = items.filter((i) => !i.isArchived).map((i) => [
-      i.code, i.name, i.itemType, i.warehouseName, i.batchNumber, i.currentStock, i.unit, i.minStock, formatPlain(i.unitCostCents),
+  const exportStockCsv = () => {
+    const headers = ['Code', 'Name', 'Category', 'Store/Warehouse', 'Current Stock', 'Unit', 'Min Reorder', `Unit Cost (${cur})`, `Stock Value (${cur})`];
+    const rows = activeItems.map((i) => [
+      i.code, i.name, i.itemType, i.warehouseName || 'General Store', i.currentStock, i.unit, i.minStock,
+      formatPlain(i.unitCostCents), formatPlain(Math.max(0, Math.round(i.currentStock * i.unitCostCents))),
     ]);
-    downloadCsvFile(`BILLQIVA_ERP_Inventory_${todayIsoDate()}.csv`, headers, rows);
+    downloadCsvFile(`BILLQIVA_Stock_Report_${todayIsoDate()}.csv`, headers, rows);
   };
+
+  const exportLossCsv = () => {
+    const headers = ['Job No', 'Start Date', 'Planned Qty', 'Unit', 'Floor Loss', 'Process Loss', 'Samples', 'Damaged', 'Total Loss'];
+    const rows = jobRows.map(({ job: j, lines }) => {
+      const fl = lines.reduce((a, l) => a + (l.sweepingLossQty || 0), 0);
+      const pr = lines.reduce((a, l) => a + (l.processLossQty || 0), 0);
+      const sm = lines.reduce((a, l) => a + (l.sampleQty || 0), 0);
+      const dm = lines.reduce((a, l) => a + (l.damagedQty || 0), 0);
+      return [j.jobNumber, j.startDate, j.plannedQty, j.unit, fl, pr, sm, dm, fl + pr + sm + dm];
+    });
+    downloadCsvFile(`BILLQIVA_Loss_Wastage_Report_${todayIsoDate()}.csv`, headers, rows);
+  };
+
+  const exportCostCsv = () => {
+    const headers = ['Job No', 'Start Date', `Material Cost (${cur})`, `Labour (${cur})`, `Packaging (${cur})`, `Machine (${cur})`, `Electricity (${cur})`, `Other (${cur})`, `Total Cost (${cur})`, `Revenue (${cur})`, `Net Profit/Loss (${cur})`];
+    const rows = jobRows.map(({ job: j, summary: s }) => [
+      j.jobNumber, j.startDate, formatPlain(s.materialCostCents), formatPlain(j.labourCostCents || 0),
+      formatPlain(j.packagingCostCents || 0), formatPlain(j.machineCostCents || 0), formatPlain(j.electricityCostCents || 0),
+      formatPlain(j.otherCostCents || 0), formatPlain(s.totalCostCents),
+      j.orderRevenueCents ? formatPlain(j.orderRevenueCents) : '',
+      s.profitOrLossCents !== null ? formatPlain(s.profitOrLossCents) : '',
+    ]);
+    downloadCsvFile(`BILLQIVA_Cost_Profit_Report_${todayIsoDate()}.csv`, headers, rows);
+  };
+
+  const handleExportCurrent = () => {
+    if (reportTab === 'JOBS') exportJobsCsv();
+    else if (reportTab === 'STOCK') exportStockCsv();
+    else if (reportTab === 'LOSS') exportLossCsv();
+    else exportCostCsv();
+  };
+
+  const redCount = jobRows.filter((r) => r.summary.statusColor === 'RED').length;
+  const greenCount = jobRows.filter((r) => r.summary.statusColor === 'GREEN').length;
+  const closedCount = filteredJobs.filter((j) => j.status === 'PCN_CLOSED').length;
+
+  const lowItems = activeItems.filter((i) => i.minStock > 0 && i.currentStock <= i.minStock);
+  const totalStockValueCents = activeItems.reduce((a, i) => a + Math.max(0, Math.round(i.currentStock * i.unitCostCents)), 0);
+  const byWarehouse = useMemo(() => {
+    const map = new Map<string, { count: number; valueCents: number }>();
+    activeItems.forEach((i) => {
+      const k = i.warehouseName || 'General Store';
+      const curWh = map.get(k) || { count: 0, valueCents: 0 };
+      curWh.count += 1;
+      curWh.valueCents += Math.max(0, Math.round(i.currentStock * i.unitCostCents));
+      map.set(k, curWh);
+    });
+    return Array.from(map.entries());
+  }, [activeItems]);
+
+  const floorTotal = jobRows.reduce((a, r) => a + r.lines.reduce((x, l) => x + (l.sweepingLossQty || 0), 0), 0);
+  const processTotal = jobRows.reduce((a, r) => a + r.lines.reduce((x, l) => x + (l.processLossQty || 0), 0), 0);
+  const sampleTotal = jobRows.reduce((a, r) => a + r.lines.reduce((x, l) => x + (l.sampleQty || 0), 0), 0);
+  const damagedTotal = jobRows.reduce((a, r) => a + r.lines.reduce((x, l) => x + (l.damagedQty || 0), 0), 0);
+  const grandLoss = floorTotal + processTotal + sampleTotal + damagedTotal;
+
+  const totalCostCents = jobRows.reduce((a, r) => a + r.summary.totalCostCents, 0);
+  const totalRevenueCents = filteredJobs.reduce((a, j) => a + (j.orderRevenueCents || 0), 0);
+  const pricedRows = jobRows.filter((r) => (r.job.orderRevenueCents || 0) > 0);
+  const netPnlCents = pricedRows.reduce((a, r) => a + ((r.job.orderRevenueCents || 0) - r.summary.totalCostCents), 0);
+
+  const tabBtn = (id: 'JOBS' | 'STOCK' | 'LOSS' | 'COST', label: string) => (
+    <button
+      key={id}
+      type="button"
+      onClick={() => setReportTab(id)}
+      className={reportTab === id ? 'btn btn-primary btn-sm' : 'btn btn-outline btn-sm'}
+      style={{ fontWeight: 800 }}
+    >
+      {label}
+    </button>
+  );
 
   return (
     <div className="col" style={{ gap: 14 }}>
-      <div className="card row-between" style={{ flexWrap: 'wrap', gap: 10 }}>
-        <div>
-          <h3 style={{ margin: 0, fontSize: 17, fontWeight: 900 }}>
-            <BarChart3 size={18} style={{ verticalAlign: -3, marginRight: 6 }} />
-            ERP Reports, Variance Analytics &amp; Export
-          </h3>
-          <div style={{ fontSize: 12.5, color: 'var(--text-subtle)' }}>
-            Filter by date range and export Job Variance, Wastage, Costing, and Inventory sheets directly to Excel/CSV or Print PDF.
+      {/* Header + 4 Separate Report Tabs */}
+      <div className="card col" style={{ gap: 12 }}>
+        <div className="row-between" style={{ flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: 18, fontWeight: 900 }}>
+              <BarChart3 size={18} style={{ verticalAlign: -3, marginRight: 6 }} />
+              {reportTab === 'JOBS' ? 'Job Orders & Variance Report' : reportTab === 'STOCK' ? 'Stock & Warehouse Report' : reportTab === 'LOSS' ? 'Loss & Wastage Report' : 'Cost & Profit Report'}
+            </h3>
+            <div style={{ fontSize: 12.5, color: 'var(--text-subtle)' }}>
+              {shop.name} • Switch tabs below to view each report separately
+            </div>
+          </div>
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-primary btn-sm" onClick={handleExportCurrent}>
+              <Download size={14} /> Export CSV / Excel
+            </button>
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => window.print()}>
+              <Printer size={14} /> Print / PDF
+            </button>
           </div>
         </div>
+
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-primary btn-sm" onClick={exportJobsCsv}>
-            <Download size={14} /> Export Jobs &amp; Variance CSV/Excel
-          </button>
-          <button type="button" className="btn btn-outline btn-sm" onClick={exportInventoryCsv}>
-            <Download size={14} /> Export Inventory CSV
-          </button>
-          <button type="button" className="btn btn-outline btn-sm" onClick={() => window.print()}>
-            <Printer size={14} /> Print / PDF
-          </button>
+          {tabBtn('JOBS', '1. Job Report')}
+          {tabBtn('STOCK', '2. Stock Report')}
+          {tabBtn('LOSS', '3. Loss & Wastage')}
+          {tabBtn('COST', '4. Cost & Profit')}
         </div>
-      </div>
 
-      <div className="card row" style={{ gap: 10, flexWrap: 'wrap' }}>
-        <div>
-          <label className="label">From Date</label>
-          <input className="input" type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
-        </div>
-        <div>
-          <label className="label">To Date</label>
-          <input className="input" type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
-        </div>
-      </div>
-
-      <div className="card col" style={{ gap: 8 }}>
-        <div style={{ fontWeight: 800, fontSize: 14.5 }}>Job-Wise Material Variance &amp; Costing Summary ({filteredJobs.length})</div>
-        {filteredJobs.length === 0 ? (
-          <div style={{ padding: 20, textAlign: 'center', color: 'var(--text-subtle)' }}>No matching job orders in date range.</div>
-        ) : (
-          filteredJobs.map((j) => {
-            const v = computeJobVarianceSummary(j, jobLines.filter((l) => l.jobOrderId === j.id));
-            return (
-              <div key={j.id} className="row-between" style={{ padding: '9px 12px', borderRadius: 8, background: 'var(--bg-soft)', flexWrap: 'wrap', gap: 8 }}>
-                <div>
-                  <strong>#{j.jobNumber}</strong> ({j.orderType} • {j.status.replace(/_/g, ' ')})
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                    Net Consumed: {formatQty(v.netConsumedQty)} / {formatQty(v.baseQty)} {j.unit} • Loss/Samples: {formatQty(v.totalWastageAndSamplesQty)} • Return: {formatQty(v.returnedToWarehouseQty)} • Cost: {formatMoney(v.totalCostCents, cur)}
-                  </div>
-                </div>
-                <span
-                  className="badge"
-                  style={{
-                    background: v.statusColor === 'RED' ? '#dc2626' : v.statusColor === 'GREEN' ? '#059669' : '#64748b',
-                    color: '#fff',
-                    fontWeight: 800,
-                  }}
-                >
-                  {v.statusColor} ({v.extraUsedPercent}%)
-                </span>
-              </div>
-            );
-          })
+        {reportTab !== 'STOCK' && (
+          <div className="row" style={{ gap: 10, flexWrap: 'wrap', paddingTop: 4, borderTop: '1px solid var(--border)' }}>
+            <div>
+              <label className="label">From Date</label>
+              <input className="input" type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+            </div>
+            <div>
+              <label className="label">To Date</label>
+              <input className="input" type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
+            </div>
+            {(fromDate || toDate) && (
+              <button type="button" className="btn btn-outline btn-sm" style={{ alignSelf: 'flex-end' }} onClick={() => { setFromDate(''); setToDate(''); }}>
+                Clear Dates
+              </button>
+            )}
+          </div>
         )}
       </div>
+
+      {/* ===== TAB 1: JOB REPORT ===== */}
+      {reportTab === 'JOBS' && (
+        <>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
+            <div className="card">
+              <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--text-subtle)' }}>TOTAL JOBS</div>
+              <div className="tnum" style={{ fontSize: 26, fontWeight: 900, color: '#2563eb' }}>{filteredJobs.length}</div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>{closedCount} closed</div>
+            </div>
+            <div className="card" style={{ background: '#ecfdf5', borderColor: '#a7f3d0' }}>
+              <div style={{ fontSize: 11, fontWeight: 800, color: '#047857' }}>ON TARGET (GREEN)</div>
+              <div className="tnum" style={{ fontSize: 26, fontWeight: 900, color: '#059669' }}>{greenCount}</div>
+              <div style={{ fontSize: 11.5, color: '#047857' }}>Within allowance</div>
+            </div>
+            <div className="card" style={redCount > 0 ? { background: '#fef2f2', borderColor: '#fecaca' } : undefined}>
+              <div style={{ fontSize: 11, fontWeight: 800, color: redCount > 0 ? '#dc2626' : 'var(--text-subtle)' }}>OVER LIMIT (RED)</div>
+              <div className="tnum" style={{ fontSize: 26, fontWeight: 900, color: redCount > 0 ? '#dc2626' : '#059669' }}>{redCount}</div>
+              <div style={{ fontSize: 11.5, color: redCount > 0 ? '#b91c1c' : 'var(--text-subtle)' }}>Needs attention</div>
+            </div>
+          </div>
+
+          <div className="card col" style={{ gap: 10 }}>
+            <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <div style={{ fontWeight: 800, fontSize: 14.5 }}>Job-by-Job Material Usage</div>
+              <div className="chip-bar">
+                {(['ALL', 'RED', 'GREEN', 'CLOSED'] as const).map((f) => (
+                  <button key={f} type="button" className={`chip ${jobFilter === f ? 'active' : ''}`} onClick={() => setJobFilter(f)}>
+                    {f === 'ALL' ? 'All' : f === 'RED' ? 'Over Limit' : f === 'GREEN' ? 'On Target' : 'Closed'}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {jobRows.filter((r) => jobFilter === 'ALL' || (jobFilter === 'CLOSED' ? r.job.status === 'PCN_CLOSED' : r.summary.statusColor === jobFilter)).length === 0 ? (
+              <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-subtle)' }}>No jobs match this filter.</div>
+            ) : (
+              jobRows
+                .filter((r) => jobFilter === 'ALL' || (jobFilter === 'CLOSED' ? r.job.status === 'PCN_CLOSED' : r.summary.statusColor === jobFilter))
+                .map(({ job: j, summary: v }) => {
+                  const limit = v.baseQty * (1 + v.allowancePercent / 100);
+                  const pct = limit > 0 ? Math.min(100, Math.round((v.netConsumedQty / limit) * 100)) : 0;
+                  const ink = v.statusColor === 'RED' ? '#dc2626' : v.statusColor === 'GREEN' ? '#059669' : '#2563eb';
+                  return (
+                    <div key={j.id} style={{ padding: 12, borderRadius: 12, border: `1px solid ${v.statusColor === 'RED' ? '#fca5a5' : 'var(--border)'}`, background: 'var(--bg-soft)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+                        <div>
+                          <strong style={{ fontSize: 15 }}>Job #{j.jobNumber}</strong>
+                          <span style={{ fontSize: 12, color: 'var(--text-subtle)', marginLeft: 8 }}>{j.orderType} • {j.status.replace(/_/g, ' ')} • {j.startDate}</span>
+                        </div>
+                        <span className="badge" style={{ background: ink, color: '#fff', fontWeight: 800 }}>
+                          {v.statusColor === 'RED' ? `OVER +${v.extraUsedPercent}%` : v.statusColor === 'GREEN' ? `OK ${v.extraUsedPercent}%` : 'OPEN'}
+                        </span>
+                      </div>
+                      {v.baseQty > 0 && (
+                        <div style={{ height: 8, borderRadius: 99, background: 'rgba(15,23,42,0.08)', overflow: 'hidden' }}>
+                          <div style={{ height: '100%', width: `${pct}%`, background: ink, borderRadius: 99 }} />
+                        </div>
+                      )}
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 8, fontSize: 12.5 }}>
+                        <div><span style={{ color: 'var(--text-subtle)' }}>Planned:</span> <strong>{formatQty(v.baseQty)} {j.unit}</strong></div>
+                        <div><span style={{ color: 'var(--text-subtle)' }}>Issued:</span> <strong>{formatQty(v.issuedQty + v.extraRequestedQty)} {j.unit}</strong></div>
+                        <div><span style={{ color: 'var(--text-subtle)' }}>Returned:</span> <strong>{formatQty(v.returnedToWarehouseQty)} {j.unit}</strong></div>
+                        <div><span style={{ color: 'var(--text-subtle)' }}>Net Used:</span> <strong style={{ color: ink }}>{formatQty(v.netConsumedQty)} {j.unit}</strong></div>
+                      </div>
+                    </div>
+                  );
+                })
+            )}
+          </div>
+        </>
+      )}
+
+      {/* ===== TAB 2: STOCK REPORT ===== */}
+      {reportTab === 'STOCK' && (
+        <>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
+            <div className="card">
+              <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--text-subtle)' }}>STOCK ITEMS</div>
+              <div className="tnum" style={{ fontSize: 26, fontWeight: 900, color: '#2563eb' }}>{activeItems.length}</div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>{byWarehouse.length} store(s)</div>
+            </div>
+            <div className="card" style={lowItems.length > 0 ? { background: '#fef2f2', borderColor: '#fecaca' } : { background: '#ecfdf5', borderColor: '#a7f3d0' }}>
+              <div style={{ fontSize: 11, fontWeight: 800, color: lowItems.length > 0 ? '#dc2626' : '#047857' }}>LOW STOCK ALERTS</div>
+              <div className="tnum" style={{ fontSize: 26, fontWeight: 900, color: lowItems.length > 0 ? '#dc2626' : '#059669' }}>{lowItems.length}</div>
+              <div style={{ fontSize: 11.5, color: lowItems.length > 0 ? '#b91c1c' : '#047857' }}>{lowItems.length > 0 ? 'Reorder needed' : 'All healthy'}</div>
+            </div>
+            <div className="card">
+              <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--text-subtle)' }}>TOTAL STOCK VALUE</div>
+              <div className="tnum" style={{ fontSize: 22, fontWeight: 900, color: '#0f766e', marginTop: 4 }}>{formatMoney(totalStockValueCents, cur)}</div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>Across all stores</div>
+            </div>
+          </div>
+
+          {byWarehouse.length > 1 && (
+            <div className="card col" style={{ gap: 8 }}>
+              <div style={{ fontWeight: 800, fontSize: 14 }}>Warehouse / Store Totals</div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
+                {byWarehouse.map(([wh, info]) => (
+                  <div key={wh} style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--bg-soft)', border: '1px solid var(--border)' }}>
+                    <div style={{ fontWeight: 800, fontSize: 13.5 }}>{wh}</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>{info.count} items • <strong style={{ color: '#2563eb' }}>{formatMoney(info.valueCents, cur)}</strong></div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="card col" style={{ gap: 10 }}>
+            <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <div style={{ fontWeight: 800, fontSize: 14.5 }}>Stock Balances</div>
+              <div className="chip-bar">
+                <button type="button" className={`chip ${!lowStockOnly ? 'active' : ''}`} onClick={() => setLowStockOnly(false)}>All Items ({activeItems.length})</button>
+                <button type="button" className={`chip ${lowStockOnly ? 'active' : ''}`} onClick={() => setLowStockOnly(true)}>Low Stock ({lowItems.length})</button>
+              </div>
+            </div>
+            {(lowStockOnly ? lowItems : activeItems).length === 0 ? (
+              <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-subtle)' }}>
+                {lowStockOnly ? 'No low-stock items right now.' : 'No stock items added yet.'}
+              </div>
+            ) : (
+              (lowStockOnly ? lowItems : activeItems).map((i) => {
+                const low = i.minStock > 0 && i.currentStock <= i.minStock;
+                const ink = low ? '#dc2626' : '#059669';
+                const valCents = Math.max(0, Math.round(i.currentStock * i.unitCostCents));
+                const pct = i.minStock > 0 ? Math.min(100, Math.round((i.currentStock / (i.minStock * 2)) * 100)) : 100;
+                return (
+                  <div key={i.id} style={{ padding: 12, borderRadius: 12, border: `1px solid ${low ? '#fca5a5' : 'var(--border)'}`, background: 'var(--bg-soft)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                      <div>
+                        <strong style={{ fontSize: 14.5 }}>{i.name}</strong>
+                        <span style={{ fontSize: 12, color: 'var(--text-subtle)', marginLeft: 8 }}>{i.itemType} • {i.warehouseName || 'General Store'}</span>
+                      </div>
+                      <div style={{ textAlign: 'right' }}>
+                        <strong style={{ fontSize: 15, color: ink }}>{formatQty(i.currentStock)} {i.unit}</strong>
+                        {valCents > 0 && <div style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>{formatMoney(valCents, cur)}</div>}
+                      </div>
+                    </div>
+                    {i.minStock > 0 && (
+                      <>
+                        <div style={{ height: 6, borderRadius: 99, background: 'rgba(15,23,42,0.08)', overflow: 'hidden' }}>
+                          <div style={{ height: '100%', width: `${pct}%`, background: ink, borderRadius: 99 }} />
+                        </div>
+                        <div style={{ fontSize: 11.5, color: low ? '#dc2626' : 'var(--text-subtle)', fontWeight: low ? 700 : 400 }}>
+                          Min reorder level: {formatQty(i.minStock)} {i.unit}{low ? ' • LOW STOCK ALERT' : ''}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </>
+      )}
+
+      {/* ===== TAB 3: LOSS & WASTAGE REPORT ===== */}
+      {reportTab === 'LOSS' && (
+        <>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
+            <div className="card" style={{ background: '#fffbeb', borderColor: '#fde68a' }}>
+              <div style={{ fontSize: 11, fontWeight: 800, color: '#b45309' }}>TOTAL LOSS</div>
+              <div className="tnum" style={{ fontSize: 26, fontWeight: 900, color: '#d97706' }}>{formatQty(grandLoss)}</div>
+            </div>
+            <div className="card">
+              <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--text-subtle)' }}>FLOOR LOSS</div>
+              <div className="tnum" style={{ fontSize: 24, fontWeight: 900 }}>{formatQty(floorTotal)}</div>
+            </div>
+            <div className="card">
+              <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--text-subtle)' }}>PROCESS LOSS</div>
+              <div className="tnum" style={{ fontSize: 24, fontWeight: 900, color: '#dc2626' }}>{formatQty(processTotal)}</div>
+            </div>
+            <div className="card">
+              <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--text-subtle)' }}>SAMPLES &amp; DAMAGED</div>
+              <div className="tnum" style={{ fontSize: 24, fontWeight: 900, color: '#7c3aed' }}>{formatQty(sampleTotal + damagedTotal)}</div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>Sample {formatQty(sampleTotal)} • Dmg {formatQty(damagedTotal)}</div>
+            </div>
+          </div>
+
+          <div className="card col" style={{ gap: 10 }}>
+            <div style={{ fontWeight: 800, fontSize: 14.5 }}>Job-Wise Loss &amp; Sample Breakdown</div>
+            {jobRows.filter((r) => r.lines.some((l) => (l.sweepingLossQty || 0) + (l.processLossQty || 0) + (l.sampleQty || 0) + (l.damagedQty || 0) > 0)).length === 0 ? (
+              <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-subtle)' }}>No loss, samples, or damage recorded in this range.</div>
+            ) : (
+              jobRows
+                .filter((r) => r.lines.some((l) => (l.sweepingLossQty || 0) + (l.processLossQty || 0) + (l.sampleQty || 0) + (l.damagedQty || 0) > 0))
+                .map(({ job: j, lines }) => {
+                  const fl = lines.reduce((a, l) => a + (l.sweepingLossQty || 0), 0);
+                  const pr = lines.reduce((a, l) => a + (l.processLossQty || 0), 0);
+                  const sm = lines.reduce((a, l) => a + (l.sampleQty || 0), 0);
+                  const dm = lines.reduce((a, l) => a + (l.damagedQty || 0), 0);
+                  const tot = fl + pr + sm + dm;
+                  const pct = j.plannedQty > 0 ? ((tot / j.plannedQty) * 100).toFixed(1) : '0.0';
+                  return (
+                    <div key={j.id} style={{ padding: 12, borderRadius: 12, border: '1px solid var(--border)', background: 'var(--bg-soft)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div className="row-between">
+                        <strong style={{ fontSize: 14.5 }}>Job #{j.jobNumber}</strong>
+                        <span className="badge" style={{ background: '#fef3c7', color: '#b45309', fontWeight: 800 }}>{formatQty(tot)} {j.unit} ({pct}%)</span>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8, fontSize: 12.5 }}>
+                        <div><span style={{ color: 'var(--text-subtle)' }}>Floor:</span> <strong>{formatQty(fl)}</strong></div>
+                        <div><span style={{ color: 'var(--text-subtle)' }}>Process:</span> <strong>{formatQty(pr)}</strong></div>
+                        <div><span style={{ color: 'var(--text-subtle)' }}>Samples:</span> <strong>{formatQty(sm)}</strong></div>
+                        <div><span style={{ color: 'var(--text-subtle)' }}>Damaged:</span> <strong>{formatQty(dm)}</strong></div>
+                      </div>
+                    </div>
+                  );
+                })
+            )}
+          </div>
+        </>
+      )}
+
+      {/* ===== TAB 4: COST & PROFIT REPORT ===== */}
+      {reportTab === 'COST' && (
+        <>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', gap: 10 }}>
+            <div className="card">
+              <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--text-subtle)' }}>TOTAL PRODUCTION COST</div>
+              <div className="tnum" style={{ fontSize: 22, fontWeight: 900, color: '#2563eb', marginTop: 4 }}>{formatMoney(totalCostCents, cur)}</div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>{filteredJobs.length} job(s)</div>
+            </div>
+            <div className="card">
+              <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--text-subtle)' }}>TOTAL REVENUE</div>
+              <div className="tnum" style={{ fontSize: 22, fontWeight: 900, color: '#0f766e', marginTop: 4 }}>{formatMoney(totalRevenueCents, cur)}</div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>{pricedRows.length} job(s) priced</div>
+            </div>
+            {pricedRows.length > 0 && (
+              <div className="card" style={{ background: netPnlCents >= 0 ? '#ecfdf5' : '#fef2f2', borderColor: netPnlCents >= 0 ? '#a7f3d0' : '#fecaca' }}>
+                <div style={{ fontSize: 11, fontWeight: 800, color: netPnlCents >= 0 ? '#047857' : '#dc2626' }}>
+                  {netPnlCents >= 0 ? 'NET PROFIT' : 'NET LOSS'}
+                </div>
+                <div className="tnum" style={{ fontSize: 22, fontWeight: 900, color: netPnlCents >= 0 ? '#059669' : '#dc2626', marginTop: 4 }}>
+                  {formatMoney(Math.abs(netPnlCents), cur)}
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>On priced jobs only</div>
+              </div>
+            )}
+          </div>
+
+          <div className="card col" style={{ gap: 10 }}>
+            <div style={{ fontWeight: 800, fontSize: 14.5 }}>Job-Wise Cost &amp; Profit Breakdown</div>
+            {jobRows.length === 0 ? (
+              <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-subtle)' }}>No job cost records in this date range.</div>
+            ) : (
+              jobRows.map(({ job: j, summary: s }) => {
+                const overheads = (j.labourCostCents || 0) + (j.packagingCostCents || 0) + (j.machineCostCents || 0) + (j.electricityCostCents || 0) + (j.otherCostCents || 0);
+                return (
+                  <div key={j.id} style={{ padding: 12, borderRadius: 12, border: '1px solid var(--border)', background: 'var(--bg-soft)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 15 }}>Job #{j.jobNumber}</strong>
+                        <span style={{ fontSize: 12, color: 'var(--text-subtle)', marginLeft: 8 }}>{j.orderType} • {j.startDate}</span>
+                      </div>
+                      <strong style={{ fontSize: 15, color: '#2563eb' }}>{formatMoney(s.totalCostCents, cur)}</strong>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 8, fontSize: 12.5 }}>
+                      <div><span style={{ color: 'var(--text-subtle)' }}>Material:</span> <strong>{formatMoney(s.materialCostCents, cur)}</strong></div>
+                      <div><span style={{ color: 'var(--text-subtle)' }}>Overheads:</span> <strong>{formatMoney(overheads, cur)}</strong></div>
+                      <div><span style={{ color: 'var(--text-subtle)' }}>Cost / {j.unit}:</span> <strong>{formatMoney(s.costPerUnitCents, cur)}</strong></div>
+                    </div>
+                    {s.profitOrLossCents !== null && (
+                      <div
+                        className="row-between"
+                        style={{
+                          padding: '7px 10px',
+                          borderRadius: 8,
+                          background: s.profitOrLossCents >= 0 ? '#ecfdf5' : '#fef2f2',
+                          color: s.profitOrLossCents >= 0 ? '#047857' : '#dc2626',
+                          fontSize: 12.5,
+                          fontWeight: 800,
+                        }}
+                      >
+                        <span>Revenue: {formatMoney(j.orderRevenueCents || 0, cur)}</span>
+                        <span>{s.profitOrLossCents >= 0 ? 'Profit' : 'Loss'}: {formatMoney(Math.abs(s.profitOrLossCents), cur)}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 };

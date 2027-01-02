@@ -202,7 +202,7 @@ fun MoreHubScreen(
             }
         }
 
-        if (terms.showPosBilling || terms.showCashDrawer || terms.showSuppliers) {
+        if (!businessProfile.isManufacturingErpMode && (terms.showPosBilling || terms.showCashDrawer || terms.showSuppliers)) {
             item {
                 PosCard {
                     Column {
@@ -228,30 +228,32 @@ fun MoreHubScreen(
         item {
             PosCard {
                 Column {
-                    HubRow(
-                        Icons.Default.Store,
-                        if (businessProfile.isCompanyAttendanceMode) s.branchesLocations else s.branches,
-                        BrandBlue,
-                        BrandBlueSoft
-                    ) { onNavigate(MoreRoute.BRANCHES) }
-                    if (terms.showBatchesExpiry) {
-                        HubRow(Icons.Default.EventAvailable, s.batches, AmberWarn, AmberBg) { onNavigate(MoreRoute.BATCHES) }
-                    }
-                    if (terms.showBarcodeSystem) {
+                    if (!businessProfile.isManufacturingErpMode) {
                         HubRow(
-                            Icons.Default.QrCode2,
-                            if (businessProfile.isTuitionMode) terms.barcodeMenuLabel else s.barcodeLabels,
-                            EmeraldPay,
-                            EmeraldBg
-                        ) { onNavigate(MoreRoute.BARCODE_PRINT) }
-                    }
-                    if (terms.showReceiptPrinter) {
-                        HubRow(Icons.Default.Palette, s.receiptDesign, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.RECEIPT_DESIGN) }
-                        HubRow(Icons.Default.Print, s.printerSetup, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.PRINTER) }
+                            Icons.Default.Store,
+                            if (businessProfile.isCompanyAttendanceMode) s.branchesLocations else s.branches,
+                            BrandBlue,
+                            BrandBlueSoft
+                        ) { onNavigate(MoreRoute.BRANCHES) }
+                        if (terms.showBatchesExpiry) {
+                            HubRow(Icons.Default.EventAvailable, s.batches, AmberWarn, AmberBg) { onNavigate(MoreRoute.BATCHES) }
+                        }
+                        if (terms.showBarcodeSystem) {
+                            HubRow(
+                                Icons.Default.QrCode2,
+                                if (businessProfile.isTuitionMode) terms.barcodeMenuLabel else s.barcodeLabels,
+                                EmeraldPay,
+                                EmeraldBg
+                            ) { onNavigate(MoreRoute.BARCODE_PRINT) }
+                        }
+                        if (terms.showReceiptPrinter) {
+                            HubRow(Icons.Default.Palette, s.receiptDesign, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.RECEIPT_DESIGN) }
+                            HubRow(Icons.Default.Print, s.printerSetup, BrandBlue, BrandBlueSoft) { onNavigate(MoreRoute.PRINTER) }
+                        }
                     }
                     HubRow(
                         Icons.Default.Group,
-                        if (businessProfile.isCompanyAttendanceMode) s.appUsersPinRoles else s.staffRoles,
+                        if (businessProfile.isCompanyAttendanceMode || businessProfile.isManufacturingErpMode) s.appUsersPinRoles else s.staffRoles,
                         BrandBlue,
                         BrandBlueSoft
                     ) { onNavigate(MoreRoute.STAFF) }
@@ -271,8 +273,11 @@ fun MoreHubScreen(
         }
         item {
             Text(
-                if (businessProfile.isCompanyAttendanceMode) "BILLQIVA v${BuildConfig.VERSION_NAME} • Company Attendance"
-                else "BILLQIVA v${BuildConfig.VERSION_NAME} • Smart POS & Billing",
+                when {
+                    businessProfile.isManufacturingErpMode -> "BILLQIVA v${BuildConfig.VERSION_NAME} • Manufacturing ERP"
+                    businessProfile.isCompanyAttendanceMode -> "BILLQIVA v${BuildConfig.VERSION_NAME} • Company Attendance"
+                    else -> "BILLQIVA v${BuildConfig.VERSION_NAME} • Smart POS & Billing"
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = InkSubtle,
                 modifier = Modifier.padding(4.dp)

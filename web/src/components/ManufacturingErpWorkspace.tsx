@@ -93,7 +93,7 @@ interface Props {
   onOpenShopSettings: () => void;
 }
 
-type SystemView = 'menu_view' | 'menu_manager' | 'module_manager' | 'audit_logs';
+type SystemView = 'home' | 'jobs' | 'stock' | 'reports' | 'setup' | 'menu_view' | 'menu_manager' | 'module_manager' | 'audit_logs';
 
 function ErpIcon({ name, size = 16 }: { name: string; size?: number }) {
   switch (name) {
@@ -159,9 +159,10 @@ export const ManufacturingErpWorkspace: React.FC<Props> = ({
   const [loading, setLoading] = useState(true);
   const [initError, setInitError] = useState<string | null>(null);
 
-  const [systemView, setSystemView] = useState<SystemView>('menu_view');
+  const [systemView, setSystemView] = useState<SystemView>('home');
   const [selectedMenuId, setSelectedMenuId] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
 
   // Add / Edit Menu Modal State
   const [menuModalOpen, setMenuModalOpen] = useState(false);
@@ -456,19 +457,36 @@ export const ManufacturingErpWorkspace: React.FC<Props> = ({
     );
   }, [auditLogs, auditSearch]);
 
+  const activeJobsCount = useMemo(() => jobOrders.filter((j) => j.status !== 'PCN_CLOSED').length, [jobOrders]);
+  const activeStockItems = useMemo(() => inventoryItems.filter((i) => !i.isArchived), [inventoryItems]);
+  const lowStockItemsCount = useMemo(() => activeStockItems.filter((i) => i.minStock > 0 && i.currentStock <= i.minStock).length, [activeStockItems]);
+  const redVarianceCount = useMemo(
+    () => jobOrders.filter((j) => computeJobVarianceSummary(j, jobLines.filter((l) => l.jobOrderId === j.id)).statusColor === 'RED').length,
+    [jobOrders, jobLines]
+  );
+
+  const navBtnStyle = (active: boolean): React.CSSProperties => ({
+    display: 'flex',
+    alignItems: 'center',
+    gap: 9,
+    width: '100%',
+    textAlign: 'left',
+    padding: '9px 11px',
+    borderRadius: 10,
+    border: active ? '1px solid rgba(37,99,235,0.35)' : '1px solid transparent',
+    background: active ? 'rgba(37,99,235,0.1)' : 'transparent',
+    color: active ? '#2563eb' : 'var(--text, #0f172a)',
+    fontWeight: active ? 800 : 600,
+    fontSize: 13.5,
+    cursor: 'pointer',
+  });
+
   const SidebarContent = (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        gap: 12,
-      }}
-    >
-      {/* Tenant Company Identity */}
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: 10 }}>
+      {/* Company Header */}
       <div
         style={{
-          padding: '12px 12px',
+          padding: '10px 12px',
           borderRadius: 12,
           background: 'var(--bg-soft, #f8fafc)',
           border: '1px solid var(--border, #e2e8f0)',
@@ -495,283 +513,151 @@ export const ManufacturingErpWorkspace: React.FC<Props> = ({
               {shop.name}
             </div>
             <div style={{ fontSize: 11, color: 'var(--text-subtle, #64748b)', fontWeight: 600 }}>
-              Manufacturing ERP Tenant
+              Manufacturing ERP
             </div>
           </div>
         </div>
       </div>
 
-      {/* SINGLE Primary + ADD MENU Button (No Duplicates) */}
-      <button
-        type="button"
-        className="btn btn-primary"
-        style={{
-          width: '100%',
-          height: 44,
-          borderRadius: 10,
-          fontWeight: 800,
-          justifyContent: 'center',
-          gap: 8,
-        }}
-        onClick={() => {
-          setMobileNavOpen(false);
-          openCreateMenuModal();
-        }}
-      >
-        <Plus size={18} /> + ADD MENU
-      </button>
-
-      {/* Dynamic Navigation Tree */}
-      <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
-        <div
-          style={{
-            fontSize: 10.5,
-            fontWeight: 800,
-            letterSpacing: '0.06em',
-            textTransform: 'uppercase',
-            color: 'var(--text-subtle, #64748b)',
-            padding: '4px 6px',
-          }}
-        >
-          Navigation ({activeNavMenus.length})
-        </div>
-
-        {topLevelNavMenus.length === 0 ? (
-          <div
-            style={{
-              padding: '14px 10px',
-              borderRadius: 10,
-              border: '1px dashed var(--border, #cbd5e1)',
-              fontSize: 12,
-              color: 'var(--text-subtle, #64748b)',
-              textAlign: 'center',
-              lineHeight: 1.45,
-            }}
-          >
-            Clean navigation active. Use <strong>+ ADD MENU</strong> above to build your company workspace.
-          </div>
-        ) : (
-          topLevelNavMenus.map((menu) => {
-            const submenus = childrenByParent.get(menu.id) || [];
-            const isSelected = systemView === 'menu_view' && selectedMenuId === menu.id;
-            const modDisabled = moduleEnabledMap.get(menu.moduleKey) === false;
-            return (
-              <div key={menu.id} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedMenuId(menu.id);
-                    setSystemView('menu_view');
-                    setMobileNavOpen(false);
-                  }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 9,
-                    width: '100%',
-                    textAlign: 'left',
-                    padding: '9px 10px',
-                    borderRadius: 9,
-                    border: isSelected ? '1px solid rgba(37,99,235,0.35)' : '1px solid transparent',
-                    background: isSelected ? 'rgba(37,99,235,0.09)' : 'transparent',
-                    color: isSelected ? '#2563eb' : 'var(--text, #0f172a)',
-                    fontWeight: isSelected ? 800 : 600,
-                    fontSize: 13.5,
-                    cursor: 'pointer',
-                  }}
-                >
-                  <ErpIcon name={menu.icon} size={16} />
-                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {menu.name}
-                  </span>
-                  {menu.isSample && (
-                    <span
-                      style={{
-                        fontSize: 9.5,
-                        fontWeight: 800,
-                        padding: '1px 6px',
-                        borderRadius: 999,
-                        background: '#fef3c7',
-                        color: '#b45309',
-                      }}
-                    >
-                      SAMPLE
-                    </span>
-                  )}
-                  {modDisabled && (
-                    <span
-                      style={{
-                        fontSize: 9.5,
-                        fontWeight: 800,
-                        padding: '1px 6px',
-                        borderRadius: 999,
-                        background: '#f1f5f9',
-                        color: '#64748b',
-                      }}
-                    >
-                      OFF
-                    </span>
-                  )}
-                </button>
-                {submenus.length > 0 && (
-                  <div style={{ paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 2 }}>
-                    {submenus.map((sub) => {
-                      const subSelected = systemView === 'menu_view' && selectedMenuId === sub.id;
-                      return (
-                        <button
-                          key={sub.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedMenuId(sub.id);
-                            setSystemView('menu_view');
-                            setMobileNavOpen(false);
-                          }}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 8,
-                            width: '100%',
-                            textAlign: 'left',
-                            padding: '7px 9px',
-                            borderRadius: 8,
-                            border: 'none',
-                            background: subSelected ? 'rgba(37,99,235,0.08)' : 'transparent',
-                            color: subSelected ? '#2563eb' : 'var(--text-muted, #475569)',
-                            fontWeight: subSelected ? 700 : 500,
-                            fontSize: 12.5,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          <ChevronRight size={12} />
-                          <ErpIcon name={sub.icon} size={14} />
-                          <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {sub.name}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })
-        )}
-      </div>
-
-      {/* Protected System Administration Links (Always accessible to prevent admin lockout) */}
-      <div style={{ borderTop: '1px solid var(--border, #e2e8f0)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 4 }}>
-        <div
-          style={{
-            fontSize: 10,
-            fontWeight: 800,
-            letterSpacing: '0.06em',
-            textTransform: 'uppercase',
-            color: 'var(--text-subtle, #64748b)',
-            padding: '0 6px 2px',
-          }}
-        >
-          Platform Control
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            setSystemView('menu_manager');
-            setMobileNavOpen(false);
-          }}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '8px 10px',
-            borderRadius: 8,
-            border: 'none',
-            background: systemView === 'menu_manager' ? 'rgba(37,99,235,0.1)' : 'transparent',
-            color: systemView === 'menu_manager' ? '#2563eb' : 'var(--text-muted, #475569)',
-            fontWeight: 700,
-            fontSize: 13,
-            cursor: 'pointer',
-            textAlign: 'left',
-          }}
-        >
-          <Sliders size={15} /> Menu Manager
-          {archivedMenus.length > 0 && (
-            <span className="badge" style={{ marginLeft: 'auto', fontSize: 10.5 }}>
-              {archivedMenus.length} archived
+      {/* 4 Core Simple Daily Navigation Items */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+        <button type="button" style={navBtnStyle(systemView === 'home')} onClick={() => { setSystemView('home'); setMobileNavOpen(false); }}>
+          <LayoutDashboard size={16} />
+          <span style={{ flex: 1 }}>Home</span>
+        </button>
+        <button type="button" style={navBtnStyle(systemView === 'jobs')} onClick={() => { setSystemView('jobs'); setMobileNavOpen(false); }}>
+          <ClipboardList size={16} />
+          <span style={{ flex: 1 }}>Job Orders</span>
+          {activeJobsCount > 0 && <span className="badge badge-blue" style={{ fontSize: 10.5 }}>{activeJobsCount}</span>}
+        </button>
+        <button type="button" style={navBtnStyle(systemView === 'stock')} onClick={() => { setSystemView('stock'); setMobileNavOpen(false); }}>
+          <Boxes size={16} />
+          <span style={{ flex: 1 }}>Stock &amp; Stores</span>
+          {lowStockItemsCount > 0 && (
+            <span className="badge" style={{ fontSize: 10, background: '#fef2f2', color: '#dc2626', fontWeight: 800 }}>
+              {lowStockItemsCount} low
             </span>
           )}
         </button>
-        <button
-          type="button"
-          onClick={() => {
-            setSystemView('module_manager');
-            setMobileNavOpen(false);
-          }}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '8px 10px',
-            borderRadius: 8,
-            border: 'none',
-            background: systemView === 'module_manager' ? 'rgba(37,99,235,0.1)' : 'transparent',
-            color: systemView === 'module_manager' ? '#2563eb' : 'var(--text-muted, #475569)',
-            fontWeight: 700,
-            fontSize: 13,
-            cursor: 'pointer',
-            textAlign: 'left',
-          }}
-        >
-          <Boxes size={15} /> Modules
-          <span className="badge badge-blue" style={{ marginLeft: 'auto', fontSize: 10.5 }}>
-            {enabledModulesCount}/{ERP_MODULE_CATALOG.length}
+        <button type="button" style={navBtnStyle(systemView === 'reports')} onClick={() => { setSystemView('reports'); setMobileNavOpen(false); }}>
+          <BarChart3 size={16} />
+          <span style={{ flex: 1 }}>Reports</span>
+          <span className="badge" style={{ fontSize: 10 }}>4 Views</span>
+        </button>
+      </div>
+
+      {/* Custom Extra Menus + Single + ADD MENU */}
+      <div style={{ flex: 1, overflowY: 'auto', borderTop: '1px solid var(--border, #e2e8f0)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div className="row-between" style={{ padding: '0 4px 4px' }}>
+          <span style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--text-subtle, #64748b)' }}>
+            Extra Menus ({activeNavMenus.length})
           </span>
-        </button>
+        </div>
         <button
           type="button"
+          className="btn btn-outline btn-sm"
+          style={{ width: '100%', justifyContent: 'center', gap: 6, fontWeight: 800, borderStyle: 'dashed' }}
           onClick={() => {
-            setSystemView('audit_logs');
             setMobileNavOpen(false);
-          }}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '8px 10px',
-            borderRadius: 8,
-            border: 'none',
-            background: systemView === 'audit_logs' ? 'rgba(37,99,235,0.1)' : 'transparent',
-            color: systemView === 'audit_logs' ? '#2563eb' : 'var(--text-muted, #475569)',
-            fontWeight: 700,
-            fontSize: 13,
-            cursor: 'pointer',
-            textAlign: 'left',
+            openCreateMenuModal();
           }}
         >
-          <History size={15} /> Audit Trail
+          <Plus size={15} /> + ADD MENU
         </button>
+
+        {topLevelNavMenus.map((menu) => {
+          const submenus = childrenByParent.get(menu.id) || [];
+          const isSelected = systemView === 'menu_view' && selectedMenuId === menu.id;
+          return (
+            <div key={menu.id} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedMenuId(menu.id);
+                  setSystemView('menu_view');
+                  setMobileNavOpen(false);
+                }}
+                style={navBtnStyle(isSelected)}
+              >
+                <ErpIcon name={menu.icon} size={15} />
+                <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{menu.name}</span>
+                {menu.isSample && (
+                  <span style={{ fontSize: 9.5, fontWeight: 800, padding: '1px 6px', borderRadius: 999, background: '#fef3c7', color: '#b45309' }}>
+                    DEMO
+                  </span>
+                )}
+              </button>
+              {submenus.length > 0 && (
+                <div style={{ paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  {submenus.map((sub) => {
+                    const subSelected = systemView === 'menu_view' && selectedMenuId === sub.id;
+                    return (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedMenuId(sub.id);
+                          setSystemView('menu_view');
+                          setMobileNavOpen(false);
+                        }}
+                        style={{ ...navBtnStyle(subSelected), fontSize: 12.5, padding: '6px 9px' }}
+                      >
+                        <ChevronRight size={12} />
+                        <ErpIcon name={sub.icon} size={13} />
+                        <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sub.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Collapsible Manage Accordion (Hidden by default so daily workflow stays clean) */}
+      <div style={{ borderTop: '1px solid var(--border, #e2e8f0)', paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
         <button
           type="button"
-          onClick={() => {
-            setMobileNavOpen(false);
-            onOpenShopSettings();
-          }}
+          onClick={() => setManageOpen((o) => !o)}
           style={{
             display: 'flex',
             alignItems: 'center',
             gap: 8,
-            padding: '8px 10px',
+            padding: '7px 10px',
             borderRadius: 8,
             border: 'none',
-            background: 'transparent',
+            background: 'var(--bg-soft, #f8fafc)',
             color: 'var(--text-muted, #475569)',
-            fontWeight: 700,
-            fontSize: 13,
+            fontWeight: 800,
+            fontSize: 12.5,
             cursor: 'pointer',
             textAlign: 'left',
           }}
         >
-          <Settings size={15} /> Company Profile
+          <Settings size={14} />
+          <span style={{ flex: 1 }}>Manage &amp; Setup</span>
+          <span style={{ fontSize: 11 }}>{manageOpen ? '▲' : '▼'}</span>
         </button>
+        {manageOpen && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2, paddingLeft: 4 }}>
+            <button type="button" style={{ ...navBtnStyle(systemView === 'setup'), fontSize: 12.5, padding: '7px 10px' }} onClick={() => { setSystemView('setup'); setMobileNavOpen(false); }}>
+              <Sliders size={14} /> Company Setup &amp; Fields
+            </button>
+            <button type="button" style={{ ...navBtnStyle(systemView === 'menu_manager'), fontSize: 12.5, padding: '7px 10px' }} onClick={() => { setSystemView('menu_manager'); setMobileNavOpen(false); }}>
+              <MenuIcon size={14} /> Menu Manager
+            </button>
+            <button type="button" style={{ ...navBtnStyle(systemView === 'module_manager'), fontSize: 12.5, padding: '7px 10px' }} onClick={() => { setSystemView('module_manager'); setMobileNavOpen(false); }}>
+              <Boxes size={14} /> Modules ({enabledModulesCount}/{ERP_MODULE_CATALOG.length})
+            </button>
+            <button type="button" style={{ ...navBtnStyle(systemView === 'audit_logs'), fontSize: 12.5, padding: '7px 10px' }} onClick={() => { setSystemView('audit_logs'); setMobileNavOpen(false); }}>
+              <History size={14} /> Activity Log
+            </button>
+            <button type="button" style={{ ...navBtnStyle(false), fontSize: 12.5, padding: '7px 10px' }} onClick={() => { setMobileNavOpen(false); onOpenShopSettings(); }}>
+              <Settings size={14} /> Company Profile
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -919,6 +805,121 @@ export const ManufacturingErpWorkspace: React.FC<Props> = ({
             <div className="card" style={{ padding: 36, textAlign: 'center', color: 'var(--text-subtle)' }}>
               Initializing secure Manufacturing ERP workspace...
             </div>
+          ) : systemView === 'home' ? (
+            <div className="col" style={{ gap: 14 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 12 }}>
+                <button type="button" className="card" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => setSystemView('jobs')}>
+                  <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--text-subtle)' }}>ACTIVE JOBS</div>
+                  <div className="tnum" style={{ fontSize: 28, fontWeight: 900, color: '#2563eb', marginTop: 4 }}>{activeJobsCount}</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>{jobOrders.length} total • Tap to open →</div>
+                </button>
+                <button type="button" className="card" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => setSystemView('stock')}>
+                  <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--text-subtle)' }}>STOCK ITEMS</div>
+                  <div className="tnum" style={{ fontSize: 28, fontWeight: 900, color: '#059669', marginTop: 4 }}>{activeStockItems.length}</div>
+                  <div style={{ fontSize: 12, color: lowStockItemsCount > 0 ? '#dc2626' : 'var(--text-subtle)', fontWeight: lowStockItemsCount > 0 ? 700 : 400 }}>
+                    {lowStockItemsCount > 0 ? `${lowStockItemsCount} Low Stock Alert` : 'All stock healthy'}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  className="card"
+                  style={{ textAlign: 'left', cursor: 'pointer', ...(redVarianceCount > 0 ? { borderColor: '#fca5a5', background: '#fef2f2' } : {}) }}
+                  onClick={() => setSystemView('reports')}
+                >
+                  <div style={{ fontSize: 11, fontWeight: 800, color: redVarianceCount > 0 ? '#dc2626' : 'var(--text-subtle)' }}>VARIANCE STATUS</div>
+                  <div className="tnum" style={{ fontSize: 28, fontWeight: 900, color: redVarianceCount > 0 ? '#dc2626' : '#059669', marginTop: 4 }}>
+                    {redVarianceCount > 0 ? `${redVarianceCount} Over` : 'All OK'}
+                  </div>
+                  <div style={{ fontSize: 12, color: redVarianceCount > 0 ? '#b91c1c' : 'var(--text-subtle)' }}>
+                    {redVarianceCount > 0 ? 'Exceeds allowance' : 'Within allowance'}
+                  </div>
+                </button>
+                <button type="button" className="card" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => setSystemView('reports')}>
+                  <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--text-subtle)' }}>REPORTS</div>
+                  <div style={{ fontSize: 22, fontWeight: 900, color: '#0f766e', marginTop: 8 }}>4 Views</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>Jobs • Stock • Loss • Cost</div>
+                </button>
+              </div>
+
+              <div className="card col" style={{ gap: 10 }}>
+                <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+                  <div style={{ fontWeight: 900, fontSize: 15 }}>Quick Actions</div>
+                  <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => setSystemView('jobs')}>
+                      <ClipboardList size={14} /> Open Job Orders
+                    </button>
+                    <button type="button" className="btn btn-outline btn-sm" onClick={() => setSystemView('stock')}>
+                      <Boxes size={14} /> Stock &amp; Stores
+                    </button>
+                    <button type="button" className="btn btn-outline btn-sm" onClick={() => setSystemView('reports')}>
+                      <BarChart3 size={14} /> Open 4 Reports
+                    </button>
+                  </div>
+                </div>
+                {jobOrders.length === 0 ? (
+                  <div style={{ padding: 18, borderRadius: 10, border: '1px dashed var(--border)', textAlign: 'center', color: 'var(--text-subtle)', fontSize: 13 }}>
+                    Ready to start! Open <strong>Job Orders</strong> to create your first job, or <strong>Stock &amp; Stores</strong> to add materials.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--text-subtle)' }}>RECENT JOB ORDERS</div>
+                    {jobOrders.slice(0, 6).map((j) => {
+                      const v = computeJobVarianceSummary(j, jobLines.filter((l) => l.jobOrderId === j.id));
+                      return (
+                        <button
+                          key={j.id}
+                          type="button"
+                          onClick={() => setSystemView('jobs')}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            padding: '10px 12px',
+                            borderRadius: 10,
+                            border: '1px solid var(--border)',
+                            background: 'var(--bg-soft)',
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                            gap: 10,
+                          }}
+                        >
+                          <div>
+                            <div style={{ fontWeight: 800, fontSize: 14 }}>Job #{j.jobNumber} • {j.orderType}</div>
+                            <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>
+                              Planned: {j.plannedQty} {j.unit} • Net Used: {v.netConsumedQty} {j.unit} • {j.status.replace(/_/g, ' ')}
+                            </div>
+                          </div>
+                          <span
+                            className="badge"
+                            style={{
+                              background: v.statusColor === 'RED' ? '#dc2626' : v.statusColor === 'GREEN' ? '#059669' : '#64748b',
+                              color: '#fff',
+                              fontWeight: 800,
+                            }}
+                          >
+                            {v.statusColor === 'RED' ? `OVER +${v.extraUsedPercent}%` : v.statusColor === 'GREEN' ? `OK ${v.extraUsedPercent}%` : j.status.replace(/_/g, ' ')}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : systemView === 'jobs' || systemView === 'stock' || systemView === 'reports' || systemView === 'setup' ? (
+            <ManufacturingErpModuleRenderer
+              uid={uid}
+              shop={shop}
+              moduleKey={systemView === 'jobs' ? 'job_orders' : systemView === 'stock' ? 'inventory' : systemView === 'reports' ? 'reports' : 'settings'}
+              settings={settings}
+              setupRecords={setupRecords}
+              items={inventoryItems}
+              stockTxns={stockTxns}
+              jobOrders={jobOrders}
+              jobLines={jobLines}
+              actor={actor}
+              onNotify={onNotify}
+            />
           ) : systemView === 'menu_manager' ? (
             /* ==================== DYNAMIC MENU MANAGER ==================== */
             <div className="col" style={{ gap: 14 }}>
