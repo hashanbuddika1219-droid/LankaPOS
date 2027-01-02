@@ -70,6 +70,9 @@ import {
 import { formatDateTime } from '../utils';
 import {
   computeJobVarianceSummary,
+  formatOrderStatusLabel,
+  isOrderClosedStatus,
+  todayIsoDate,
   type ErpInventoryItemDoc,
   type ErpJobLineDoc,
   type ErpJobOrderDoc,
@@ -93,7 +96,25 @@ interface Props {
   onOpenShopSettings: () => void;
 }
 
-type SystemView = 'home' | 'jobs' | 'stock' | 'reports' | 'setup' | 'menu_view' | 'menu_manager' | 'module_manager' | 'audit_logs';
+type SystemView =
+  | 'home'
+  | 'jobs'
+  | 'stock'
+  | 'materials'
+  | 'production'
+  | 'quality'
+  | 'warehouse'
+  | 'purchasing'
+  | 'suppliers'
+  | 'customers'
+  | 'employees'
+  | 'finance'
+  | 'reports'
+  | 'setup'
+  | 'menu_view'
+  | 'menu_manager'
+  | 'module_manager'
+  | 'audit_logs';
 
 function ErpIcon({ name, size = 16 }: { name: string; size?: number }) {
   switch (name) {
@@ -519,30 +540,63 @@ export const ManufacturingErpWorkspace: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* 4 Core Simple Daily Navigation Items */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+      {/* Organized 14-Section Enterprise Navigation */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+        <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-subtle, #64748b)', padding: '2px 6px' }}>
+          Daily Operations
+        </div>
         <button type="button" style={navBtnStyle(systemView === 'home')} onClick={() => { setSystemView('home'); setMobileNavOpen(false); }}>
-          <LayoutDashboard size={16} />
-          <span style={{ flex: 1 }}>Home</span>
+          <LayoutDashboard size={15} /><span style={{ flex: 1 }}>1. Dashboard</span>
         </button>
         <button type="button" style={navBtnStyle(systemView === 'jobs')} onClick={() => { setSystemView('jobs'); setMobileNavOpen(false); }}>
-          <ClipboardList size={16} />
-          <span style={{ flex: 1 }}>Job Orders</span>
-          {activeJobsCount > 0 && <span className="badge badge-blue" style={{ fontSize: 10.5 }}>{activeJobsCount}</span>}
+          <ClipboardList size={15} /><span style={{ flex: 1 }}>2. Orders</span>
+          {activeJobsCount > 0 && <span className="badge badge-blue" style={{ fontSize: 10 }}>{activeJobsCount}</span>}
         </button>
         <button type="button" style={navBtnStyle(systemView === 'stock')} onClick={() => { setSystemView('stock'); setMobileNavOpen(false); }}>
-          <Boxes size={16} />
-          <span style={{ flex: 1 }}>Stock &amp; Stores</span>
-          {lowStockItemsCount > 0 && (
-            <span className="badge" style={{ fontSize: 10, background: '#fef2f2', color: '#dc2626', fontWeight: 800 }}>
-              {lowStockItemsCount} low
-            </span>
-          )}
+          <Boxes size={15} /><span style={{ flex: 1 }}>3. Inventory</span>
+          {lowStockItemsCount > 0 && <span className="badge" style={{ fontSize: 10, background: '#fef2f2', color: '#dc2626', fontWeight: 800 }}>{lowStockItemsCount} low</span>}
+        </button>
+        <button type="button" style={navBtnStyle(systemView === 'materials')} onClick={() => { setSystemView('materials'); setMobileNavOpen(false); }}>
+          <Layers size={15} /><span style={{ flex: 1 }}>4. Materials</span>
+        </button>
+        <button type="button" style={navBtnStyle(systemView === 'production')} onClick={() => { setSystemView('production'); setMobileNavOpen(false); }}>
+          <Factory size={15} /><span style={{ flex: 1 }}>5. Production &amp; BOM</span>
+        </button>
+        <button type="button" style={navBtnStyle(systemView === 'quality')} onClick={() => { setSystemView('quality'); setMobileNavOpen(false); }}>
+          <ShieldCheck size={15} /><span style={{ flex: 1 }}>6. Quality Control</span>
+        </button>
+
+        <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-subtle, #64748b)', padding: '8px 6px 2px' }}>
+          Supply Chain &amp; People
+        </div>
+        <button type="button" style={navBtnStyle(systemView === 'warehouse')} onClick={() => { setSystemView('warehouse'); setMobileNavOpen(false); }}>
+          <Warehouse size={15} /><span style={{ flex: 1 }}>7. Warehouse</span>
+        </button>
+        <button type="button" style={navBtnStyle(systemView === 'purchasing')} onClick={() => { setSystemView('purchasing'); setMobileNavOpen(false); }}>
+          <ShoppingBag size={15} /><span style={{ flex: 1 }}>8. Purchasing</span>
+        </button>
+        <button type="button" style={navBtnStyle(systemView === 'suppliers')} onClick={() => { setSystemView('suppliers'); setMobileNavOpen(false); }}>
+          <Truck size={15} /><span style={{ flex: 1 }}>9. Suppliers</span>
+        </button>
+        <button type="button" style={navBtnStyle(systemView === 'customers')} onClick={() => { setSystemView('customers'); setMobileNavOpen(false); }}>
+          <Users size={15} /><span style={{ flex: 1 }}>10. Customers</span>
+        </button>
+        <button type="button" style={navBtnStyle(systemView === 'employees')} onClick={() => { setSystemView('employees'); setMobileNavOpen(false); }}>
+          <Users size={15} /><span style={{ flex: 1 }}>11. Employees</span>
+        </button>
+
+        <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-subtle, #64748b)', padding: '8px 6px 2px' }}>
+          Finance, Reports &amp; Setup
+        </div>
+        <button type="button" style={navBtnStyle(systemView === 'finance')} onClick={() => { setSystemView('finance'); setMobileNavOpen(false); }}>
+          <Calculator size={15} /><span style={{ flex: 1 }}>12. Finance</span>
         </button>
         <button type="button" style={navBtnStyle(systemView === 'reports')} onClick={() => { setSystemView('reports'); setMobileNavOpen(false); }}>
-          <BarChart3 size={16} />
-          <span style={{ flex: 1 }}>Reports</span>
-          <span className="badge" style={{ fontSize: 10 }}>4 Views</span>
+          <BarChart3 size={15} /><span style={{ flex: 1 }}>13. Reports</span>
+          <span className="badge" style={{ fontSize: 10 }}>7 Cats</span>
+        </button>
+        <button type="button" style={navBtnStyle(systemView === 'setup')} onClick={() => { setSystemView('setup'); setMobileNavOpen(false); }}>
+          <Settings size={15} /><span style={{ flex: 1 }}>14. Settings</span>
         </button>
       </div>
 
@@ -806,197 +860,185 @@ export const ManufacturingErpWorkspace: React.FC<Props> = ({
               Initializing secure Manufacturing ERP workspace...
             </div>
           ) : systemView === 'home' ? (
-            <div className="col" style={{ gap: 14 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 12 }}>
-                <button type="button" className="card" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => setSystemView('jobs')}>
-                  <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--text-subtle)' }}>ACTIVE JOBS</div>
-                  <div className="tnum" style={{ fontSize: 28, fontWeight: 900, color: '#2563eb', marginTop: 4 }}>{activeJobsCount}</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>{jobOrders.length} total • Tap to open →</div>
-                </button>
-                <button type="button" className="card" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => setSystemView('stock')}>
-                  <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--text-subtle)' }}>STOCK ITEMS</div>
-                  <div className="tnum" style={{ fontSize: 28, fontWeight: 900, color: '#059669', marginTop: 4 }}>{activeStockItems.length}</div>
-                  <div style={{ fontSize: 12, color: lowStockItemsCount > 0 ? '#dc2626' : 'var(--text-subtle)', fontWeight: lowStockItemsCount > 0 ? 700 : 400 }}>
-                    {lowStockItemsCount > 0 ? `${lowStockItemsCount} Low Stock Alert` : 'All stock healthy'}
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  className="card"
-                  style={{ textAlign: 'left', cursor: 'pointer', ...(redVarianceCount > 0 ? { borderColor: '#fca5a5', background: '#fef2f2' } : {}) }}
-                  onClick={() => setSystemView('reports')}
-                >
-                  <div style={{ fontSize: 11, fontWeight: 800, color: redVarianceCount > 0 ? '#dc2626' : 'var(--text-subtle)' }}>VARIANCE STATUS</div>
-                  <div className="tnum" style={{ fontSize: 28, fontWeight: 900, color: redVarianceCount > 0 ? '#dc2626' : '#059669', marginTop: 4 }}>
-                    {redVarianceCount > 0 ? `${redVarianceCount} Over` : 'All OK'}
-                  </div>
-                  <div style={{ fontSize: 12, color: redVarianceCount > 0 ? '#b91c1c' : 'var(--text-subtle)' }}>
-                    {redVarianceCount > 0 ? 'Exceeds allowance' : 'Within allowance'}
-                  </div>
-                </button>
-                <button type="button" className="card" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => setSystemView('reports')}>
-                  <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--text-subtle)' }}>REPORTS</div>
-                  <div style={{ fontSize: 22, fontWeight: 900, color: '#0f766e', marginTop: 8 }}>4 Views</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>Jobs • Stock • Loss • Cost</div>
-                </button>
-              </div>
+            (() => {
+              const today = todayIsoDate();
+              const pendingOrders = jobOrders.filter((j) => ['DRAFT', 'PENDING_APPROVAL', 'MATERIALS_PENDING', 'OPEN', 'REQUESTED'].includes(j.status)).length;
+              const inProdOrders = jobOrders.filter((j) => j.status === 'IN_PRODUCTION' || j.status === 'QUALITY_CHECKING').length;
+              const completedOrders = jobOrders.filter((j) => j.status === 'COMPLETED' || j.status === 'DELIVERED' || isOrderClosedStatus(j.status)).length;
+              const rawMaterialStockCount = activeStockItems.filter((i) => i.itemType === 'Raw Material').length;
+              const todayProduced = jobLines.filter((l) => l.lineCategory === 'PRODUCTION_OUTPUT' && l.eventDate === today).reduce((a, l) => a + l.qty, 0);
+              const totalPlanned = jobOrders.reduce((a, j) => a + j.plannedQty, 0);
+              const totalProducedAll = jobLines.filter((l) => l.lineCategory === 'PRODUCTION_OUTPUT').reduce((a, l) => a + l.qty, 0);
+              const prodPct = totalPlanned > 0 ? Math.min(100, Math.round((totalProducedAll / totalPlanned) * 100)) : 0;
+              const todayMatUsed = jobLines.filter((l) => (l.stage === 'ISSUED' || l.stage === 'EXTRA_REQUEST') && l.eventDate === today).reduce((a, l) => a + l.qty, 0);
+              const totalWastage = jobLines.reduce((a, l) => a + (l.sweepingLossQty || 0) + (l.processLossQty || 0) + (l.sampleQty || 0) + (l.damagedQty || 0), 0);
+              const pendingPurchaseReqs = jobLines.filter((l) => l.lineCategory === 'PURCHASE_ORDER' && (l.stage === 'PO_REQUEST' || l.approvalStatus === 'PENDING')).length;
+              const qcIssues = jobLines.filter((l) => l.lineCategory === 'QUALITY_CHECK' && (l.rejectedQty > 0 || l.approvalStatus === 'REJECTED')).length;
 
-              {/* Clear 1 → 4 Step-by-Step Guide */}
-              <div className="card col" style={{ gap: 10 }}>
-                <div style={{ fontWeight: 900, fontSize: 15 }}>How to Work (Follow Steps 1 → 4)</div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
-                  {[
-                    {
-                      num: '1',
-                      title: 'Add Stock & Materials',
-                      desc: 'Add raw materials, packaging or products with unit (kg, pcs, L, box)',
-                      done: activeStockItems.length > 0,
-                      badge: activeStockItems.length > 0 ? `${activeStockItems.length} added ✓` : 'Start here',
-                      color: '#059669',
-                      target: 'stock' as SystemView,
-                    },
-                    {
-                      num: '2',
-                      title: 'Create a Job Order',
-                      desc: 'Enter Job No, planned qty, unit & allowed extra %',
-                      done: jobOrders.length > 0,
-                      badge: jobOrders.length > 0 ? `${jobOrders.length} jobs ✓` : 'Next',
-                      color: '#2563eb',
-                      target: 'jobs' as SystemView,
-                    },
-                    {
-                      num: '3',
-                      title: 'Issue, Loss, Return & Output',
-                      desc: 'Open a Job and follow numbered steps 1 → 5 for daily work',
-                      done: jobLines.length > 0,
-                      badge: jobLines.length > 0 ? `${jobLines.length} entries ✓` : 'Open Job',
-                      color: '#7c3aed',
-                      target: 'jobs' as SystemView,
-                    },
-                    {
-                      num: '4',
-                      title: 'Download Excel & PDF Reports',
-                      desc: 'View 4 separate reports (Job, Stock, Loss, Cost) & export to Excel',
-                      done: false,
-                      badge: 'Excel / PDF',
-                      color: '#0f766e',
-                      target: 'reports' as SystemView,
-                    },
-                  ].map((st) => (
-                    <button
-                      key={st.num}
-                      type="button"
-                      onClick={() => setSystemView(st.target)}
-                      style={{
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 6,
-                        padding: 12,
-                        borderRadius: 12,
-                        border: `1px solid ${st.done ? '#a7f3d0' : 'var(--border)'}`,
-                        background: st.done ? 'rgba(16,185,129,0.06)' : 'var(--bg-soft)',
-                        textAlign: 'left',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <div className="row-between" style={{ width: '100%' }}>
-                        <span
-                          style={{
-                            width: 24,
-                            height: 24,
-                            borderRadius: 999,
-                            background: st.done ? '#059669' : st.color,
-                            color: '#fff',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            fontWeight: 900,
-                            fontSize: 12,
-                          }}
-                        >
-                          {st.done ? '✓' : st.num}
-                        </span>
-                        <span className="badge" style={{ fontSize: 10.5, fontWeight: 800, color: st.color }}>
-                          {st.badge}
-                        </span>
-                      </div>
-                      <div style={{ fontWeight: 800, fontSize: 13.5 }}>{st.title}</div>
-                      <div style={{ fontSize: 12, color: 'var(--text-subtle)', lineHeight: 1.4 }}>{st.desc}</div>
-                    </button>
-                  ))}
-                </div>
-              </div>
+              const kpis: { label: string; value: string; sub: string; color: string; bg?: string; target: SystemView }[] = [
+                { label: 'ACTIVE ORDERS', value: String(activeJobsCount), sub: `${jobOrders.length} total orders`, color: '#2563eb', target: 'jobs' },
+                { label: 'PENDING ORDERS', value: String(pendingOrders), sub: 'Draft / awaiting materials', color: pendingOrders > 0 ? '#d97706' : '#059669', target: 'jobs' },
+                { label: 'IN PRODUCTION', value: String(inProdOrders), sub: 'Running on lines', color: '#2563eb', target: 'production' },
+                { label: 'COMPLETED ORDERS', value: String(completedOrders), sub: 'Finished / closed', color: '#059669', target: 'jobs' },
+                { label: 'RAW MATERIAL STOCK', value: String(rawMaterialStockCount || activeStockItems.length), sub: `${activeStockItems.length} total SKUs`, color: '#0f766e', target: 'stock' },
+                { label: 'LOW STOCK ALERTS', value: String(lowStockItemsCount), sub: lowStockItemsCount > 0 ? 'Reorder needed' : 'All healthy', color: lowStockItemsCount > 0 ? '#dc2626' : '#059669', bg: lowStockItemsCount > 0 ? '#fef2f2' : undefined, target: 'stock' },
+                { label: "TODAY'S PRODUCTION", value: String(todayProduced), sub: `Target vs Actual: ${prodPct}%`, color: '#2563eb', target: 'production' },
+                { label: "TODAY'S MATERIAL USE", value: String(todayMatUsed), sub: 'Issued today', color: '#475569', target: 'materials' },
+                { label: 'WASTAGE & LOSS', value: String(Math.round(totalWastage * 100) / 100), sub: redVarianceCount > 0 ? `${redVarianceCount} order(s) over limit` : 'Within limits', color: redVarianceCount > 0 ? '#dc2626' : '#d97706', bg: redVarianceCount > 0 ? '#fef2f2' : undefined, target: 'reports' },
+                { label: 'PENDING PURCHASES', value: String(pendingPurchaseReqs), sub: 'Awaiting approval / PO', color: pendingPurchaseReqs > 0 ? '#d97706' : '#059669', target: 'purchasing' },
+                { label: 'QUALITY ISSUES', value: String(qcIssues), sub: qcIssues > 0 ? 'Rejections / rework' : 'All QC passed', color: qcIssues > 0 ? '#dc2626' : '#059669', bg: qcIssues > 0 ? '#fef2f2' : undefined, target: 'quality' },
+                { label: 'EXCEL & PDF REPORTS', value: '7 Categories', sub: 'Orders to Finance (.xlsx)', color: '#0f766e', target: 'reports' },
+              ];
 
-              <div className="card col" style={{ gap: 10 }}>
-                <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-                  <div style={{ fontWeight: 900, fontSize: 15 }}>Quick Actions</div>
-                  <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                    <button type="button" className="btn btn-primary btn-sm" onClick={() => setSystemView('jobs')}>
-                      <ClipboardList size={14} /> Open Job Orders
-                    </button>
-                    <button type="button" className="btn btn-outline btn-sm" onClick={() => setSystemView('stock')}>
-                      <Boxes size={14} /> Stock &amp; Stores
-                    </button>
-                    <button type="button" className="btn btn-outline btn-sm" onClick={() => setSystemView('reports')}>
-                      <BarChart3 size={14} /> Open 4 Reports
-                    </button>
+              return (
+                <div className="col" style={{ gap: 14 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 10 }}>
+                    {kpis.map((k) => (
+                      <button
+                        key={k.label}
+                        type="button"
+                        className="card"
+                        style={{ textAlign: 'left', cursor: 'pointer', background: k.bg || undefined, borderColor: k.bg ? '#fecaca' : undefined }}
+                        onClick={() => setSystemView(k.target)}
+                      >
+                        <div style={{ fontSize: 10.5, fontWeight: 800, color: 'var(--text-subtle)', letterSpacing: '0.03em' }}>{k.label}</div>
+                        <div className="tnum" style={{ fontSize: 24, fontWeight: 900, color: k.color, marginTop: 4 }}>{k.value}</div>
+                        <div style={{ fontSize: 11.5, color: 'var(--text-subtle)', marginTop: 2 }}>{k.sub}</div>
+                      </button>
+                    ))}
                   </div>
-                </div>
-                {jobOrders.length === 0 ? (
-                  <div style={{ padding: 18, borderRadius: 10, border: '1px dashed var(--border)', textAlign: 'center', color: 'var(--text-subtle)', fontSize: 13 }}>
-                    Ready to start! Open <strong>Job Orders</strong> to create your first job, or <strong>Stock &amp; Stores</strong> to add materials.
+
+                  {/* Production Target vs Actual Progress Bar */}
+                  <div className="card col" style={{ gap: 8 }}>
+                    <div className="row-between">
+                      <div style={{ fontWeight: 800, fontSize: 14 }}>Production Target vs Actual Progress</div>
+                      <span className="badge badge-blue" style={{ fontWeight: 800 }}>{prodPct}% ({totalProducedAll} / {totalPlanned})</span>
+                    </div>
+                    <div style={{ height: 10, borderRadius: 99, background: 'rgba(15,23,42,0.08)', overflow: 'hidden' }}>
+                      <div style={{ height: '100%', width: `${prodPct}%`, background: prodPct >= 100 ? '#059669' : '#2563eb', borderRadius: 99 }} />
+                    </div>
                   </div>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--text-subtle)' }}>RECENT JOB ORDERS</div>
-                    {jobOrders.slice(0, 6).map((j) => {
-                      const v = computeJobVarianceSummary(j, jobLines.filter((l) => l.jobOrderId === j.id));
-                      return (
+
+                  {/* Clear 1 → 4 Guided Daily Flow */}
+                  <div className="card col" style={{ gap: 10 }}>
+                    <div style={{ fontWeight: 900, fontSize: 14.5 }}>Simple Daily Workflow (Follow 1 → 4)</div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10 }}>
+                      {[
+                        { num: '1', title: 'Register Inventory & BOM', desc: 'Add raw materials, packaging, products & optional BOM formulas', done: activeStockItems.length > 0, target: 'stock' as SystemView, color: '#059669' },
+                        { num: '2', title: 'Create & Approve Order', desc: 'Create order with quantity, unit, customer & delivery date', done: jobOrders.length > 0, target: 'jobs' as SystemView, color: '#2563eb' },
+                        { num: '3', title: 'Issue, Produce & QC Check', desc: 'Issue materials, record output, wastage, returns & quality check', done: jobLines.length > 0, target: 'jobs' as SystemView, color: '#7c3aed' },
+                        { num: '4', title: 'Export Excel (.xlsx) & PDF', desc: 'Download 7 category reports or 8-sheet Executive Excel workbook', done: false, target: 'reports' as SystemView, color: '#0f766e' },
+                      ].map((st) => (
                         <button
-                          key={j.id}
+                          key={st.num}
                           type="button"
-                          onClick={() => setSystemView('jobs')}
+                          onClick={() => setSystemView(st.target)}
                           style={{
                             display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            padding: '10px 12px',
-                            borderRadius: 10,
-                            border: '1px solid var(--border)',
-                            background: 'var(--bg-soft)',
-                            cursor: 'pointer',
+                            flexDirection: 'column',
+                            gap: 5,
+                            padding: 11,
+                            borderRadius: 11,
+                            border: `1px solid ${st.done ? '#a7f3d0' : 'var(--border)'}`,
+                            background: st.done ? 'rgba(16,185,129,0.06)' : 'var(--bg-soft)',
                             textAlign: 'left',
-                            gap: 10,
+                            cursor: 'pointer',
                           }}
                         >
-                          <div>
-                            <div style={{ fontWeight: 800, fontSize: 14 }}>Job #{j.jobNumber} • {j.orderType}</div>
-                            <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>
-                              Planned: {j.plannedQty} {j.unit} • Net Used: {v.netConsumedQty} {j.unit} • {j.status.replace(/_/g, ' ')}
-                            </div>
+                          <div className="row" style={{ gap: 8 }}>
+                            <span style={{ width: 22, height: 22, borderRadius: 999, background: st.done ? '#059669' : st.color, color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900, fontSize: 11.5 }}>
+                              {st.done ? '✓' : st.num}
+                            </span>
+                            <strong style={{ fontSize: 13 }}>{st.title}</strong>
                           </div>
-                          <span
-                            className="badge"
+                          <div style={{ fontSize: 11.5, color: 'var(--text-subtle)' }}>{st.desc}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Recent Orders */}
+                  {jobOrders.length > 0 && (
+                    <div className="card col" style={{ gap: 8 }}>
+                      <div className="row-between">
+                        <div style={{ fontWeight: 800, fontSize: 14.5 }}>Recent Orders ({jobOrders.length})</div>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => setSystemView('jobs')}>Open All Orders →</button>
+                      </div>
+                      {jobOrders.slice(0, 6).map((j) => {
+                        const v = computeJobVarianceSummary(j, jobLines.filter((l) => l.jobOrderId === j.id));
+                        return (
+                          <button
+                            key={j.id}
+                            type="button"
+                            onClick={() => setSystemView('jobs')}
                             style={{
-                              background: v.statusColor === 'RED' ? '#dc2626' : v.statusColor === 'GREEN' ? '#059669' : '#64748b',
-                              color: '#fff',
-                              fontWeight: 800,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              padding: '10px 12px',
+                              borderRadius: 10,
+                              border: '1px solid var(--border)',
+                              background: 'var(--bg-soft)',
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                              gap: 10,
                             }}
                           >
-                            {v.statusColor === 'RED' ? `OVER +${v.extraUsedPercent}%` : v.statusColor === 'GREEN' ? `OK ${v.extraUsedPercent}%` : j.status.replace(/_/g, ' ')}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
-          ) : systemView === 'jobs' || systemView === 'stock' || systemView === 'reports' || systemView === 'setup' ? (
+                            <div>
+                              <div style={{ fontWeight: 800, fontSize: 14 }}>Order #{j.jobNumber} • {j.orderType}</div>
+                              <div style={{ fontSize: 12, color: 'var(--text-subtle)' }}>
+                                Planned: {j.plannedQty} {j.unit} • Net Used: {v.netConsumedQty} {j.unit} • {formatOrderStatusLabel(j.status)}
+                              </div>
+                            </div>
+                            <span
+                              className="badge"
+                              style={{
+                                background: v.statusColor === 'RED' ? '#dc2626' : v.statusColor === 'GREEN' ? '#059669' : '#64748b',
+                                color: '#fff',
+                                fontWeight: 800,
+                              }}
+                            >
+                              {v.statusColor === 'RED' ? `OVER +${v.extraUsedPercent}%` : v.statusColor === 'GREEN' ? `OK ${v.extraUsedPercent}%` : formatOrderStatusLabel(j.status)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()
+          ) : systemView === 'jobs' ||
+            systemView === 'stock' ||
+            systemView === 'materials' ||
+            systemView === 'production' ||
+            systemView === 'quality' ||
+            systemView === 'warehouse' ||
+            systemView === 'purchasing' ||
+            systemView === 'suppliers' ||
+            systemView === 'customers' ||
+            systemView === 'employees' ||
+            systemView === 'finance' ||
+            systemView === 'reports' ||
+            systemView === 'setup' ? (
             <ManufacturingErpModuleRenderer
               uid={uid}
               shop={shop}
-              moduleKey={systemView === 'jobs' ? 'job_orders' : systemView === 'stock' ? 'inventory' : systemView === 'reports' ? 'reports' : 'settings'}
+              moduleKey={
+                systemView === 'jobs' ? 'job_orders'
+                  : systemView === 'stock' ? 'inventory'
+                    : systemView === 'materials' ? 'material_requests'
+                      : systemView === 'production' ? 'production'
+                        : systemView === 'quality' ? 'quality_control'
+                          : systemView === 'warehouse' ? 'warehouses'
+                            : systemView === 'purchasing' ? 'purchases'
+                              : systemView === 'suppliers' ? 'suppliers'
+                                : systemView === 'customers' ? 'customers'
+                                  : systemView === 'employees' ? 'employees'
+                                    : systemView === 'finance' ? 'costing'
+                                      : systemView === 'reports' ? 'reports'
+                                        : 'settings'
+              }
               settings={settings}
               setupRecords={setupRecords}
               items={inventoryItems}

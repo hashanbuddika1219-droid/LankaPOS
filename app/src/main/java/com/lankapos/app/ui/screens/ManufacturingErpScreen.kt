@@ -200,8 +200,15 @@ fun ManufacturingErpRootScreen(
                                 text = when (manageOverlay) {
                                     "menus" -> "Menu Manager"
                                     "modules" -> "Modules ($enabledModulesCount/${ErpModuleCatalog.ALL_MODULES.size})"
-                                    "setup" -> "Company Setup & Fields"
+                                    "setup" -> "Company Setup & Settings"
                                     "audit" -> "Activity Log"
+                                    "production" -> "Production & BOM"
+                                    "quality_control" -> "Quality Control"
+                                    "purchases" -> "Purchasing Pipeline"
+                                    "suppliers" -> "Suppliers"
+                                    "customers" -> "Customers"
+                                    "employees" -> "Employees & Roles"
+                                    "costing" -> "Finance & Costing"
                                     else -> shop.name
                                 },
                                 fontSize = 16.sp,
@@ -275,7 +282,8 @@ fun ManufacturingErpRootScreen(
 
         // Route either Manage Overlay OR Clean Daily Tabs (0=Home, 1=Jobs, 2=Stock, 3=Reports)
         when {
-            manageOverlay == "setup" -> {
+            manageOverlay in setOf("setup", "production", "quality_control", "purchases", "suppliers", "customers", "employees", "costing") -> {
+                val targetKey = if (manageOverlay == "setup") "settings" else manageOverlay!!
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
@@ -284,7 +292,7 @@ fun ManufacturingErpRootScreen(
                     item {
                         ManufacturingErpLiveModuleBody(
                             shop = shop,
-                            moduleKey = "settings",
+                            moduleKey = targetKey,
                             settings = settings,
                             setupRecords = setupRecords,
                             items = inventoryItems,
@@ -348,7 +356,7 @@ fun ManufacturingErpRootScreen(
                             )
                             ErpMetricCard(
                                 title = "EXCEL / PDF",
-                                value = "4 Reports",
+                                value = "7 Reports",
                                 subtitle = "Tap to view & export",
                                 accent = Color(0xFF0F766E),
                                 onClick = { onSwitchSection(3) },
@@ -403,7 +411,7 @@ fun ManufacturingErpRootScreen(
                                 ErpGuideStepRow(
                                     stepNumber = "4",
                                     title = "Download Excel (.xlsx) & PDF Reports",
-                                    subtitle = "View Job, Stock, Loss & Cost reports separately and export to Excel",
+                                    subtitle = "View all 7 categories (Orders to Finance) & export Enterprise Excel (.xlsx)",
                                     done = false,
                                     badge = "Excel / PDF",
                                     accent = Color(0xFF0F766E),
@@ -453,6 +461,35 @@ fun ManufacturingErpRootScreen(
                                             fontWeight = FontWeight.ExtraBold,
                                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Quick Access to All Enterprise Sections (Production/BOM, QC, Purchasing, Suppliers, Customers, Employees, Finance)
+                    item {
+                        PosCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("All ERP Modules (Tap to open)", fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(
+                                        listOf(
+                                            "production" to "Production & BOM",
+                                            "quality_control" to "Quality Control",
+                                            "purchases" to "Purchasing",
+                                            "suppliers" to "Suppliers",
+                                            "customers" to "Customers",
+                                            "employees" to "Employees",
+                                            "costing" to "Finance & Cost",
+                                            "setup" to "Settings"
+                                        )
+                                    ) { sec ->
+                                        OutlinedButton(
+                                            onClick = { manageOverlay = sec.first },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                        ) { Text(sec.second, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                                     }
                                 }
                             }

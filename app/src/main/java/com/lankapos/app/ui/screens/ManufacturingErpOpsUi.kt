@@ -124,14 +124,20 @@ fun ManufacturingErpLiveModuleBody(
 ) {
     val cur = settings?.currency?.ifBlank { shop.currency } ?: shop.currency
     when (moduleKey) {
-        "job_orders", "material_requests", "material_receiving", "material_issuing", "material_returns", "production", "wastage" ->
+        "job_orders", "material_requests", "material_receiving", "material_issuing", "material_returns", "wastage" ->
             ErpJobOrdersAndroidView(shop.name, cur, moduleKey, settings, setupRecords, items, jobOrders, jobLines, ops)
+        "production" ->
+            ErpProductionAndBomAndroidView(setupRecords, jobOrders, jobLines, ops)
         "inventory", "warehouses", "materials", "products" ->
             ErpInventoryAndroidView(cur, moduleKey, settings, setupRecords, items, stockTxns, ops)
         "quality_control" ->
             ErpQualityAndroidView(jobOrders, jobLines, ops)
-        "suppliers", "purchases" ->
+        "purchases" ->
+            ErpPurchasingPipelineAndroidView(cur, setupRecords, items, jobLines, ops)
+        "suppliers" ->
             ErpSuppliersAndPoAndroidView(cur, settings, setupRecords, items, jobLines, ops)
+        "customers" ->
+            ErpCustomersAndroidView(cur, setupRecords, jobOrders, ops)
         "costing" ->
             ErpCostingAndroidView(cur, jobOrders, jobLines)
         "settings", "employees" ->
@@ -252,6 +258,7 @@ private fun ErpJobOrdersAndroidView(
     var showCreateDialog by remember { mutableStateOf(false) }
     var activeStage by remember { mutableStateOf<String?>(null) }
     var showCostDialog by remember { mutableStateOf(false) }
+    var showCloseChecklist by remember { mutableStateOf(false) }
     var statusFilter by remember { mutableStateOf("ALL") }
 
     val selectedJob = jobOrders.firstOrNull { it.id == selectedJobId }
@@ -264,7 +271,7 @@ private fun ErpJobOrdersAndroidView(
     if (selectedJob != null) {
         val lines = remember(jobLines, selectedJob.id) { jobLines.filter { it.jobOrderId == selectedJob.id }.sortedByDescending { it.createdAt } }
         val summary = remember(selectedJob, lines) { ErpVarianceCalculator.compute(selectedJob, lines) }
-        val isClosed = selectedJob.status == "PCN_CLOSED"
+        val isClosed = ErpVarianceCalculator.isOrderClosed(selectedJob.status)
         val bannerBg = when (summary.statusColor) {
             "RED" -> RoseBg
             "GREEN" -> EmeraldBg
@@ -319,13 +326,7 @@ private fun ErpJobOrdersAndroidView(
                     }
                     if (!isClosed) {
                         Button(
-                            onClick = {
-                                ops.onSaveJobOrder(
-                                    selectedJob, selectedJob.jobNumber, selectedJob.orderType, selectedJob.plannedQty,
-                                    selectedJob.unit, selectedJob.allowancePercent, selectedJob.batchOrBlendNo,
-                                    selectedJob.batchOrBlendName, selectedJob.productionAreaName, selectedJob.startDate, "PCN_CLOSED"
-                                )
-                            },
+                            onClick = { showCloseChecklist = true },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F172A), contentColor = Color.White)
                         ) { Text("Close", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
@@ -715,6 +716,22 @@ private fun ErpJobOrdersAndroidView(
             )
         }
 
+        if (showCloseChecklist) {
+            ErpOrderCloseChecklistDialog(
+                orderNo = selectedJob.jobNumber,
+                checks = ErpVarianceCalculator.computeCloseChecklist(selectedJob, lines, summary),
+                onConfirmClose = {
+                    ops.onSaveJobOrder(
+                        selectedJob, selectedJob.jobNumber, selectedJob.orderType, selectedJob.plannedQty,
+                        selectedJob.unit, selectedJob.allowancePercent, selectedJob.batchOrBlendNo,
+                        selectedJob.batchOrBlendName, selectedJob.productionAreaName, selectedJob.startDate, "CLOSED"
+                    )
+                    showCloseChecklist = false
+                },
+                onDismiss = { showCloseChecklist = false }
+            )
+        }
+
         // Cost & P&L Dialog
         if (showCostDialog) {
             var rev by remember { mutableStateOf(if (selectedJob.orderRevenueCents > 0L) Money.formatPlain(selectedJob.orderRevenueCents) else "") }
@@ -969,7 +986,7 @@ private fun ErpInventoryAndroidView(
                     PosDropdownField(
                         label = "Category",
                         selectedLabel = type,
-                        options = listOf("Raw Material", "Packaging Material", "Semi-Finished Product", "Finished Product", "Consumable", "Custom").map { PosDropdownOption(it, it) },
+                        options = listOf("Raw Material", "Packaging Material", "Semi-Finished Product", "Finished Product", "Consumable", "Spare Parts", "Custom").map { PosDropdownOption(it, it) },
                         onSelect = { type = it.value },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1285,10 +1302,11 @@ private fun ErpReportsAndroidView(
     items: List<ErpInventoryItemEntity>
 ) {
     val ctx = LocalContext.current
-    var reportTab by remember { mutableStateOf("JOBS") } // JOBS | STOCK | LOSS | COST
-    var jobFilter by remember { mutableStateOf("ALL") } // ALL | RED | GREEN | CLOSED
+    var reportTab by remember { mutableStateOf("ORDERS") } // ORDERS | INVENTORY | MATERIALS | PRODUCTION | QUALITY | WASTAGE | FINANCE
+    var jobFilter by remember { mutableStateOf("ALL") }
     var lowStockOnly by remember { mutableStateOf(false) }
 
+    val activeItems = remember(items) { items.filter { !it.isArchived } }
     val jobSummaries = remember(jobOrders, jobLines) {
         jobOrders.map { j ->
             val jLines = jobLines.filter { it.jobOrderId == j.id }
@@ -1297,10 +1315,11 @@ private fun ErpReportsAndroidView(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-        // Prominent Excel (.xlsx) & PDF Download / Share Bar
+        // Prominent Enterprise Excel (.xlsx) & PDF Download / Share Bar
         PosCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Download / Share Report", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp)
+                Text("Export Enterprise Excel (.xlsx) & PDF", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp)
+                Text("Includes frozen headers, auto-filters, =SUM() formulas & summary sheet", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(
                         onClick = {
@@ -1328,7 +1347,7 @@ private fun ErpReportsAndroidView(
                     ) {
                         Icon(Icons.Default.Download, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text("All 4 Excel", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("All 7 Excel", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
                     }
                     OutlinedButton(
                         onClick = {
@@ -1346,14 +1365,17 @@ private fun ErpReportsAndroidView(
             }
         }
 
-        // 4 Separate Report Tabs
+        // 7 Separate Report Categories (A–G)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             items(
                 listOf(
-                    "JOBS" to "1. Job Report",
-                    "STOCK" to "2. Stock Report",
-                    "LOSS" to "3. Loss & Wastage",
-                    "COST" to "4. Cost & Profit"
+                    "ORDERS" to "A. Orders",
+                    "INVENTORY" to "B. Inventory",
+                    "MATERIALS" to "C. Materials",
+                    "PRODUCTION" to "D. Production",
+                    "QUALITY" to "E. Quality",
+                    "WASTAGE" to "F. Wastage",
+                    "FINANCE" to "G. Finance"
                 )
             ) { tab ->
                 PosChip(tab.second, reportTab == tab.first, { reportTab = tab.first })
@@ -1361,14 +1383,14 @@ private fun ErpReportsAndroidView(
         }
 
         when (reportTab) {
-            "JOBS" -> {
+            "ORDERS" -> {
                 val redCount = jobSummaries.count { it.third.statusColor == "RED" }
                 val greenCount = jobSummaries.count { it.third.statusColor == "GREEN" }
-                val closedCount = jobOrders.count { it.status == "PCN_CLOSED" }
+                val closedCount = jobOrders.count { ErpVarianceCalculator.isOrderClosed(it.status) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    ErpReportTile("Total Jobs", "${jobOrders.size}", BrandBlue, Modifier.weight(1f), "$closedCount closed")
-                    ErpReportTile("On Target", "$greenCount", EmeraldPay, Modifier.weight(1f), "Within limit")
-                    ErpReportTile("Over Limit", "$redCount", if (redCount > 0) RoseDanger else EmeraldPay, Modifier.weight(1f), "Alert")
+                    ErpReportTile("Total Orders", "${jobOrders.size}", BrandBlue, Modifier.weight(1f), "$closedCount closed")
+                    ErpReportTile("On Target", "$greenCount", EmeraldPay, Modifier.weight(1f), "Green")
+                    ErpReportTile("Over Limit", "$redCount", if (redCount > 0) RoseDanger else EmeraldPay, Modifier.weight(1f), "Red")
                 }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(listOf("ALL" to "All", "RED" to "Over Limit", "GREEN" to "On Target", "CLOSED" to "Closed")) { f ->
@@ -1379,13 +1401,13 @@ private fun ErpReportsAndroidView(
                     when (jobFilter) {
                         "RED" -> s.statusColor == "RED"
                         "GREEN" -> s.statusColor == "GREEN"
-                        "CLOSED" -> j.status == "PCN_CLOSED"
+                        "CLOSED" -> ErpVarianceCalculator.isOrderClosed(j.status)
                         else -> true
                     }
                 }
                 if (visibleJobs.isEmpty()) {
                     PosCard(modifier = Modifier.fillMaxWidth()) {
-                        Text("No jobs match this filter yet.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+                        Text("No orders match this filter.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
                     }
                 } else {
                     visibleJobs.forEach { (j, _, v) ->
@@ -1400,15 +1422,15 @@ private fun ErpReportsAndroidView(
                             Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("Job #${j.jobNumber}", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                                        Text("${j.orderType} • ${j.status.replace("_", " ")} • ${j.startDate}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("Order #${j.jobNumber}", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                                        Text("${j.orderType} • ${ErpVarianceCalculator.formatOrderStatus(j.status)} • ${j.startDate}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     Surface(color = ink, shape = RoundedCornerShape(50)) {
                                         Text(
                                             when (v.statusColor) {
                                                 "RED" -> "OVER +${v.extraUsedPercent}%"
                                                 "GREEN" -> "OK ${v.extraUsedPercent}%"
-                                                else -> "OPEN"
+                                                else -> "PENDING"
                                             },
                                             color = Color.White,
                                             fontSize = 10.5.sp,
@@ -1418,12 +1440,7 @@ private fun ErpReportsAndroidView(
                                     }
                                 }
                                 if (v.baseQty > 0.0) {
-                                    LinearProgressIndicator(
-                                        progress = { ratio },
-                                        color = ink,
-                                        trackColor = ink.copy(alpha = 0.14f),
-                                        modifier = Modifier.fillMaxWidth().height(7.dp)
-                                    )
+                                    LinearProgressIndicator(progress = { ratio }, color = ink, trackColor = ink.copy(alpha = 0.14f), modifier = Modifier.fillMaxWidth().height(7.dp))
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                     ErpStatBox("Planned", "${Money.formatQty(v.baseQty)} ${j.unit}", Modifier.weight(1f))
@@ -1437,34 +1454,20 @@ private fun ErpReportsAndroidView(
                 }
             }
 
-            "STOCK" -> {
-                val lowItems = items.filter { it.minStock > 0.0 && it.currentStock <= it.minStock }
-                val totalValCents = items.sumOf { (it.currentStock * it.unitCostCents).toLong().coerceAtLeast(0L) }
-                val byWarehouse = items.groupBy { it.warehouseName.ifBlank { "General Store" } }
+            "INVENTORY" -> {
+                val lowItems = activeItems.filter { it.minStock > 0.0 && it.currentStock <= it.minStock }
+                val totalValCents = activeItems.sumOf { (it.currentStock * it.unitCostCents).toLong().coerceAtLeast(0L) }
+                val byWarehouse = activeItems.groupBy { it.warehouseName.ifBlank { "General Warehouse" } }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    ErpReportTile("Stock Items", "${items.size}", BrandBlue, Modifier.weight(1f), "${byWarehouse.size} stores")
+                    ErpReportTile("Stock Items", "${activeItems.size}", BrandBlue, Modifier.weight(1f), "${byWarehouse.size} warehouses")
                     ErpReportTile("Low Stock", "${lowItems.size}", if (lowItems.isNotEmpty()) RoseDanger else EmeraldPay, Modifier.weight(1f), if (lowItems.isNotEmpty()) "Needs restock" else "All healthy")
                 }
-                ErpReportTile("Total Stock Value", Money.format(totalValCents, cur), Color(0xFF0F766E), Modifier.fillMaxWidth(), "Based on unit costs")
+                ErpReportTile("Total Stock Valuation", Money.format(totalValCents, cur), Color(0xFF0F766E), Modifier.fillMaxWidth(), "Based on unit costs")
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PosChip("All Items (${items.size})", !lowStockOnly, { lowStockOnly = false })
-                    PosChip("Low Stock Only (${lowItems.size})", lowStockOnly, { lowStockOnly = true })
+                    PosChip("All Items (${activeItems.size})", !lowStockOnly, { lowStockOnly = false })
+                    PosChip("Low Stock (${lowItems.size})", lowStockOnly, { lowStockOnly = true })
                 }
-                if (byWarehouse.size > 1 && !lowStockOnly) {
-                    PosCard(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("By Warehouse / Store", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
-                            byWarehouse.forEach { (wh, list) ->
-                                val whVal = list.sumOf { (it.currentStock * it.unitCostCents).toLong().coerceAtLeast(0L) }
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("$wh (${list.size} items)", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                                    Text(Money.format(whVal, cur), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = BrandBlue)
-                                }
-                            }
-                        }
-                    }
-                }
-                val visibleItems = if (lowStockOnly) lowItems else items
+                val visibleItems = if (lowStockOnly) lowItems else activeItems
                 if (visibleItems.isEmpty()) {
                     PosCard(modifier = Modifier.fillMaxWidth()) {
                         Text(if (lowStockOnly) "No low-stock items right now." else "No stock items added yet.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
@@ -1475,26 +1478,16 @@ private fun ErpReportsAndroidView(
                         val ink = if (low) RoseDanger else EmeraldPay
                         val itemVal = (itm.currentStock * itm.unitCostCents).toLong().coerceAtLeast(0L)
                         PosCard(borderColor = if (low) RoseDanger else null, modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(itm.name, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
-                                        Text("${itm.itemType} • ${itm.warehouseName.ifBlank { "General Store" }}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("${itm.itemType} • ${itm.warehouseName.ifBlank { "General Warehouse" }}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text("${Money.formatQty(itm.currentStock)} ${itm.unit}", fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp, color = ink)
                                         if (itemVal > 0L) Text(Money.format(itemVal, cur), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                }
-                                if (itm.minStock > 0.0) {
-                                    val ratio = (itm.currentStock / (itm.minStock * 2.0)).toFloat().coerceIn(0f, 1f)
-                                    LinearProgressIndicator(
-                                        progress = { ratio },
-                                        color = ink,
-                                        trackColor = ink.copy(alpha = 0.14f),
-                                        modifier = Modifier.fillMaxWidth().height(5.dp)
-                                    )
-                                    Text("Min reorder level: ${Money.formatQty(itm.minStock)} ${itm.unit}" + if (low) " • LOW STOCK" else "", fontSize = 11.sp, color = if (low) RoseDanger else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = if (low) FontWeight.Bold else FontWeight.Normal)
                                 }
                             }
                         }
@@ -1502,19 +1495,102 @@ private fun ErpReportsAndroidView(
                 }
             }
 
-            "LOSS" -> {
+            "MATERIALS" -> {
+                val matLines = jobLines.filter { it.lineCategory == "MATERIAL" || it.lineCategory == "BATCH_INPUT" }.sortedByDescending { it.eventDate }
+                val issuedSum = matLines.filter { it.stage == "ISSUED" }.sumOf { it.qty }
+                val extraSum = matLines.filter { it.stage == "EXTRA_REQUEST" }.sumOf { it.qty }
+                val returnSum = matLines.filter { it.stage == "RETURN_TO_WAREHOUSE" }.sumOf { if (it.returnQty > 0.0) it.returnQty else it.qty }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    ErpReportTile("Transactions", "${matLines.size}", BrandBlue, Modifier.weight(1f))
+                    ErpReportTile("Issued", Money.formatQty(issuedSum), EmeraldPay, Modifier.weight(1f))
+                    ErpReportTile("Extra / Ret", "${Money.formatQty(extraSum)} / ${Money.formatQty(returnSum)}", AmberWarn, Modifier.weight(1f))
+                }
+                if (matLines.isEmpty()) {
+                    PosCard(modifier = Modifier.fillMaxWidth()) {
+                        Text("No material transactions recorded yet.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+                    }
+                } else {
+                    matLines.take(25).forEach { l ->
+                        PosCard(modifier = Modifier.fillMaxWidth()) {
+                            Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("${l.itemName} (${erpStageLabel(l.stage)})", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                    Text("Order #${l.jobNumber.ifBlank { "-" }} • ${l.eventDate} • ${l.warehouseName.ifBlank { "Store" }}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Text("${Money.formatQty(if (l.returnQty > 0.0) l.returnQty else l.qty)} ${l.unit}", fontWeight = FontWeight.ExtraBold, color = erpStageColor(l.stage))
+                            }
+                        }
+                    }
+                }
+            }
+
+            "PRODUCTION" -> {
+                val totPlan = jobOrders.sumOf { it.plannedQty }
+                val totProd = jobSummaries.sumOf { it.third.producedQty }
+                val totRej = jobLines.filter { it.lineCategory == "PRODUCTION_OUTPUT" }.sumOf { it.rejectedQty + it.damagedQty }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    ErpReportTile("Planned", Money.formatQty(totPlan), BrandBlue, Modifier.weight(1f))
+                    ErpReportTile("Good Output", Money.formatQty(totProd), EmeraldPay, Modifier.weight(1f))
+                    ErpReportTile("Rejected", Money.formatQty(totRej), if (totRej > 0.0) RoseDanger else EmeraldPay, Modifier.weight(1f))
+                }
+                jobSummaries.forEach { (j, lns, v) ->
+                    val rej = lns.filter { it.lineCategory == "PRODUCTION_OUTPUT" }.sumOf { it.rejectedQty + it.damagedQty }
+                    val ratio = if (j.plannedQty > 0.0) (v.producedQty / j.plannedQty).toFloat().coerceIn(0f, 1f) else 0f
+                    PosCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Order #${j.jobNumber}", fontWeight = FontWeight.ExtraBold)
+                                Text("${(ratio * 100).toInt()}% Efficiency", fontWeight = FontWeight.Bold, color = BrandBlue, fontSize = 12.sp)
+                            }
+                            LinearProgressIndicator(progress = { ratio }, color = if (ratio >= 1f) EmeraldPay else BrandBlue, trackColor = BrandBlue.copy(alpha = 0.14f), modifier = Modifier.fillMaxWidth().height(6.dp))
+                            Text("Planned: ${Money.formatQty(j.plannedQty)} • Produced: ${Money.formatQty(v.producedQty)} • Rejected: ${Money.formatQty(rej)} ${j.unit}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+
+            "QUALITY" -> {
+                val qcLines = jobLines.filter { it.lineCategory == "QUALITY_CHECK" }.sortedByDescending { it.eventDate }
+                val appSum = qcLines.sumOf { it.approvedQty }
+                val rejSum = qcLines.sumOf { it.rejectedQty }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    ErpReportTile("Inspections", "${qcLines.size}", BrandBlue, Modifier.weight(1f))
+                    ErpReportTile("Approved", Money.formatQty(appSum), EmeraldPay, Modifier.weight(1f))
+                    ErpReportTile("Rejected", Money.formatQty(rejSum), if (rejSum > 0.0) RoseDanger else EmeraldPay, Modifier.weight(1f))
+                }
+                if (qcLines.isEmpty()) {
+                    PosCard(modifier = Modifier.fillMaxWidth()) {
+                        Text("No quality inspections recorded yet.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+                    }
+                } else {
+                    qcLines.forEach { l ->
+                        val failed = l.rejectedQty > 0.0 || l.approvalStatus == "REJECTED"
+                        PosCard(borderColor = if (failed) RoseDanger else null, modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("${l.itemName} (${l.eventDate})", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    Text(if (failed) "FAILED" else "PASSED", fontWeight = FontWeight.ExtraBold, fontSize = 11.5.sp, color = if (failed) RoseDanger else EmeraldPay)
+                                }
+                                Text("Order #${l.jobNumber.ifBlank { "-" }} • Approved: ${Money.formatQty(l.approvedQty)} • Rejected: ${Money.formatQty(l.rejectedQty)} ${l.remarks}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+
+            "WASTAGE" -> {
                 val floorTotal = jobLines.sumOf { it.sweepingLossQty }
                 val processTotal = jobLines.sumOf { it.processLossQty }
                 val sampleTotal = jobLines.sumOf { it.sampleQty }
                 val damagedTotal = jobLines.sumOf { it.damagedQty }
                 val grandLoss = floorTotal + processTotal + sampleTotal + damagedTotal
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    ErpReportTile("Total Loss", Money.formatQty(grandLoss), if (grandLoss > 0.0) AmberWarn else EmeraldPay, Modifier.weight(1f), "All jobs")
+                    ErpReportTile("Total Loss", Money.formatQty(grandLoss), if (grandLoss > 0.0) AmberWarn else EmeraldPay, Modifier.weight(1f), "All orders")
                     ErpReportTile("Floor Loss", Money.formatQty(floorTotal), Color(0xFFD97706), Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     ErpReportTile("Process Loss", Money.formatQty(processTotal), RoseDanger, Modifier.weight(1f))
-                    ErpReportTile("Samples & Dmg", Money.formatQty(sampleTotal + damagedTotal), Color(0xFF7C3AED), Modifier.weight(1f), "Sample ${Money.formatQty(sampleTotal)} • Dmg ${Money.formatQty(damagedTotal)}")
+                    ErpReportTile("Samples & Dmg", Money.formatQty(sampleTotal + damagedTotal), Color(0xFF7C3AED), Modifier.weight(1f))
                 }
                 val jobsWithLoss = jobSummaries.filter { (_, lns, _) ->
                     lns.any { (it.sweepingLossQty + it.processLossQty + it.sampleQty + it.damagedQty) > 0.0 }
@@ -1525,16 +1601,14 @@ private fun ErpReportsAndroidView(
                     }
                 } else {
                     jobsWithLoss.forEach { (j, lns, _) ->
-                        val fl = lns.sumOf { it.sweepingLossQty }
-                        val pr = lns.sumOf { it.processLossQty }
-                        val sm = lns.sumOf { it.sampleQty }
-                        val dm = lns.sumOf { it.damagedQty }
+                        val fl = lns.sumOf { it.sweepingLossQty }; val pr = lns.sumOf { it.processLossQty }
+                        val sm = lns.sumOf { it.sampleQty }; val dm = lns.sumOf { it.damagedQty }
                         val tot = fl + pr + sm + dm
                         val pct = if (j.plannedQty > 0.0) (tot / j.plannedQty) * 100.0 else 0.0
                         PosCard(modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Job #${j.jobNumber}", fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Order #${j.jobNumber}", fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
                                     Text("${Money.formatQty(tot)} ${j.unit} (${String.format(Locale.US, "%.1f", pct)}%)", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = AmberWarn)
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1549,57 +1623,42 @@ private fun ErpReportsAndroidView(
                 }
             }
 
-            else -> { // COST & PROFIT
+            else -> { // FINANCE
                 val totalCost = jobSummaries.sumOf { it.third.totalCostCents }
                 val totalRevenue = jobOrders.sumOf { it.orderRevenueCents }
                 val pricedJobs = jobSummaries.filter { it.first.orderRevenueCents > 0L }
                 val netPnl = pricedJobs.sumOf { it.first.orderRevenueCents - it.third.totalCostCents }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    ErpReportTile("Total Cost", Money.format(totalCost, cur), BrandBlue, Modifier.weight(1f), "${jobOrders.size} jobs")
-                    ErpReportTile("Total Revenue", Money.format(totalRevenue, cur), Color(0xFF0F766E), Modifier.weight(1f), "${pricedJobs.size} priced")
+                    ErpReportTile("Production Cost", Money.format(totalCost, cur), BrandBlue, Modifier.weight(1f), "${jobOrders.size} orders")
+                    ErpReportTile("Sales Value", Money.format(totalRevenue, cur), Color(0xFF0F766E), Modifier.weight(1f), "${pricedJobs.size} priced")
                 }
                 if (pricedJobs.isNotEmpty()) {
                     ErpReportTile(
-                        if (netPnl >= 0L) "Total Net Profit" else "Total Net Loss",
+                        if (netPnl >= 0L) "Gross Profit" else "Gross Loss",
                         Money.format(kotlin.math.abs(netPnl), cur),
                         if (netPnl >= 0L) EmeraldPay else RoseDanger,
                         Modifier.fillMaxWidth(),
-                        "Calculated only on jobs with revenue entered"
+                        "Calculated strictly on orders with Sales Value entered"
                     )
                 }
-                if (jobSummaries.isEmpty()) {
+                jobSummaries.forEach { (j, _, s) ->
+                    val overhead = j.labourCostCents + j.packagingCostCents + j.machineCostCents + j.electricityCostCents + j.otherCostCents
                     PosCard(modifier = Modifier.fillMaxWidth()) {
-                        Text("No job cost records yet.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
-                    }
-                } else {
-                    jobSummaries.forEach { (j, _, s) ->
-                        val overhead = j.labourCostCents + j.packagingCostCents + j.machineCostCents + j.electricityCostCents + j.otherCostCents
-                        PosCard(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Job #${j.jobNumber}", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                                    Text(Money.format(s.totalCostCents, cur), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = BrandBlue)
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                    ErpStatBox("Material", Money.format(s.materialCostCents, cur), Modifier.weight(1f))
-                                    ErpStatBox("Overheads", Money.format(overhead, cur), Modifier.weight(1f))
-                                    ErpStatBox("Cost / ${j.unit}", Money.format(s.costPerUnitCents, cur), Modifier.weight(1f))
-                                }
-                                s.profitOrLossCents?.let { pnl ->
-                                    Surface(
-                                        color = if (pnl >= 0L) EmeraldBg else RoseBg,
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text("Revenue: ${Money.format(j.orderRevenueCents, cur)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                            Text(
-                                                "${if (pnl >= 0L) "Profit" else "Loss"}: ${Money.format(kotlin.math.abs(pnl), cur)}",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = if (pnl >= 0L) EmeraldPay else RoseDanger
-                                            )
-                                        }
+                        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Order #${j.jobNumber}", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                                Text(Money.format(s.totalCostCents, cur), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = BrandBlue)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                ErpStatBox("Material", Money.format(s.materialCostCents, cur), Modifier.weight(1f))
+                                ErpStatBox("Overheads", Money.format(overhead, cur), Modifier.weight(1f))
+                                ErpStatBox("Cost / ${j.unit}", Money.format(s.costPerUnitCents, cur), Modifier.weight(1f))
+                            }
+                            s.profitOrLossCents?.let { pnl ->
+                                Surface(color = if (pnl >= 0L) EmeraldBg else RoseBg, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Sales: ${Money.format(j.orderRevenueCents, cur)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("${if (pnl >= 0L) "Profit" else "Loss"}: ${Money.format(kotlin.math.abs(pnl), cur)}", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = if (pnl >= 0L) EmeraldPay else RoseDanger)
                                     }
                                 }
                             }

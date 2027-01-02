@@ -308,4 +308,98 @@ object ErpVarianceCalculator {
             profitOrLossCents = pnl
         )
     }
+
+    val ORDER_STATUS_LIST = listOf(
+        "DRAFT" to "Draft",
+        "PENDING_APPROVAL" to "Pending Approval",
+        "APPROVED" to "Approved",
+        "MATERIALS_PENDING" to "Materials Pending",
+        "READY_FOR_PRODUCTION" to "Ready for Production",
+        "IN_PRODUCTION" to "In Production",
+        "QUALITY_CHECKING" to "Quality Checking",
+        "COMPLETED" to "Completed",
+        "DELIVERED" to "Delivered",
+        "CLOSED" to "Closed",
+        "CANCELLED" to "Cancelled"
+    )
+
+    fun isOrderClosed(status: String): Boolean =
+        status == "CLOSED" || status == "PCN_CLOSED" || status == "CANCELLED"
+
+    fun formatOrderStatus(status: String): String = when (status) {
+        "PCN_CLOSED" -> "Closed"
+        "OPEN" -> "Approved"
+        "REQUESTED" -> "Materials Pending"
+        "RECEIVED" -> "Ready for Production"
+        else -> ORDER_STATUS_LIST.firstOrNull { it.first == status }?.second ?: status.replace("_", " ")
+    }
+
+    val PURCHASE_STAGES = listOf(
+        "PO_REQUEST" to "1. Purchase Request",
+        "PO_APPROVED" to "2. Approved",
+        "PO_ORDER" to "3. Purchase Order",
+        "PO_RECEIVED" to "4. Goods Received",
+        "PO_INSPECTED" to "5. Inspected",
+        "PO_INVOICED" to "6. Supplier Invoice"
+    )
+
+    data class CloseCheckItem(
+        val key: String,
+        val label: String,
+        val passed: Boolean,
+        val detail: String,
+        val required: Boolean
+    )
+
+    fun computeCloseChecklist(
+        job: ErpJobOrderEntity,
+        lines: List<ErpJobLineEntity>,
+        summary: ErpJobVarianceSummary
+    ): List<CloseCheckItem> {
+        val qcLines = lines.filter { it.lineCategory == "QUALITY_CHECK" }
+        val qcPassed = qcLines.any { it.checkedOk || it.approvalStatus == "APPROVED" }
+        val qcFailed = qcLines.any { it.approvalStatus == "REJECTED" }
+        val pendingApprovals = lines.count { it.approvalStatus == "PENDING" }
+        return listOf(
+            CloseCheckItem(
+                "materials", "Material consumption recorded",
+                summary.issuedQty + summary.extraRequestedQty > 0.0,
+                if (summary.issuedQty + summary.extraRequestedQty > 0.0) "Net used: ${summary.netConsumedQty} ${job.unit}" else "No materials issued yet",
+                true
+            ),
+            CloseCheckItem(
+                "approvals", "Pending approvals resolved",
+                pendingApprovals == 0,
+                if (pendingApprovals == 0) "Zero pending requests" else "$pendingApprovals pending request(s)",
+                true
+            ),
+            CloseCheckItem(
+                "production", "Production output recorded",
+                summary.producedQty > 0.0 || job.status == "COMPLETED" || job.status == "DELIVERED",
+                if (summary.producedQty > 0.0) "Produced: ${summary.producedQty} / ${job.plannedQty} ${job.unit}" else "Log finished output",
+                false
+            ),
+            CloseCheckItem(
+                "returns", "Remaining material & returns checked",
+                summary.returnedToWarehouseQty > 0.0 || summary.statusColor != "RED",
+                if (summary.returnedToWarehouseQty > 0.0) "Returned: ${summary.returnedToWarehouseQty} ${job.unit}"
+                else if (summary.statusColor == "RED") "Over limit (+${summary.extraUsedPercent}%) — verify return or note"
+                else "Within expected limit",
+                false
+            ),
+            CloseCheckItem(
+                "quality", "Quality inspection passed",
+                qcPassed && !qcFailed,
+                if (qcPassed) "${qcLines.size} inspection(s) recorded" else if (qcFailed) "Failed QC needs rework" else "No QC check yet",
+                false
+            ),
+            CloseCheckItem(
+                "costing", "Final costing reviewed",
+                summary.totalCostCents > 0L,
+                if (summary.totalCostCents > 0L) "Production costs calculated" else "Enter material or labour costs",
+                false
+            )
+        )
+    }
 }
+

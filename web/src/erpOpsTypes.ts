@@ -6,7 +6,11 @@ export type ErpSetupKind =
   | 'ROLE'
   | 'EMPLOYEE'
   | 'CUSTOM_FIELD'
-  | 'SUPPLIER';
+  | 'SUPPLIER'
+  | 'CUSTOMER'
+  | 'MACHINE'
+  | 'BOM'
+  | 'QC_CHECKLIST';
 
 export interface ErpSetupRecordDoc {
   id: string;
@@ -29,6 +33,7 @@ export const ERP_INVENTORY_TYPES = [
   'Semi-Finished Product',
   'Finished Product',
   'Consumable',
+  'Spare Parts',
   'Custom',
 ] as const;
 
@@ -111,7 +116,48 @@ export interface ErpStockTxnDoc {
 }
 
 export type ErpJobPriority = 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT';
-export type ErpJobStatus = 'OPEN' | 'REQUESTED' | 'RECEIVED' | 'IN_PRODUCTION' | 'COMPLETED' | 'PCN_CLOSED';
+export type ErpJobStatus =
+  | 'DRAFT'
+  | 'PENDING_APPROVAL'
+  | 'APPROVED'
+  | 'MATERIALS_PENDING'
+  | 'READY_FOR_PRODUCTION'
+  | 'IN_PRODUCTION'
+  | 'QUALITY_CHECKING'
+  | 'COMPLETED'
+  | 'DELIVERED'
+  | 'CLOSED'
+  | 'CANCELLED'
+  | 'OPEN'
+  | 'REQUESTED'
+  | 'RECEIVED'
+  | 'PCN_CLOSED';
+
+export const ERP_ORDER_STATUS_LIST: { key: ErpJobStatus; label: string; color: string; bg: string }[] = [
+  { key: 'DRAFT', label: 'Draft', color: '#475569', bg: '#f1f5f9' },
+  { key: 'PENDING_APPROVAL', label: 'Pending Approval', color: '#b45309', bg: '#fef3c7' },
+  { key: 'APPROVED', label: 'Approved', color: '#1d4ed8', bg: '#eff6ff' },
+  { key: 'MATERIALS_PENDING', label: 'Materials Pending', color: '#b45309', bg: '#fffbeb' },
+  { key: 'READY_FOR_PRODUCTION', label: 'Ready for Production', color: '#0369a1', bg: '#e0f2fe' },
+  { key: 'IN_PRODUCTION', label: 'In Production', color: '#2563eb', bg: '#dbeafe' },
+  { key: 'QUALITY_CHECKING', label: 'Quality Checking', color: '#7c3aed', bg: '#f3e8ff' },
+  { key: 'COMPLETED', label: 'Completed', color: '#059669', bg: '#ecfdf5' },
+  { key: 'DELIVERED', label: 'Delivered', color: '#0d9488', bg: '#ccfbf1' },
+  { key: 'CLOSED', label: 'Closed', color: '#0f172a', bg: '#e2e8f0' },
+  { key: 'CANCELLED', label: 'Cancelled', color: '#dc2626', bg: '#fef2f2' },
+];
+
+export function isOrderClosedStatus(status: string): boolean {
+  return status === 'CLOSED' || status === 'PCN_CLOSED' || status === 'CANCELLED';
+}
+
+export function formatOrderStatusLabel(status: string): string {
+  if (status === 'PCN_CLOSED') return 'Closed';
+  if (status === 'OPEN') return 'Approved';
+  if (status === 'REQUESTED') return 'Materials Pending';
+  if (status === 'RECEIVED') return 'Ready for Production';
+  return ERP_ORDER_STATUS_LIST.find((s) => s.key === status)?.label || status.replace(/_/g, ' ');
+}
 
 export interface ErpJobOrderDoc {
   id: string;
@@ -163,7 +209,12 @@ export type ErpJobLineStage =
   | 'RETURN_TO_WAREHOUSE'
   | 'QC_INSPECTION'
   | 'PRODUCTION_RUN'
-  | 'PO_ORDER';
+  | 'PO_REQUEST'
+  | 'PO_APPROVED'
+  | 'PO_ORDER'
+  | 'PO_RECEIVED'
+  | 'PO_INSPECTED'
+  | 'PO_INVOICED';
 
 export type ErpApprovalStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 
@@ -388,3 +439,198 @@ export function todayIsoDate(): string {
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
 }
+
+// ==================== BOM (BILL OF MATERIALS) ENGINE ====================
+
+export interface ErpBomMaterialLine {
+  materialName: string;
+  qtyPerUnit: number;
+  unit: string;
+  expectedWastagePct: number;
+}
+
+export interface ErpBomConfig {
+  productName: string;
+  outputUnit: string;
+  instructions: string;
+  materials: ErpBomMaterialLine[];
+}
+
+export function parseBomConfig(rec: ErpSetupRecordDoc): ErpBomConfig {
+  try {
+    const raw = JSON.parse(rec.detailsJson || '{}');
+    const materials: ErpBomMaterialLine[] = Array.isArray(raw.materials)
+      ? raw.materials
+          .filter((m: Record<string, unknown>) => m && typeof m.materialName === 'string' && String(m.materialName).trim())
+          .map((m: Record<string, unknown>) => ({
+            materialName: String(m.materialName).trim(),
+            qtyPerUnit: Number(m.qtyPerUnit) || 0,
+            unit: String(m.unit || 'kg'),
+            expectedWastagePct: Number(m.expectedWastagePct) || 0,
+          }))
+      : [];
+    return {
+      productName: rec.name,
+      outputUnit: String(raw.outputUnit || 'pcs'),
+      instructions: String(raw.instructions || ''),
+      materials,
+    };
+  } catch {
+    return { productName: rec.name, outputUnit: 'pcs', instructions: '', materials: [] };
+  }
+}
+
+export interface BomComparisonRow {
+  materialName: string;
+  unit: string;
+  standardQty: number;
+  expectedWithWastage: number;
+  actualUsedQty: number;
+  varianceQty: number;
+  variancePct: number;
+  indicator: 'GREEN' | 'YELLOW' | 'RED';
+}
+
+export function computeBomComparison(
+  bom: ErpBomConfig,
+  orderQty: number,
+  jobLines: ErpJobLineDoc[]
+): BomComparisonRow[] {
+  return bom.materials.map((m) => {
+    const standardQty = Math.round(m.qtyPerUnit * orderQty * 1000) / 1000;
+    const expectedWithWastage = Math.round(standardQty * (1 + m.expectedWastagePct / 100) * 1000) / 1000;
+    const matched = jobLines.filter(
+      (l) =>
+        (l.lineCategory === 'MATERIAL' || l.lineCategory === 'BATCH_INPUT') &&
+        l.itemName.trim().toLowerCase() === m.materialName.trim().toLowerCase()
+    );
+    const issued = matched
+      .filter((l) => l.stage === 'ISSUED' || l.stage === 'EXTRA_REQUEST')
+      .reduce((s, l) => s + l.qty, 0);
+    const returned = matched
+      .filter((l) => l.stage === 'RETURN_TO_WAREHOUSE')
+      .reduce((s, l) => s + (l.returnQty > 0 ? l.returnQty : l.qty), 0);
+    const actualUsedQty = Math.max(0, Math.round((issued - returned) * 1000) / 1000);
+    const varianceQty = Math.round((actualUsedQty - standardQty) * 1000) / 1000;
+    const variancePct = standardQty > 0 ? Math.round((varianceQty / standardQty) * 1000) / 10 : 0;
+    const indicator: 'GREEN' | 'YELLOW' | 'RED' =
+      actualUsedQty > expectedWithWastage + 0.0001
+        ? 'RED'
+        : actualUsedQty > standardQty + 0.0001
+          ? 'YELLOW'
+          : 'GREEN';
+    return {
+      materialName: m.materialName,
+      unit: m.unit,
+      standardQty,
+      expectedWithWastage,
+      actualUsedQty,
+      varianceQty,
+      variancePct,
+      indicator,
+    };
+  });
+}
+
+// ==================== ORDER CLOSING VERIFICATION CHECKLIST ====================
+
+export interface OrderCloseCheckItem {
+  key: string;
+  label: string;
+  passed: boolean;
+  detail: string;
+  required: boolean;
+}
+
+export function computeOrderCloseChecklist(
+  job: ErpJobOrderDoc,
+  lines: ErpJobLineDoc[],
+  summary: ErpVarianceSummary
+): OrderCloseCheckItem[] {
+  const qcLines = lines.filter((l) => l.lineCategory === 'QUALITY_CHECK');
+  const qcPassed = qcLines.some((l) => l.checkedOk || l.approvalStatus === 'APPROVED');
+  const qcFailed = qcLines.some((l) => l.approvalStatus === 'REJECTED');
+  const pendingApprovals = lines.filter((l) => l.approvalStatus === 'PENDING').length;
+
+  return [
+    {
+      key: 'materials',
+      label: 'Material consumption recorded',
+      passed: summary.issuedQty + summary.extraRequestedQty > 0,
+      detail:
+        summary.issuedQty + summary.extraRequestedQty > 0
+          ? `Net used: ${summary.netConsumedQty} ${job.unit}`
+          : 'No materials issued yet',
+      required: true,
+    },
+    {
+      key: 'approvals',
+      label: 'All pending approvals resolved',
+      passed: pendingApprovals === 0,
+      detail: pendingApprovals === 0 ? 'Zero pending requests' : `${pendingApprovals} pending request(s)`,
+      required: true,
+    },
+    {
+      key: 'production',
+      label: 'Production output recorded',
+      passed: summary.producedQty > 0 || job.status === 'COMPLETED' || job.status === 'DELIVERED',
+      detail:
+        summary.producedQty > 0
+          ? `Produced: ${summary.producedQty} / ${job.plannedQty} ${job.unit}`
+          : 'Log finished production output',
+      required: false,
+    },
+    {
+      key: 'returns',
+      label: 'Remaining materials & returns reviewed',
+      passed: summary.returnedToWarehouseQty > 0 || summary.statusColor !== 'RED',
+      detail:
+        summary.returnedToWarehouseQty > 0
+          ? `Returned: ${summary.returnedToWarehouseQty} ${job.unit}`
+          : summary.statusColor === 'RED'
+            ? `Over allowance (+${summary.extraUsedPercent}%) — verify leftover return or reason`
+            : 'Within expected allowance',
+      required: false,
+    },
+    {
+      key: 'quality',
+      label: 'Quality control inspection passed',
+      passed: qcPassed && !qcFailed,
+      detail: qcPassed
+        ? `${qcLines.length} inspection(s) recorded`
+        : qcFailed
+          ? 'Failed QC inspection requires rework'
+          : 'No QC check recorded yet',
+      required: false,
+    },
+    {
+      key: 'costing',
+      label: 'Final costing reviewed',
+      passed: summary.totalCostCents > 0,
+      detail: summary.totalCostCents > 0 ? 'Production costs calculated' : 'Enter material or labour costs',
+      required: false,
+    },
+  ];
+}
+
+export const ERP_PURCHASE_PIPELINE: { stage: ErpJobLineStage; label: string }[] = [
+  { stage: 'PO_REQUEST', label: '1. Purchase Request' },
+  { stage: 'PO_APPROVED', label: '2. Approved' },
+  { stage: 'PO_ORDER', label: '3. Purchase Order' },
+  { stage: 'PO_RECEIVED', label: '4. Goods Received' },
+  { stage: 'PO_INSPECTED', label: '5. Inspected' },
+  { stage: 'PO_INVOICED', label: '6. Supplier Invoice' },
+];
+
+export const ERP_ROLE_PERMISSION_PRESETS = [
+  { id: 'owner', name: 'Owner', scope: 'Full access to all modules, approvals, costing, reports & settings' },
+  { id: 'admin', name: 'Administrator', scope: 'System configuration, users, roles, workflows & audit logs' },
+  { id: 'manager', name: 'Manager', scope: 'Order approvals, production planning, reports & order closing' },
+  { id: 'production_manager', name: 'Production Manager', scope: 'Production orders, BOM, lines/machines, output & wastage' },
+  { id: 'warehouse_officer', name: 'Warehouse Officer', scope: 'Warehouses, stock transfers, receiving & stock balances' },
+  { id: 'storekeeper', name: 'Storekeeper', scope: 'Material issuing, returns, adjustments & low-stock monitoring' },
+  { id: 'quality_controller', name: 'Quality Controller', scope: 'Incoming, in-process & finished goods inspections, rework & pass/fail' },
+  { id: 'accountant', name: 'Accountant', scope: 'Production costing, overheads, supplier invoices & financial reports' },
+  { id: 'employee', name: 'Employee', scope: 'Daily production entries, material requests & assigned tasks' },
+] as const;
+

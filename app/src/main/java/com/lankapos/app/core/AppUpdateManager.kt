@@ -321,8 +321,8 @@ object AppUpdateManager {
                 }
             }
 
-            // 2. Fallback to GitHub Releases API if Cloud Run unreachable or older than minRequiredVersion
-            if (candidate == null || !AppUpdateUtils.isNewerRelease(currentName, currentCode, candidate.versionName, candidate.versionCode)) {
+            // 2. Fallback to GitHub Releases API ONLY when Cloud Run manifest is unreachable
+            if (candidate == null) {
                 val gh = fetchUrlText(GITHUB_LATEST_API_URL)?.let {
                     AppUpdateUtils.parseGitHubReleaseJson(it)
                 }

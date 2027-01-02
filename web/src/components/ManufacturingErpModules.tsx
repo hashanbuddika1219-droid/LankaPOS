@@ -53,11 +53,26 @@ import {
   updateErpJobLineApproval,
 } from '../erpOpsService';
 import { formatMoney, formatPlain, formatQty, toCents } from '../utils';
+import { downloadEnterpriseXlsx } from '../erpExcelExport';
+import {
+  computeOrderCloseChecklist,
+  ERP_ORDER_STATUS_LIST,
+  formatOrderStatusLabel,
+  isOrderClosedStatus,
+} from '../erpOpsTypes';
+import { ErpReportsCenter } from './ErpReportsCenter';
+import {
+  ErpCustomersView,
+  ErpEmployeesAndRolesView,
+  ErpProductionAndBomView,
+  ErpPurchasingPipelineView,
+  OrderClosingChecklistModal,
+} from './ErpEnterpriseViews';
 
 export interface ErpModuleViewProps {
   uid: string;
   shop: ShopDoc;
-  moduleKey: ErpModuleKey;
+  moduleKey: ErpModuleKey | 'customers';
   settings: ErpSettingsDoc | null;
   setupRecords: ErpSetupRecordDoc[];
   items: ErpInventoryItemDoc[];
@@ -259,10 +274,12 @@ export const ManufacturingErpModuleRenderer: React.FC<ErpModuleViewProps> = (pro
     moduleKey === 'material_receiving' ||
     moduleKey === 'material_issuing' ||
     moduleKey === 'material_returns' ||
-    moduleKey === 'production' ||
     moduleKey === 'wastage'
   ) {
     return <JobOrdersAndWorkflowModule {...props} />;
+  }
+  if (moduleKey === 'production') {
+    return <ErpProductionAndBomView {...props} />;
   }
   if (
     moduleKey === 'inventory' ||
@@ -275,17 +292,26 @@ export const ManufacturingErpModuleRenderer: React.FC<ErpModuleViewProps> = (pro
   if (moduleKey === 'quality_control') {
     return <QualityControlModule {...props} />;
   }
-  if (moduleKey === 'suppliers' || moduleKey === 'purchases') {
+  if (moduleKey === 'purchases') {
+    return <ErpPurchasingPipelineView {...props} />;
+  }
+  if (moduleKey === 'suppliers') {
     return <SuppliersAndPurchasingModule {...props} />;
+  }
+  if (moduleKey === 'customers') {
+    return <ErpCustomersView {...props} />;
+  }
+  if (moduleKey === 'employees') {
+    return <ErpEmployeesAndRolesView {...props} />;
   }
   if (moduleKey === 'costing') {
     return <CostingModule {...props} />;
   }
-  if (moduleKey === 'settings' || moduleKey === 'employees') {
+  if (moduleKey === 'settings') {
     return <CompanySetupAndCustomFieldsModule {...props} />;
   }
   if (moduleKey === 'reports') {
-    return <ReportsAndExportModule {...props} />;
+    return <ErpReportsCenter {...props} />;
   }
   return null;
 };
@@ -385,6 +411,7 @@ const JobOrdersAndWorkflowModule: React.FC<ErpModuleViewProps> = ({
   const [editElec, setEditElec] = useState('');
   const [editOtherCost, setEditOtherCost] = useState('');
   const [showCostForm, setShowCostForm] = useState(false);
+  const [showCloseChecklist, setShowCloseChecklist] = useState(false);
 
   const selectedJob = useMemo(
     () => jobOrders.find((j) => j.id === selectedJobId) || null,
@@ -584,7 +611,7 @@ const JobOrdersAndWorkflowModule: React.FC<ErpModuleViewProps> = ({
   };
 
   if (selectedJob && overallSummary) {
-    const isClosed = selectedJob.status === 'PCN_CLOSED';
+    const isClosed = isOrderClosedStatus(selectedJob.status);
     const badgeStyle =
       overallSummary.statusColor === 'RED'
         ? { background: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca' }
@@ -629,7 +656,7 @@ const JobOrdersAndWorkflowModule: React.FC<ErpModuleViewProps> = ({
               className="btn btn-primary btn-sm"
               style={{ background: '#059669', borderColor: '#059669' }}
               onClick={() => {
-                downloadMultiSheetExcelFile(`BILLQIVA_Job_${selectedJob.jobNumber}_${todayIsoDate()}.xls`, [
+                downloadEnterpriseXlsx(`BILLQIVA_Order_${selectedJob.jobNumber}_${todayIsoDate()}.xlsx`, [
                   {
                     name: 'Job Summary',
                     headers: ['Field', 'Value'],
@@ -656,7 +683,7 @@ const JobOrdersAndWorkflowModule: React.FC<ErpModuleViewProps> = ({
                       l.eventDate, l.stage.replace(/_/g, ' '), l.itemName, l.qty, l.returnQty,
                       l.sweepingLossQty, l.processLossQty, l.sampleQty, l.damagedQty, l.unit, l.warehouseName, l.remarks,
                     ]),
-                    numericCols: [3, 4, 5, 6, 7, 8],
+                    numericColumns: [3, 4, 5, 6, 7, 8],
                   },
                 ]);
                 onNotify(`Downloaded Excel sheet for Job #${selectedJob.jobNumber}`);
@@ -688,13 +715,24 @@ const JobOrdersAndWorkflowModule: React.FC<ErpModuleViewProps> = ({
                 >
                   <CheckCircle2 size={14} /> Mark Completed
                 </button>
+                <select
+                  className="input"
+                  style={{ width: 'auto', height: 34, fontSize: 12.5, padding: '0 8px' }}
+                  value={selectedJob.status}
+                  onChange={(e) => handleSetJobStatus(selectedJob, e.target.value as ErpJobStatus)}
+                  title="Update Order Status"
+                >
+                  {ERP_ORDER_STATUS_LIST.filter((s) => s.key !== 'CLOSED').map((s) => (
+                    <option key={s.key} value={s.key}>{s.label}</option>
+                  ))}
+                </select>
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
                   style={{ background: '#0f172a', borderColor: '#0f172a' }}
-                  onClick={() => handleSetJobStatus(selectedJob, 'PCN_CLOSED')}
+                  onClick={() => setShowCloseChecklist(true)}
                 >
-                  <Lock size={14} /> PCN Close Order
+                  <Lock size={14} /> Close Order
                 </button>
               </>
             )}
@@ -1053,6 +1091,18 @@ const JobOrdersAndWorkflowModule: React.FC<ErpModuleViewProps> = ({
               </button>
             </div>
           </form>
+        )}
+
+        {showCloseChecklist && (
+          <OrderClosingChecklistModal
+            orderNo={selectedJob.jobNumber}
+            checks={computeOrderCloseChecklist(selectedJob, selectedJobLines, overallSummary)}
+            onCancel={() => setShowCloseChecklist(false)}
+            onConfirmClose={async () => {
+              await handleSetJobStatus(selectedJob, 'CLOSED');
+              setShowCloseChecklist(false);
+            }}
+          />
         )}
 
         {/* Chronological Job Movements Table */}

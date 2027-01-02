@@ -13,7 +13,13 @@ data class XlsxSheet(
     val headers: List<String>,
     val rows: List<List<String>>,
     val numericColumns: Set<Int> = emptySet(),
-    val footerRow: List<String>? = null
+    val footerRow: List<String>? = null,
+    val titleBanner: String? = null,
+    val subtitleBanner: String? = null,
+    val currencyColumns: Set<Int> = emptySet(),
+    val sumFormulaColumns: Set<Int> = emptySet(),
+    val freezeHeader: Boolean = true,
+    val autoFilter: Boolean = true
 )
 
 /**
@@ -22,7 +28,8 @@ data class XlsxSheet(
  *
  * - Full UTF-8 support for English, Sinhala, and Tamil.
  * - Opens cleanly in Microsoft Excel, Google Sheets, WPS Office, LibreOffice, and Apple Numbers.
- * - Imports .xlsx, .csv, and .tsv files seamlessly.
+ * - Enterprise formatting: Title banner, frozen header rows, auto-filters, =SUM() formulas,
+ *   currency formatting, conditional Green/Yellow/Red status badges, zebra rows, landscape print layout.
  */
 object SpreadsheetCodec {
 
@@ -102,45 +109,76 @@ object SpreadsheetCodec {
             )
 
             // xl/styles.xml
-            // Style 0 = normal, 1 = navy header (white bold), 2 = bold total row (light blue fill), 3 = bold text
+            // 0=normal, 1=navy header, 2=total row, 3=title banner, 4=subtitle,
+            // 5=currency, 6=currency total, 7=green badge, 8=red badge, 9=yellow badge,
+            // 10=zebra row, 11=zebra currency
             putText(
                 "xl/styles.xml",
                 """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""" +
                     """<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""" +
-                    """<fonts count="3">""" +
+                    """<numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00"/></numFmts>""" +
+                    """<fonts count="8">""" +
                     """<font><sz val="11"/><color rgb="FF0F172A"/><name val="Calibri"/></font>""" +
                     """<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>""" +
                     """<font><b/><sz val="11"/><color rgb="FF0F172A"/><name val="Calibri"/></font>""" +
+                    """<font><b/><sz val="14"/><color rgb="FF0F172A"/><name val="Calibri"/></font>""" +
+                    """<font><i/><sz val="10"/><color rgb="FF475569"/><name val="Calibri"/></font>""" +
+                    """<font><b/><sz val="11"/><color rgb="FF047857"/><name val="Calibri"/></font>""" +
+                    """<font><b/><sz val="11"/><color rgb="FFDC2626"/><name val="Calibri"/></font>""" +
+                    """<font><b/><sz val="11"/><color rgb="FFB45309"/><name val="Calibri"/></font>""" +
                     """</fonts>""" +
-                    """<fills count="4">""" +
+                    """<fills count="8">""" +
                     """<fill><patternFill patternType="none"/></fill>""" +
                     """<fill><patternFill patternType="gray125"/></fill>""" +
-                    """<fill><patternFill patternType="solid"><fgColor rgb="FF1D4ED8"/><bgColor indexed="64"/></patternFill></fill>""" +
+                    """<fill><patternFill patternType="solid"><fgColor rgb="FF0F172A"/><bgColor indexed="64"/></patternFill></fill>""" +
                     """<fill><patternFill patternType="solid"><fgColor rgb="FFEFF6FF"/><bgColor indexed="64"/></patternFill></fill>""" +
+                    """<fill><patternFill patternType="solid"><fgColor rgb="FFECFDF5"/><bgColor indexed="64"/></patternFill></fill>""" +
+                    """<fill><patternFill patternType="solid"><fgColor rgb="FFFEF2F2"/><bgColor indexed="64"/></patternFill></fill>""" +
+                    """<fill><patternFill patternType="solid"><fgColor rgb="FFFFFBEB"/><bgColor indexed="64"/></patternFill></fill>""" +
+                    """<fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/><bgColor indexed="64"/></patternFill></fill>""" +
                     """</fills>""" +
-                    """<borders count="2">""" +
+                    """<borders count="3">""" +
                     """<border><left/><right/><top/><bottom/><diagonal/></border>""" +
-                    """<border><left style="thin"><color rgb="FFCBD5E1"/></left><right style="thin"><color rgb="FFCBD5E1"/></right><top style="thin"><color rgb="FFCBD5E1"/></top><bottom style="thin"><color rgb="FFCBD5E1"/></bottom><diagonal/></border>""" +
+                    """<border><left style="thin"><color rgb="FFE2E8F0"/></left><right style="thin"><color rgb="FFE2E8F0"/></right><top style="thin"><color rgb="FFE2E8F0"/></top><bottom style="thin"><color rgb="FFE2E8F0"/></bottom><diagonal/></border>""" +
+                    """<border><left style="thin"><color rgb="FFCBD5E1"/></left><right style="thin"><color rgb="FFCBD5E1"/></right><top style="medium"><color rgb="FF1D4ED8"/></top><bottom style="double"><color rgb="FF0F172A"/></bottom><diagonal/></border>""" +
                     """</borders>""" +
                     """<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>""" +
-                    """<cellXfs count="4">""" +
+                    """<cellXfs count="12">""" +
                     """<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0"/>""" +
                     """<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>""" +
-                    """<xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>""" +
-                    """<xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1"/>""" +
+                    """<xf numFmtId="0" fontId="2" fillId="3" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>""" +
+                    """<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/>""" +
+                    """<xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1"/>""" +
+                    """<xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/>""" +
+                    """<xf numFmtId="164" fontId="2" fillId="3" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>""" +
+                    """<xf numFmtId="0" fontId="5" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>""" +
+                    """<xf numFmtId="0" fontId="6" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>""" +
+                    """<xf numFmtId="0" fontId="7" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>""" +
+                    """<xf numFmtId="0" fontId="0" fillId="7" borderId="1" xfId="0" applyFill="1" applyBorder="1"/>""" +
+                    """<xf numFmtId="164" fontId="0" fillId="7" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1"/>""" +
                     """</cellXfs>""" +
                     """</styleSheet>"""
             )
 
             // Worksheets
             sheets.forEachIndexed { idx, sheet ->
-                putText("xl/worksheets/sheet${idx + 1}.xml", buildSheetXml(sheet))
+                putText("xl/worksheets/sheet${idx + 1}.xml", buildSheetXml(sheet, idx == 0))
             }
         }
         return baos.toByteArray()
     }
 
-    private fun buildSheetXml(sheet: XlsxSheet): String {
+    private fun statusStyleForCell(raw: String): Int? {
+        val up = raw.trim().uppercase(java.util.Locale.US)
+        return when {
+            up == "ON TARGET" || up == "OK" || up == "PASSED" || up == "GREEN" || up == "APPROVED" || up == "COMPLETED" || up == "SAVINGS" -> 7
+            up.startsWith("OVER") || up == "LOW STOCK" || up == "FAILED" || up == "RED" || up == "REJECTED" || up == "EXCESS" || up == "LOSS" -> 8
+            up == "PENDING" || up == "ATTENTION" || up == "YELLOW" || up == "REWORK" || up == "MATERIALS PENDING" -> 9
+            else -> null
+        }
+    }
+
+    private fun buildSheetXml(sheet: XlsxSheet, isFirstSheet: Boolean = false): String {
         val sb = StringBuilder(4096)
         val colCount = maxOf(
             sheet.headers.size,
@@ -155,11 +193,22 @@ object SpreadsheetCodec {
                 if (l > maxLen) maxLen = l
             }
             sheet.footerRow?.getOrNull(c)?.length?.let { if (it > maxLen) maxLen = it }
-            (maxLen + 5).coerceIn(11, 44)
+            (maxLen + 5).coerceIn(12, 42)
         }
+
+        val bannerRows = (if (!sheet.titleBanner.isNullOrBlank()) 1 else 0) +
+            (if (!sheet.subtitleBanner.isNullOrBlank()) 1 else 0)
+        val headerRowNum = bannerRows + 1
+        val firstDataRowNum = headerRowNum + 1
+        val lastDataRowNum = firstDataRowNum + sheet.rows.size - 1
 
         sb.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
         sb.append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
+        sb.append("""<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>""")
+        if (sheet.freezeHeader && sheet.headers.isNotEmpty()) {
+            val tabSel = if (isFirstSheet) """ tabSelected="1"""" else ""
+            sb.append("""<sheetViews><sheetView$tabSel workbookViewId="0"><pane ySplit="$headerRowNum" topLeftCell="A${headerRowNum + 1}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>""")
+        }
         sb.append("<cols>")
         for (c in 0 until colCount) {
             sb.append("""<col min="${c + 1}" max="${c + 1}" width="${widths[c]}" customWidth="1"/>""")
@@ -167,35 +216,82 @@ object SpreadsheetCodec {
         sb.append("</cols><sheetData>")
 
         var rowNum = 1
-        fun appendRow(values: List<String>, styleIdx: Int, allowNumeric: Boolean) {
-            sb.append("""<row r="$rowNum">""")
-            for (c in values.indices) {
+        if (!sheet.titleBanner.isNullOrBlank()) {
+            sb.append("""<row r="$rowNum" ht="24" customHeight="1"><c r="A$rowNum" t="inlineStr" s="3"><is><t xml:space="preserve">${escXml(sheet.titleBanner)}</t></is></c></row>""")
+            rowNum++
+        }
+        if (!sheet.subtitleBanner.isNullOrBlank()) {
+            sb.append("""<row r="$rowNum" ht="18" customHeight="1"><c r="A$rowNum" t="inlineStr" s="4"><is><t xml:space="preserve">${escXml(sheet.subtitleBanner)}</t></is></c></row>""")
+            rowNum++
+        }
+
+        if (sheet.headers.isNotEmpty()) {
+            sb.append("""<row r="$rowNum" ht="22" customHeight="1">""")
+            for (c in sheet.headers.indices) {
                 val cellRef = "${colLetter(c)}$rowNum"
-                val raw = values[c]
-                val asNum = if (allowNumeric && c in sheet.numericColumns) {
-                    raw.replace(",", "").trim().toDoubleOrNull()
-                } else null
+                sb.append("""<c r="$cellRef" t="inlineStr" s="1"><is><t xml:space="preserve">${escXml(sheet.headers[c])}</t></is></c>""")
+            }
+            sb.append("</row>")
+            rowNum++
+        }
+
+        sheet.rows.forEachIndexed { rIdx, row ->
+            val zebra = rIdx % 2 == 1
+            sb.append("""<row r="$rowNum">""")
+            for (c in row.indices) {
+                val cellRef = "${colLetter(c)}$rowNum"
+                val raw = row[c]
+                val isCur = c in sheet.currencyColumns
+                val isNum = c in sheet.numericColumns || isCur
+                val asNum = if (isNum) raw.replace(",", "").trim().toDoubleOrNull() else null
                 if (asNum != null && asNum.isFinite()) {
-                    sb.append("""<c r="$cellRef" s="$styleIdx"><v>${raw.replace(",", "").trim()}</v></c>""")
+                    val st = when {
+                        isCur && zebra -> 11
+                        isCur -> 5
+                        zebra -> 10
+                        else -> 0
+                    }
+                    sb.append("""<c r="$cellRef" s="$st"><v>${raw.replace(",", "").trim()}</v></c>""")
                 } else {
-                    sb.append("""<c r="$cellRef" t="inlineStr" s="$styleIdx"><is><t xml:space="preserve">${escXml(raw)}</t></is></c>""")
+                    val st = statusStyleForCell(raw) ?: if (zebra) 10 else 0
+                    sb.append("""<c r="$cellRef" t="inlineStr" s="$st"><is><t xml:space="preserve">${escXml(raw)}</t></is></c>""")
                 }
             }
             sb.append("</row>")
             rowNum++
         }
 
-        if (sheet.headers.isNotEmpty()) {
-            appendRow(sheet.headers, styleIdx = 1, allowNumeric = false)
-        }
-        for (row in sheet.rows) {
-            appendRow(row, styleIdx = 0, allowNumeric = true)
-        }
         sheet.footerRow?.let { footer ->
-            appendRow(footer, styleIdx = 2, allowNumeric = true)
+            sb.append("""<row r="$rowNum" ht="21" customHeight="1">""")
+            for (c in footer.indices) {
+                val colL = colLetter(c)
+                val cellRef = "$colL$rowNum"
+                val raw = footer[c]
+                val isCur = c in sheet.currencyColumns
+                val st = if (isCur) 6 else 2
+                if (c in sheet.sumFormulaColumns && sheet.rows.isNotEmpty()) {
+                    val fallback = raw.replace(",", "").trim().toDoubleOrNull()
+                    val vTag = if (fallback != null && fallback.isFinite()) "<v>${raw.replace(",", "").trim()}</v>" else ""
+                    sb.append("""<c r="$cellRef" s="$st"><f>SUM($colL$firstDataRowNum:$colL$lastDataRowNum)</f>$vTag</c>""")
+                } else {
+                    val asNum = if (c in sheet.numericColumns || isCur) raw.replace(",", "").trim().toDoubleOrNull() else null
+                    if (asNum != null && asNum.isFinite()) {
+                        sb.append("""<c r="$cellRef" s="$st"><v>${raw.replace(",", "").trim()}</v></c>""")
+                    } else {
+                        sb.append("""<c r="$cellRef" t="inlineStr" s="$st"><is><t xml:space="preserve">${escXml(raw)}</t></is></c>""")
+                    }
+                }
+            }
+            sb.append("</row>")
         }
 
-        sb.append("</sheetData></worksheet>")
+        sb.append("</sheetData>")
+        if (sheet.autoFilter && sheet.headers.isNotEmpty() && sheet.rows.isNotEmpty()) {
+            sb.append("""<autoFilter ref="A$headerRowNum:${colLetter(colCount - 1)}$lastDataRowNum"/>""")
+        }
+        sb.append("""<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.2" footer="0.2"/>""")
+        sb.append("""<pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/>""")
+        sb.append("</worksheet>")
         return sb.toString()
     }
 
